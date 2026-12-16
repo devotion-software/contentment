@@ -2094,6 +2094,8 @@
           device.docked?.remove();
           device.docked = document.adoptNode(childBar);
           dock().insertBefore(device.docked, sizeBar);
+          // Only now, so the bars never move: this page's bar stays until the frame's is there to replace it.
+          bar.hidden = true;
           return true;
         },
         off: () => guard(() => showSizes(false))(),
@@ -2178,7 +2180,6 @@
           if (e.key === 'Escape') guard(closeDevice)();
         });
         device = { size, box, overlay, frame, handles, docked: null };
-        bar.hidden = true; // the frame's own bar takes its place once it has loaded
         document.documentElement.style.setProperty('overflow', 'hidden');
         root().append(overlay);
       }
