@@ -564,7 +564,8 @@ Item and account file names are hashes. `getContent(['home.title'])` reads only 
 
 ## Options
 
-`storage`, `cacheMs` (how stale visitors' content may be: 5000 on S3, 0 on files), `basePath` (`/cms`), `origin`, `secureCookies` (`true`),
+`storage`, `cacheMs` (how stale visitors' content may be: 5000 on S3, 0 on files), `basePath` (`/cms`),
+`adminPath` (the dashboard's address, default `/cms/admin`: for example `/editor`; the old address then answers 404), `origin`, `secureCookies` (`true`),
 `maxUploadBytes` (10 MB), `trustProxy` (proxies in front of the site, for visitor addresses), `auth`, `richText` (`{ embeds: true }` lets editors add YouTube and Vimeo videos),
 `images` (`false` turns picture handling off), `languages` (`['en', 'fr']`), `webhooks`, `onPublish`, `audit`, `sso`,
 `mcp` (`true` offers the hosted MCP address), `cache` (a shared cache for several instances).

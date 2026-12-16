@@ -764,6 +764,7 @@
   // ---- Editor ----------------------------------------------------------------
   async function startEditor(me) {
     const user = me.user;
+    const ADMIN = me.admin || `${BASE}/admin`; // the dashboard's address (adminPath)
     const entries = new Map();
     let syncPublish = () => {}; // set once the bar exists
     const loadEntries = async () => {
@@ -1204,7 +1205,7 @@
             )
           : null,
         button('Dashboard', () => {
-          location.href = BASE + '/admin';
+          location.href = ADMIN;
         }),
         signOutButton(me, guard),
         msg,
@@ -1216,7 +1217,7 @@
     for (const name of names)
       msg.before(
         button(`Manage ${name}`, () => {
-          location.href = `${BASE}/admin#${encodeURIComponent(name)}`;
+          location.href = `${ADMIN}#${encodeURIComponent(name)}`;
         }),
       );
     // On an item page, editors can open that very item in the dashboard.
@@ -1228,7 +1229,7 @@
         ...(n
           ? [
               button('Edit this item', () => {
-                location.href = `${BASE}/admin#${encodeURIComponent(n.dataset.cmsItem)}/${encodeURIComponent(n.dataset.cmsId)}`;
+                location.href = `${ADMIN}#${encodeURIComponent(n.dataset.cmsItem)}/${encodeURIComponent(n.dataset.cmsId)}`;
               }),
             ]
           : []),

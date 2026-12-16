@@ -31,7 +31,7 @@ app.use(toNode(cms));          // Express/Connect/node:http: mount BEFORE any bo
 - Web-standard servers: `cms.handle(request, { ip })` returns a `Response`, or `null` when the URL is not Contentment's.
 - Pages: `<script src="/cms/client.js" defer></script>` (path is `basePath` + `/client.js`).
 - First login: `CMS_PASSWORD=... npx contentment create-user you@example.com admin` (not needed with `auth`).
-- Dashboard: `/cms/admin`.
+- Dashboard: `/cms/admin`, or the `adminPath` option if set (e.g. `adminPath: '/editor'`).
 
 ## Markup rules
 

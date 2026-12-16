@@ -8,8 +8,24 @@ import { cleanScope, narrow } from '../access.js';
 import { HttpError, RANK, CAPS, SESSION_MS, BASE_HEADERS, userPath, sessionPath, tokenPath, json, readJson } from './shared.js';
 
 export function setupSessions(ctx) {
-  const { route, builtIn, storage, records, limits, collections, auth, mail, origin, base, secureCookies, sso, ssoConfig, richText, seo } =
-    ctx;
+  const {
+    route,
+    builtIn,
+    storage,
+    records,
+    limits,
+    collections,
+    auth,
+    mail,
+    origin,
+    base,
+    adminUrl,
+    secureCookies,
+    sso,
+    ssoConfig,
+    richText,
+    seo,
+  } = ctx;
   const COOKIE = secureCookies ? '__Host-contentment' : 'contentment';
   const dummyHash = auth ? null : s.hashPassword(s.token());
 
@@ -123,7 +139,7 @@ export function setupSessions(ctx) {
     for (const c of cookies) headers.append('set-cookie', c);
     return new Response(null, { status: 302, headers });
   };
-  const ssoFail = (why) => ssoRedirect(`${base}/admin#sso-error=${why}`, [ssoCookie('', 0)]);
+  const ssoFail = (why) => ssoRedirect(`${adminUrl}#sso-error=${why}`, [ssoCookie('', 0)]);
   if (ssoConfig) {
     const redirectUri = `${origin.replace(/\/+$/, '')}${base}/api/sso/callback`;
     route('GET', '/sso/start', null, async ({ ip }) => {
@@ -200,9 +216,9 @@ export function setupSessions(ctx) {
         return ssoFail('mismatch');
       }
       // Someone who turned on two-step sign-in still has to give a code.
-      if (u.totp) return ssoRedirect(`${base}/admin#sso-2fa=${await twoStepTicket(u)}`, [ssoCookie('', 0)]);
+      if (u.totp) return ssoRedirect(`${adminUrl}#sso-2fa=${await twoStepTicket(u)}`, [ssoCookie('', 0)]);
       const started = await startSession(u, ip);
-      return ssoRedirect(`${base}/admin`, [...started.headers.getSetCookie(), ssoCookie('', 0)]);
+      return ssoRedirect(adminUrl, [...started.headers.getSetCookie(), ssoCookie('', 0)]);
     });
   }
 
@@ -213,6 +229,7 @@ export function setupSessions(ctx) {
       cap: user?.cap,
       totp: user?.totp,
       sso: ssoConfig && { label: ssoConfig.label },
+      admin: adminUrl,
       site: typeof seo?.siteName === 'string' ? seo.siteName.slice(0, 80) : undefined, // shown on the sign-in screen
       embeds: !!richText?.embeds,
       direct: !!storage.presign,
@@ -325,7 +342,7 @@ export function setupSessions(ctx) {
       if (u && !u.disabled) {
         const token = s.token();
         await records.create(`resets/${s.sha256(token)}.json`, { userId: u.id, epoch: u.epoch, expires: Date.now() + RESET_MS });
-        const link = `${origin}${base}/admin#reset=${token}`;
+        const link = `${origin}${adminUrl}#reset=${token}`;
         Promise.resolve(
           mail.send({
             to: u.email,

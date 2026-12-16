@@ -30,7 +30,7 @@
         el('p', { textContent: `${me.client} wants to connect to this site. Sign in to the site first, then reload this page.` }),
         info.loginUrl
           ? el('p', {}, el('a', { href: info.loginUrl, textContent: 'Sign in' }))
-          : el('p', { textContent: `You can sign in at ${location.origin}${BASE}/admin` }),
+          : el('p', { textContent: `You can sign in at ${location.origin}${info.admin || `${BASE}/admin`}` }),
       );
     }
     const msg = el('div', { className: 'msg error' });

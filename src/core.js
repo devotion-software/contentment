@@ -29,8 +29,8 @@ const STATIC = {
   '/admin.js': [join(HERE, 'client/admin.js'), 'text/javascript'],
   '/admin.css': [join(HERE, 'client/admin.css'), 'text/css'],
   '/oauth.js': [join(HERE, 'client/oauth.js'), 'text/javascript'],
-  '/admin': [join(HERE, 'client/admin.html'), 'text/html'],
 };
+const ADMIN_HTML = join(HERE, 'client/admin.html');
 
 /*
  * createCMS reads the options, builds one context object and hands it to each part in ./core/. Each part registers its
@@ -44,6 +44,7 @@ export function createCMS({
   cache,
   mcp: mcpOption,
   basePath = '/cms',
+  adminPath,
   origin,
   secureCookies = true,
   maxUploadBytes = 10 * 1024 * 1024,
@@ -83,6 +84,7 @@ export function createCMS({
   // How stale visitors' content may be. Editors always read the latest.
   const publicAge = cacheMs ?? ([storageConfig, storageConfig.media].some((c) => c?.type === 's3') ? 5000 : 0);
   const base = basePath.replace(/\/+$/, '');
+  const adminUrl = defineAdminPath(adminPath, base);
 
   const routes = [];
   /*
@@ -115,6 +117,7 @@ export function createCMS({
     mail,
     origin,
     base,
+    adminUrl,
     secureCookies,
     maxUploadBytes,
     publicAge,
@@ -136,13 +139,6 @@ export function createCMS({
       const [file, type] = STATIC[path];
       const headers = { ...BASE_HEADERS, 'content-type': `${type}; charset=utf-8` };
       let body = await readFile(file, 'utf8');
-      if (path === '/admin') {
-        // Uploads to an S3-compatible bucket go straight from the browser to the bucket.
-        const connect = storage.presignOrigin ? `connect-src 'self' ${storage.presignOrigin}; ` : '';
-        headers['content-security-policy'] =
-          `default-src 'self'; ${connect}img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; ${richText?.embeds ? 'frame-src https://www.youtube-nocookie.com https://player.vimeo.com; ' : ''}object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`;
-        body = body.replaceAll('__BASE__', base);
-      }
       // Built-in logins set a hint cookie; with host logins the browser has to ask.
       if (path === '/client.js' && auth) body = body.replace('const ALWAYS_CHECK = false;', 'const ALWAYS_CHECK = true;');
       if (path === '/client.js' && languages)
@@ -198,6 +194,18 @@ export function createCMS({
     throw new HttpError(404, 'Not found');
   }
 
+  /** The dashboard page, at adminUrl. */
+  async function adminPage() {
+    // Uploads to an S3-compatible bucket go straight from the browser to the bucket.
+    const connect = storage.presignOrigin ? `connect-src 'self' ${storage.presignOrigin}; ` : '';
+    const headers = {
+      ...BASE_HEADERS,
+      'content-type': 'text/html; charset=utf-8',
+      'content-security-policy': `default-src 'self'; ${connect}img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; ${richText?.embeds ? 'frame-src https://www.youtube-nocookie.com https://player.vimeo.com; ' : ''}object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`,
+    };
+    return new Response((await readFile(ADMIN_HTML, 'utf8')).replaceAll('__BASE__', base), { headers });
+  }
+
   /** Web-standard handler. Returns null for URLs outside basePath. */
   let warnedIp = false;
   async function handle(req, { ip, context } = {}) {
@@ -212,8 +220,10 @@ export function createCMS({
     const wantsSitemap = seo && req.method === 'GET' && url.pathname === '/sitemap.xml';
     const discovery = ctx.wellKnown(req, url);
     if (discovery) return discovery;
-    if (!wantsSitemap && !url.pathname.startsWith(base + '/')) return null;
+    const wantsAdmin = req.method === 'GET' && url.pathname === adminUrl;
+    if (!wantsSitemap && !wantsAdmin && !url.pathname.startsWith(base + '/')) return null;
     try {
+      if (wantsAdmin) return await adminPage();
       if (wantsSitemap)
         return new Response(await ctx.sitemap(), {
           headers: { ...BASE_HEADERS, 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'public, max-age=3600' },
@@ -260,5 +270,26 @@ export function createCMS({
     resetTotp: ctx.resetTotp,
     close,
     basePath: base,
+    adminPath: adminUrl,
   };
+}
+
+/**
+ * Where the dashboard lives: basePath + /admin unless adminPath names another address. Any path on the site will do,
+ * as long as it is not one Contentment already answers.
+ */
+function defineAdminPath(adminPath, base) {
+  if (adminPath === undefined) return `${base}/admin`;
+  const p = typeof adminPath === 'string' ? adminPath.replace(/\/+$/, '') : '';
+  const taken = ['/api', '/media', '/oauth', '/mcp', ...Object.keys(STATIC)].some((x) => p === base + x || p.startsWith(`${base + x}/`));
+  if (
+    !/^(\/[\w.~-]+)+$/.test(p) ||
+    p.length > 200 ||
+    taken ||
+    p === base ||
+    ['/sitemap.xml', '/robots.txt'].includes(p) ||
+    p.startsWith('/.well-known')
+  )
+    throw new TypeError(`adminPath must be an address such as /editor or ${base}/team that Contentment does not already use`);
+  return p;
 }

@@ -274,6 +274,8 @@ export interface CMSOptions {
   cache?: SharedCache;
   /** Default '/cms'. */
   basePath?: string;
+  /** The dashboard's address. Default basePath + '/admin'; any other path such as '/editor' works, and the old one answers 404. */
+  adminPath?: string;
   /** Your public address, e.g. 'https://example.com'. Set it behind a proxy. */
   origin?: string;
   /** Leave on outside local http. Default true. */
@@ -356,6 +358,8 @@ export interface CMS {
   /** The configured languages, or null. */
   languages: { default: string; all: string[]; others: string[] } | null;
   basePath: string;
+  /** Where the dashboard is, e.g. '/cms/admin'. */
+  adminPath: string;
   close(): Promise<void>;
 }
 

@@ -264,3 +264,28 @@ test('toNode: failures on the server side are 500s, and bodies are streamed', as
   assert.equal((await fetch(`http://127.0.0.1:${throwing.address().port}/boom`)).status, 500);
   assert.ok(errors.length, 'a throwing onError is logged');
 });
+
+test('adminPath moves the dashboard and every link to it', async (t) => {
+  const { createCMS } = await import('../src/index.js');
+  const { mkdtemp } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'cms-admin-'));
+  const cms = createCMS({ storage: { type: 'file', dir }, adminPath: '/editor/', origin: 'https://site.test' });
+  t.after(() => cms.close());
+  assert.equal(cms.adminPath, '/editor');
+  const page = await cms.handle(new Request('https://site.test/editor'));
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+  assert.match(await page.text(), /src="\/cms\/admin\.js"/);
+  assert.equal((await cms.handle(new Request('https://site.test/cms/admin'))).status, 404);
+  assert.equal(await cms.handle(new Request('https://site.test/editor/x')), null);
+  assert.equal((await (await cms.handle(new Request('https://site.test/cms/api/me'))).json()).admin, '/editor');
+  for (const bad of ['editor', '/cms/api', '/cms/api/x', '/cms/client.js', '/cms', '/', '/a//b', '/a b', '/sitemap.xml', '/.well-known/x'])
+    assert.throws(() => createCMS({ storage: { type: 'file', dir }, adminPath: bad }), /adminPath/, bad);
+  // The default stays where it was.
+  const plain = createCMS({ storage: { type: 'file', dir } });
+  t.after(() => plain.close());
+  assert.equal(plain.adminPath, '/cms/admin');
+  assert.equal((await plain.handle(new Request('https://site.test/cms/admin'))).status, 200);
+});
