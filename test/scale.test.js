@@ -328,3 +328,35 @@ test('file storage: a stale lock is taken over, and a lock is only removed by it
   );
   assert.ok(results.some((r) => r.status === 'fulfilled'));
 });
+
+test('file storage: listing again reads only the files that changed', async (t) => {
+  const { createStorage } = await import('../src/storage.js');
+  const { createRecords } = await import('../src/records.js');
+  const dir = mkdtempSync(join(tmpdir(), 'contentment-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const base = createStorage({ type: 'file', dir });
+  let reads = 0;
+  const counted = {
+    ...base,
+    get: (...a) => {
+      reads++;
+      return base.get(...a);
+    },
+  };
+  const records = createRecords(counted);
+  for (let i = 0; i < 50; i++) await records.create(`items/posts/p${i}.json`, { id: `p${i}`, n: i });
+  // A second process, so nothing is cached yet.
+  const fresh = createRecords(counted);
+  reads = 0;
+  assert.equal((await fresh.list('items/posts/')).length, 50);
+  assert.equal(reads, 50, 'first listing reads every file');
+  reads = 0;
+  await fresh.list('items/posts/');
+  assert.equal(reads, 0, 'nothing changed, nothing read');
+  // Another process changes one item, keeping the same size.
+  await records.update('items/posts/p7.json', (row) => ({ ...row, n: 8 }));
+  reads = 0;
+  const after = await fresh.list('items/posts/');
+  assert.equal(reads, 1, 'only the changed file is read');
+  assert.equal(after.find((r) => r.id === 'p7').n, 8);
+});

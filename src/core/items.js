@@ -132,6 +132,17 @@ export function setupItems(ctx) {
     return result;
   }
 
+  // The searchable form of each stored item, worked out once per version. Cached records are never changed in
+  // place, so the record object itself is the key; a doc with a scheduled change is redone once that time comes.
+  const docs = { true: new WeakMap(), false: new WeakMap() };
+  function docOf(c, row, draft, now) {
+    const known = docs[draft].get(row);
+    if (known && (known.nextAt === null || known.nextAt > now)) return known;
+    const doc = indexDoc(c, row, now, { draft });
+    docs[draft].set(row, doc);
+    return doc;
+  }
+
   async function search(c, options, { draft = false } = {}) {
     const q = parseQuery(c, options);
     let found;
@@ -141,8 +152,9 @@ export function setupItems(ctx) {
       found = await storage.index.query(c.name, q);
     } else {
       const rows = await records.list(`items/${c.name}/`, draft ? 0 : publicAge);
+      const now = Date.now();
       found = queryInMemory(
-        rows.map((row) => ({ key: itemPath(c.name, row.id), doc: indexDoc(c, row, Date.now(), { draft }) })),
+        rows.map((row) => ({ key: itemPath(c.name, row.id), doc: docOf(c, row, draft, now) })),
         q,
       );
     }

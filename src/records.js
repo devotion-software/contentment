@@ -31,8 +31,9 @@ export function createRecords(storage, shared) {
   const cache = shared ?? memoryCache(); // key -> {data, etag, at}; data is never changed in place
   const lists = new Map();
   const queues = new Map();
-  const remember = async (key, data, etag, at = Date.now()) => {
-    const entry = { data, etag, at };
+  // stamp: the file storage's cheap version marker, when the driver gives one (see list).
+  const remember = async (key, data, etag, at = Date.now(), stamp = undefined) => {
+    const entry = { data, etag, at, ...(stamp && { stamp }) };
     await cache.set(key, entry);
     return entry;
   };
@@ -43,8 +44,8 @@ export function createRecords(storage, shared) {
     if (hit && Date.now() - hit.at < maxAge) return hit;
     const at = Date.now();
     const found = await storage.get(key, { ifNoneMatch: hit?.etag });
-    if (found?.notModified) return remember(key, hit.data, hit.etag, at);
-    return found ? remember(key, JSON.parse(found.body), found.etag, at) : remember(key, null, undefined, at);
+    if (found?.notModified) return remember(key, hit.data, hit.etag, at, found.stamp);
+    return found ? remember(key, JSON.parse(found.body), found.etag, at, found.stamp) : remember(key, null, undefined, at);
   }
   const read = async (key, maxAge = 0) => (await readEntry(key, maxAge)).data;
 
@@ -56,9 +57,10 @@ export function createRecords(storage, shared) {
     for (let i = 0; i < listing.items.length; i += 16) {
       out.push(
         ...(await Promise.all(
-          listing.items.slice(i, i + 16).map(async ({ key, etag }) => {
+          listing.items.slice(i, i + 16).map(async ({ key, etag, stamp }) => {
             const hit = await cache.get(key);
-            return etag && hit?.etag === etag ? hit.data : read(key, maxAge);
+            // Unchanged since it was last read (same etag, or for files the same stamp): no need to read it again.
+            return (etag && hit?.etag === etag) || (stamp && hit?.stamp === stamp) ? hit.data : read(key, maxAge);
           }),
         )),
       );

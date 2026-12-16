@@ -27,6 +27,12 @@ const checkPrefix = (p) => {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/*
+ * Which version of a file this is, without reading it. Every write renames a new file into place, so the inode
+ * changes each time; with the size and the modified time to the nanosecond, a listing can tell an unchanged file.
+ */
+const stampOf = (info) => `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}`;
+
 function fileStorage({ dir = './cms-data' }) {
   const path = (key) => join(dir, check(key));
   const hash = (b) => createHash('sha256').update(b).digest('hex');
@@ -96,10 +102,22 @@ function fileStorage({ dir = './cms-data' }) {
 
   return {
     async get(key, { ifNoneMatch } = {}) {
-      const body = await read(path(key));
-      if (!body) return null;
-      const etag = hash(body);
-      return etag === ifNoneMatch ? { notModified: true } : { body, etag };
+      // The stamp comes from the same open file as the body, so the two always belong together.
+      let handle;
+      try {
+        handle = await open(path(key), 'r');
+      } catch (e) {
+        if (e.code === 'ENOENT') return null;
+        throw e;
+      }
+      try {
+        const stamp = stampOf(await handle.stat({ bigint: true }));
+        const body = await handle.readFile();
+        const etag = hash(body);
+        return etag === ifNoneMatch ? { notModified: true, stamp } : { body, etag, stamp };
+      } finally {
+        await handle.close();
+      }
     },
     async put(key, body, { ifMatch, onlyIfNew } = {}) {
       const p = path(key);
@@ -128,8 +146,8 @@ function fileStorage({ dir = './cms-data' }) {
         names
           .filter((n) => KEY.test(prefix + n))
           .map(async (n) => {
-            const info = await stat(join(dir, prefix, n)).catch(() => null);
-            return info && { key: prefix + n, modified: info.mtimeMs };
+            const info = await stat(join(dir, prefix, n), { bigint: true }).catch(() => null);
+            return info && { key: prefix + n, modified: Number(info.mtimeMs), stamp: stampOf(info) };
           }),
       );
       return found.filter(Boolean);

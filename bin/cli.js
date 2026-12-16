@@ -68,6 +68,7 @@ if (help || command === 'help') {
   console.log(USAGE);
   process.exit(0);
 }
+const LARGE_COLLECTION = 5000;
 const print = (data) => console.log(JSON.stringify(data, null, 2));
 
 async function options() {
@@ -199,6 +200,18 @@ try {
           : 'sharp not installed (optional): pictures are served as uploaded. Run: npm install sharp',
       );
       if (o.seo) await check('seo.siteUrl is https', async () => o.seo.siteUrl);
+      // File and S3 storage search a collection by going through all of it; a database keeps an index.
+      const type = o.storage?.type ?? 'file';
+      if (['file', 's3'].includes(type)) {
+        for (const name of defineCollections(o.collections).keys()) {
+          await check(`collection "${name}" size`, async () => {
+            const { total } = await cms.find(name, { limit: 1 });
+            return total > LARGE_COLLECTION
+              ? `${total} items. With ${type} storage every list or search goes through all of them; above about ${LARGE_COLLECTION} consider sqlite or postgres storage, which keep an index`
+              : `${total} items`;
+          });
+        }
+      }
       report.ok = report.checks.every((c) => c.ok);
       if (asJson) print(report);
       else {

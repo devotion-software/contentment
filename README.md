@@ -17,6 +17,8 @@ Open http://localhost:3000/cms/admin to sign in, then visit http://localhost:300
 
 Content, accounts, sessions and uploads all go to the one place you pick.
 
+File and S3 storage are right for most sites. They have no search index, so listing or searching a collection goes through every item in it (items that have not changed are not read again). Above about 5,000 items in one collection, use SQLite (built into Node) or PostgreSQL, which keep an index; `contentment doctor` tells you when a collection gets that big.
+
 **Files on the server** (default):
 
 ```js
