@@ -88,5 +88,6 @@ a.card:hover { transform: translateY(-3px); box-shadow: 0 2px 4px rgb(31 59 45 /
 .prose { max-width: 68ch; font-size: 1.08rem; }
 .prose h2, .prose h3 { margin-top: 1.4em; }
 .prose img { border-radius: var(--radius); }
-.page-head { padding: 64px 0 24px; }
+/* Top and bottom only: the sides come from .wrap, so headings never touch the edge of a narrow window. */
+.page-head { padding-top: 64px; padding-bottom: 24px; }
 .empty { padding: 40px; text-align: center; border: 2px dashed var(--line); border-radius: var(--radius); color: var(--ink-soft); }
