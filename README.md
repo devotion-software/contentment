@@ -14,6 +14,12 @@ From a clone of the repository:
 
 Open http://localhost:3000/cms/admin to sign in, then visit http://localhost:3000 and press **Edit page**.
 
+The dashboard opens on **Pages**: every page of the site, found from the home page, the sitemap and the links between
+pages (read in your browser, up to 200). For each page it lists the headings and editable areas in order, the collection
+lists on it, which pages it links to and which link to it, and any links that lead nowhere. **Edit on page** opens the page
+with editing turned on. **Text content** lists every piece of page text that has been changed, with its status.
+Pages built entirely in the browser by scripts show no editable areas there, but can still be edited on the page.
+
 ## Choose where everything is stored
 
 Content, accounts, sessions and uploads all go to the one place you pick.

@@ -1290,6 +1290,11 @@
     new MutationObserver(placeSoon).observe(document.body, { childList: true, subtree: true });
     bar.onmousedown = (e) => e.preventDefault();
     root().append(bar);
+    // The dashboard's Pages screen links here with #cms-edit to start editing straight away.
+    if (location.hash === '#cms-edit') {
+      window.history.replaceState(window.history.state, '', location.pathname + location.search);
+      toggle.click();
+    }
   }
 
   async function init() {

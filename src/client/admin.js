@@ -43,6 +43,7 @@
   // ---- Small pieces of the page ---------------------------------------------------------------------
   const ICONS = {
     pages: 'M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6',
+    text: 'M4 6h16M4 12h16M4 18h10',
     list: 'M4 6h16M4 12h16M4 18h10',
     media:
       'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM21 16l-5-5-9 9M9 8.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3',
@@ -360,6 +361,318 @@
   const label = (key) => (key === 'seo-default' ? 'Site defaults' : key.startsWith('seo:') ? `/${key.slice(4).replaceAll(':', '/')}` : key);
   const TYPES = { text: 'Text', rich: 'Formatted text', image: 'Image', link: 'Link', seo: 'Search and sharing' };
 
+  /**
+   * Finds the site's pages the way a visitor would: from the home page, the sitemap and the links between pages, read here
+   * in the editor's browser (same site, so it sees what visitors see). Scripts on those pages never run: they are parsed only.
+   */
+  const SCAN_KEY = 'contentment-pages';
+  const on = (node, click) => (node.addEventListener('click', click), node);
+  async function scanSite(progress) {
+    const MAX = 200;
+    const admin = me.admin || `${BASE}/admin`;
+    const pathOf = (href, from) => {
+      let u;
+      try {
+        u = new URL(href, location.origin + from);
+      } catch {
+        return null;
+      }
+      if (u.origin !== location.origin || !/^https?:$/.test(u.protocol)) return null;
+      const p = u.pathname === '/' ? '/' : u.pathname.replace(/\/+$/, '');
+      if (p === admin || p.startsWith(`${BASE}/`) || /\.(?!html?$)[a-z0-9]{1,5}$/i.test(p)) return null;
+      // Item pages that take ?slug= keep it; every other query string is the same page.
+      return /^\?slug=[\w-]+$/.test(u.search) ? p + u.search : p;
+    };
+    const queue = ['/'];
+    try {
+      const r = await fetch('/sitemap.xml');
+      if (r.ok)
+        for (const m of (await r.text()).matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g)) queue.push(pathOf(m[1].replaceAll('&amp;', '&'), '/'));
+    } catch {
+      /* no sitemap: links will do */
+    }
+    const pages = new Map();
+    const read = async (path) => {
+      const page = { path, title: '', parts: [], links: [], status: 0 };
+      pages.set(path, page);
+      try {
+        const r = await fetch(path, { headers: { accept: 'text/html' } });
+        page.status = r.status;
+        if (r.redirected) page.movedTo = pathOf(r.url, '/');
+        if (!r.ok || !(r.headers.get('content-type') ?? '').includes('text/html')) return;
+        const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+        page.title = doc.title.trim().slice(0, 200);
+        // The page's layout: headings and editable areas in reading order, with lists of collection items folded together.
+        const inItem = (n) => n.parentElement?.closest('[data-cms-collection], [data-cms-item], [data-cms-of], template');
+        for (const n of doc.body?.querySelectorAll('h1, h2, [data-cms], [data-cms-collection], [data-cms-item], [data-cms-of]') ?? []) {
+          if (n.closest('template') || inItem(n)) continue;
+          const last = page.parts.at(-1);
+          if (n.dataset.cms) {
+            const type = n.dataset.cmsType || { IMG: 'image', A: 'link' }[n.tagName] || 'text';
+            page.parts.push({
+              kind: 'area',
+              key: n.dataset.cms,
+              type,
+              text: n.textContent.trim().replace(/\s+/g, ' ').slice(0, 120),
+              alt: n.getAttribute('alt') ?? '',
+            });
+          } else if (n.dataset.cmsCollection || n.dataset.cmsOf) {
+            const name = n.dataset.cmsCollection || n.dataset.cmsOf;
+            const count = n.dataset.cmsCollection ? n.querySelectorAll(':scope > :not(template)').length : 1;
+            if (n.dataset.cmsOf && last?.kind === 'list' && last.name === name && !last.own) last.count++;
+            else page.parts.push({ kind: 'list', name, count, own: !!n.dataset.cmsCollection });
+          } else if (n.dataset.cmsItem) page.parts.push({ kind: 'item', name: n.dataset.cmsItem });
+          else if (n.textContent.trim())
+            page.parts.push({ kind: 'heading', level: n.tagName, text: n.textContent.trim().replace(/\s+/g, ' ').slice(0, 120) });
+        }
+        const links = new Set();
+        for (const a of doc.querySelectorAll('a[href]')) {
+          const p = pathOf(a.getAttribute('href'), path);
+          if (p && p !== path) links.add(p);
+        }
+        page.links = [...links];
+        queue.push(...page.links);
+      } catch {
+        page.status = page.status || -1;
+      }
+    };
+    const worker = async () => {
+      while (pages.size < MAX) {
+        const next = queue.shift();
+        if (next === undefined) {
+          if (busy === 0) return;
+          await new Promise((r) => setTimeout(r, 50));
+          continue;
+        }
+        if (!next || pages.has(next)) continue;
+        busy++;
+        await read(next);
+        busy--;
+        progress(pages.size);
+      }
+    };
+    let busy = 0;
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    const result = { at: Date.now(), capped: pages.size >= MAX, pages: [...pages.values()] };
+    try {
+      sessionStorage.setItem(SCAN_KEY, JSON.stringify(result));
+    } catch {
+      /* too big to keep: scan again next time */
+    }
+    return result;
+  }
+
+  async function pagesView(rescan = false) {
+    let scan;
+    try {
+      scan = rescan ? null : JSON.parse(sessionStorage.getItem(SCAN_KEY));
+    } catch {
+      /* unreadable: scan again */
+    }
+    if (!scan) {
+      const note = el('p', { className: 'muted', textContent: 'Reading your site’s pages…' });
+      view.replaceChildren(head('Pages', 'Every page of your site, what can be edited on it and how the pages link to each other.'), note);
+      scan = await scanSite((n) => (note.textContent = `Reading your site’s pages… ${n} found`));
+    }
+    const entries = new Map((await api('/entries')).map((e) => [e.key, e]));
+    const pages = scan.pages.filter((p) => p.status === 200 && !p.movedTo).sort((a, b) => a.path.localeCompare(b.path));
+    const broken = scan.pages.filter((p) => p.status !== 200 && !p.movedTo);
+    const from = new Map();
+    for (const p of pages) for (const l of p.links) from.set(l, [...(from.get(l) ?? []), p.path]);
+    const rowOf = new Map();
+
+    const jump = (path) =>
+      on(el('a', { href: path, textContent: path }), (e) => {
+        const r = rowOf.get(path);
+        if (!r) return; // not one of the pages listed: open it
+        e.preventDefault();
+        if (r.group) r.group.open = true;
+        r.details.open = true;
+        r.node.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      });
+    const chips = (paths) =>
+      paths.length
+        ? el('div', { className: 'chips' }, ...paths.flatMap((p, i) => [i ? ' ' : '', jump(p)]))
+        : el('p', { className: 'muted', textContent: 'None' });
+
+    const describe = (part) => {
+      if (part.kind === 'heading') return el('li', { className: `layout-heading ${part.level.toLowerCase()}`, textContent: part.text });
+      if (part.kind === 'list') {
+        const c = collections.find((c) => c.name === part.name);
+        const go = c
+          ? on(el('a', { href: `#${c.name}`, textContent: c.label }), (e) => {
+              e.preventDefault();
+              guard(() => open(`collection:${c.name}`))();
+            })
+          : part.name;
+        return el(
+          'li',
+          { className: 'layout-list' },
+          badge('List', 'muted'),
+          ' ',
+          `${part.count} ${part.count === 1 ? 'item' : 'items'} from `,
+          go,
+          ' (edit in the dashboard)',
+        );
+      }
+      if (part.kind === 'item')
+        return el('li', { className: 'layout-list' }, badge('Item', 'muted'), ' ', `One item from ${part.name}, chosen by the address`);
+      const e = entries.get(part.key);
+      return el(
+        'li',
+        {},
+        badge(TYPES[part.type] ?? part.type, 'muted'),
+        ' ',
+        el('span', { textContent: part.type === 'image' ? part.alt || 'Picture' : part.text || '(empty)' }),
+        ' ',
+        e && e.status !== 'published' ? statusBadge(e) : null,
+      );
+    };
+
+    const search = input({ type: 'search', placeholder: 'Search pages', ariaLabel: 'Search pages' });
+    const list = el('div');
+    const show = () => {
+      const q = search.value.toLowerCase();
+      rowOf.clear();
+      const rows = pages
+        .filter((p) => `${p.title} ${p.path}`.toLowerCase().includes(q))
+        .map((p) => {
+          const areas = p.parts.filter((x) => x.kind === 'area');
+          const keys = new Set(areas.map((x) => x.key));
+          const waiting = [...keys].filter((k) => entries.get(k) && entries.get(k).status !== 'published').length;
+          const lists = [
+            ...new Set(
+              p.parts
+                .filter((x) => x.kind !== 'area' && x.kind !== 'heading')
+                .map((x) => collections.find((c) => c.name === x.name)?.label ?? x.name),
+            ),
+          ];
+          const incoming = from.get(p.path) ?? [];
+          const details = el(
+            'details',
+            { className: 'page-details' },
+            el('summary', { textContent: 'Layout and links' }),
+            el(
+              'div',
+              { className: 'page-grid' },
+              el(
+                'div',
+                {},
+                el('h4', { textContent: 'On this page' }),
+                p.parts.length
+                  ? el('ol', { className: 'layout' }, ...p.parts.map(describe))
+                  : el('p', {
+                      className: 'muted',
+                      textContent:
+                        'Nothing editable was found. Pages built in the browser by scripts can show nothing here and still be editable.',
+                    }),
+              ),
+              el(
+                'div',
+                {},
+                el('h4', { textContent: `Links to (${p.links.length})` }),
+                chips(p.links),
+                el('h4', { textContent: `Linked from (${incoming.length})` }),
+                chips(incoming),
+              ),
+            ),
+          );
+          const node = row({
+            title: p.title || p.path,
+            badges: [
+              waiting ? badge(`${waiting} not published`, 'warn') : null,
+              !incoming.length && p.path !== '/' ? badge('No links to it', 'muted') : null,
+            ],
+            meta: [
+              el('code', { textContent: p.path }),
+              `${keys.size} editable ${keys.size === 1 ? 'area' : 'areas'}`,
+              lists.length ? `Lists: ${lists.join(', ')}` : null,
+              `Linked from ${incoming.length}`,
+            ],
+            actions: [
+              el('a', { className: 'button primary', href: `${p.path}#cms-edit`, textContent: 'Edit on page' }),
+              el('a', { className: 'button', href: p.path, target: '_blank', rel: 'noopener', textContent: 'View ↗' }),
+            ],
+          });
+          node.classList.add('page-row');
+          node.append(details);
+          rowOf.set(p.path, { node, details });
+          return { path: p.path, node };
+        });
+      // Pages that share a parent address (/adopt/biscuit, /adopt/bramble…) are usually one page per collection item:
+      // fold them into one group so the list stays readable.
+      const parentOf = (path) => (path.includes('?') ? path.split('?')[0] : path.replace(/\/[^/]*$/, '')) || '/';
+      const counts = new Map();
+      for (const r of rows) counts.set(parentOf(r.path), (counts.get(parentOf(r.path)) ?? 0) + 1);
+      const out = [];
+      const groups = new Map();
+      for (const r of rows) {
+        const parent = parentOf(r.path);
+        if (counts.get(parent) < 4 || parent === '/' || q) {
+          out.push(r.node);
+          continue;
+        }
+        let g = groups.get(parent);
+        if (!g) {
+          g = { box: el('div', { className: 'list' }), details: null };
+          g.details = el(
+            'details',
+            { className: 'page-group' },
+            el(
+              'summary',
+              {},
+              el('strong', { textContent: `${counts.get(parent)} pages under ` }),
+              el('code', { textContent: `${parent}/` }),
+            ),
+            g.box,
+          );
+          groups.set(parent, g);
+          out.push(el('div', { className: 'item page-row' }, g.details));
+        }
+        g.box.append(r.node);
+        rowOf.get(r.path).group = g.details;
+      }
+      list.replaceChildren(listOf(out, q ? 'No page matches.' : 'No pages found. Is the site served from this address?'));
+    };
+    search.oninput = show;
+    show();
+    return [
+      head(
+        'Pages',
+        `${pages.length} ${pages.length === 1 ? 'page' : 'pages'} found by following your site’s links${scan.capped ? ' (stopped at 200)' : ''}, read ${ago(new Date(scan.at).toISOString())}.`,
+        button(
+          'Scan again',
+          guard(async () => {
+            view.replaceChildren(...(await pagesView(true)));
+          }),
+        ),
+      ),
+      el('div', { className: 'toolbar' }, search),
+      list,
+      broken.length
+        ? el(
+            'section',
+            { className: 'card' },
+            el('h3', { textContent: 'Links that lead nowhere' }),
+            el('p', { textContent: 'These addresses are linked from your pages but did not open.' }),
+            el(
+              'ul',
+              {},
+              ...broken.map((b) =>
+                el(
+                  'li',
+                  {},
+                  el('code', { textContent: b.path }),
+                  ` (${b.status > 0 ? b.status : 'failed'}) from `,
+                  ...(from.get(b.path) ?? []).flatMap((p, i) => [i ? ', ' : '', jump(p)]),
+                ),
+              ),
+            ),
+          )
+        : null,
+    ].filter(Boolean);
+  }
+
   const filters = {}; // per screen: which filter button is on
   async function entryList(tab, keep, empty, before = []) {
     const entries = (await api('/entries')).filter(keep);
@@ -641,14 +954,23 @@
       : '';
 
   const views = {
+    async Pages() {
+      return pagesView();
+    },
+
     async Content() {
-      return entryList('Content', (e) => !isSeo(e), 'Nothing yet. Open your site and choose “Edit page” to change its text and pictures.', [
-        head(
-          'Pages',
-          'Text and pictures on your site’s pages. To change something where it appears, open the page and choose Edit page.',
-          el('a', { className: 'button', href: '/', textContent: 'Open the site ↗' }),
-        ),
-      ]);
+      return entryList(
+        'Content',
+        (e) => !isSeo(e) && e.type !== 'image',
+        'Nothing yet. Text appears here once someone changes it: open a page and choose “Edit page”.',
+        [
+          head(
+            'Text content',
+            'Every piece of page text that has been changed at least once. Pictures are changed on the page itself; see Pages for everything each page holds.',
+            el('a', { className: 'button', href: '/', textContent: 'Open the site ↗' }),
+          ),
+        ],
+      );
     },
 
     async SEO() {
@@ -1580,7 +1902,7 @@
   }
 
   // Collections get their own keys, so one named "media" or "users" never replaces a built-in screen.
-  const NAMES = { Content: 'Pages', SEO: 'SEO', Users: 'People' };
+  const NAMES = { Content: 'Text content', SEO: 'SEO', Users: 'People' };
   const labels = Object.fromEntries(Object.keys(views).map((k) => [k, NAMES[k] ?? k]));
   for (const c of collections) {
     const key = `collection:${c.name}`;
@@ -1640,12 +1962,13 @@
         (t !== 'Redirects' || canPublish) &&
         (t !== 'Review' || canPublish);
   const GROUPS = [
-    ['Content', ['Content', ...collections.map((c) => `collection:${c.name}`), 'Media', 'SEO']],
+    ['Content', ['Pages', 'Content', ...collections.map((c) => `collection:${c.name}`), 'Media', 'SEO']],
     ['Publishing', ['Review', 'Redirects']],
     ['Site', ['Users', 'Activity', 'Backup']],
   ];
   const ICON_OF = {
-    Content: 'pages',
+    Pages: 'pages',
+    Content: 'text',
     Media: 'media',
     SEO: 'seo',
     Review: 'review',
@@ -1736,7 +2059,7 @@
   const [, hashName, hashId] = /^#([a-z][a-z0-9_-]*)(?:\/([\w-]+))?$/.exec(location.hash) ?? [];
   const wanted = collections.find((c) => c.name === hashName);
   await guard(async () => {
-    await open(wanted ? `collection:${wanted.name}` : 'Content');
+    await open(wanted ? `collection:${wanted.name}` : hashName === 'text' ? 'Content' : 'Pages');
     if (wanted && hashId) view.replaceChildren(...(await itemEditor(wanted, hashId)));
   })();
 })();
