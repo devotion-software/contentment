@@ -194,8 +194,10 @@ export function setupDocuments(ctx) {
         if (at !== undefined && (!Number.isSafeInteger(at) || at <= now)) throw new HttpError(400, 'Scheduled time must be in the future');
         row.firstPublished ??= at ?? now;
         if (at === undefined && !doc.personal) delete row.review; // approved by publishing
+        row.seq = (row.seq ?? 0) + 1;
         row.releases.push({
           id: versionId(at ?? now),
+          seq: row.seq,
           value,
           publishAt: at ?? now,
           by: user.email,

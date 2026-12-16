@@ -35,3 +35,29 @@ test('your own draft comes with what is live, to compare the two', async (t) => 
   assert.equal(after['home.intro'].mine, true);
   assert.equal(after['home.intro'].rev, intro.data.rev);
 });
+
+test('publishing twice in the same millisecond keeps the later version live', async (t) => {
+  const { api } = await setup(t, {}, 'publisher');
+  // Fast storage (SQLite) can publish twice within one millisecond; freeze the clock to make that certain.
+  const frozen = Date.now();
+  t.mock.method(Date, 'now', () => frozen);
+  let rev = 0;
+  for (let i = 1; i <= 12; i++) {
+    const saved = await api('PUT', '/entries/home.tie', { type: 'text', value: `v${i}`, rev });
+    assert.equal(saved.status, 200, JSON.stringify(saved.data));
+    const pub = await api('POST', '/entries/home.tie/publish', { rev: saved.data.rev });
+    assert.equal(pub.status, 200, JSON.stringify(pub.data));
+    rev = pub.data.rev;
+    const live = (await api('GET', '/content?keys=home.tie')).data['home.tie'].value;
+    assert.equal(live, `v${i}`, `publish ${i}`);
+  }
+  const versions = (await api('GET', '/entries/home.tie/versions')).data;
+  assert.deepEqual(
+    versions.slice(0, 3).map((v) => [v.value, v.state]),
+    [
+      ['v12', 'live'],
+      ['v11', 'old'],
+      ['v10', 'old'],
+    ],
+  );
+});

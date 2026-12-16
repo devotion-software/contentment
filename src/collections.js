@@ -262,12 +262,16 @@ const column = (type, v) => {
   return { s: norm(v), n: null };
 };
 
+/**
+ * Newest release first. Two releases published in the same millisecond are told apart by seq, a counter kept on the
+ * record, so the later one always wins; the id only breaks ties between releases from before seq existed.
+ */
+export const newestFirst = (a, b) => b.publishAt - a.publishAt || (b.seq ?? 0) - (a.seq ?? 0) || (b.id < a.id ? -1 : 1);
+
 /** What is searchable about an item. draft: a draft value to use instead (previews). Databases store this; files compute it on demand. */
 export function indexDoc(collection, row, now = Date.now(), { draft = false } = {}) {
   if (!row || row.deleted) return null;
-  const live = draft
-    ? { value: draft, publishAt: row.createdAt }
-    : row.releases.filter((v) => v.publishAt <= now).sort((a, b) => b.publishAt - a.publishAt)[0];
+  const live = draft ? { value: draft, publishAt: row.createdAt } : row.releases.filter((v) => v.publishAt <= now).sort(newestFirst)[0];
   const future = row.releases.filter((v) => v.publishAt > now).map((v) => v.publishAt);
   const doc = { collection: collection.name, visible: !!live, nextAt: future.length ? Math.min(...future) : null, text: '', fields: {} };
   if (!live) return doc;

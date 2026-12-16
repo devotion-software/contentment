@@ -4,6 +4,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import * as s from '../security.js';
+import { newestFirst } from '../collections.js';
 
 export const { HttpError } = s;
 export const RANK = { editor: 1, publisher: 2, admin: 3 };
@@ -18,7 +19,7 @@ export const BASE_HEADERS = {
   'cache-control': 'no-store',
 };
 
-export const newestFirst = (a, b) => b.publishAt - a.publishAt || (b.id < a.id ? -1 : 1);
+export { newestFirst };
 export const liveOf = (row) => row.releases.filter((v) => v.publishAt <= Date.now()).sort(newestFirst)[0];
 // Hashed file names keep keys that differ only in case apart on every filesystem.
 export const entryPath = (key) => `entries/${s.sha256(key)}.json`;
