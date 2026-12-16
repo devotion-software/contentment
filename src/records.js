@@ -5,10 +5,19 @@ import { Conflict } from './storage.js';
  *  (async get/set/delete of {data, etag, at}) so that all of them share one, such as Redis. A shared
  *  cache is only ever used together with the stored etag, so it can make reads cheaper but never wrong. */
 export function memoryCache(limit = 20000) {
+  // Least recently used goes first: a Map keeps insertion order, so a hit is moved to the end.
   const map = new Map();
   return {
-    get: (key) => map.get(key),
-    set: (key, value) => { if (map.size > limit) map.clear(); map.set(key, value); },
+    get: (key) => {
+      const value = map.get(key);
+      if (value !== undefined) { map.delete(key); map.set(key, value); }
+      return value;
+    },
+    set: (key, value) => {
+      map.delete(key);
+      map.set(key, value);
+      while (map.size > limit) map.delete(map.keys().next().value);
+    },
     delete: (key) => { map.delete(key); },
   };
 }

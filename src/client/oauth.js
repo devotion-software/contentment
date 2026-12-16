@@ -48,7 +48,10 @@
     const max = RANK[info.user.role] ?? 1;
     const options = [['read', 'Read only: look at content, change nothing', 1], ['editor', 'Edit: save drafts and upload files', 1], ['publisher', 'Edit and publish: can make changes live', 2], ['admin', 'Admin: also manage people and read the activity log. Only for tasks that need it', 3]]
       .filter(([, , need]) => need <= max);
-    const chosen = options.some(([v]) => v === me.cap) ? me.cap : 'editor';
+    // The app chose its own name, so it proves nothing. An app the owner has not vetted never starts on admin access.
+    const host = new URL(me.redirect).host;
+    const checked = me.checked === '1';
+    const chosen = options.some(([v]) => v === me.cap) && (checked || me.cap !== 'admin') ? me.cap : 'editor';
     const radios = options.map(([value, text]) => el('label', { style: 'display:flex;gap:.5rem;align-items:center' }, el('input', { type: 'radio', name: 'cap', value, checked: value === chosen }), text));
     const msg = el('div', { className: 'msg error' });
     const go = (url) => { location.assign(url); };
@@ -60,10 +63,17 @@
         go(r.redirect);
       } catch (e) { msg.textContent = e.message; }
     };
-    say(el('p', {}, el('strong', { textContent: me.client }), ` wants to work on this site as ${info.user.email}.`),
+    const adminRadio = radios.find((l) => l.firstChild.value === 'admin');
+    if (adminRadio && !checked) adminRadio.append(el('strong', { textContent: ' Only for an app you set up yourself.' }));
+    say(
+      el('p', {}, 'An app wants to work on this site as ', el('strong', { textContent: info.user.email }), '.'),
+      el('div', { className: 'msg', role: 'note', style: 'border:2px solid #b26a00;padding:.75rem;border-radius:6px;margin:1rem 0' },
+        el('p', { style: 'margin:0 0 .25rem' }, 'Access goes to ', el('strong', { style: 'font-size:1.25em;word-break:break-all', textContent: host })),
+        el('p', { style: 'margin:0', textContent: checked
+          ? `It calls itself “${me.client}”. The site owner allowed apps that return to this address.`
+          : `It calls itself “${me.client}”, but any app can use any name. Only continue if you started this from an app you trust and ${host} belongs to it.` })),
       el('p', { textContent: 'It will only be able to do what you choose here, and what your own account can do. You can disconnect it any time under Account, API tokens.' }),
-      ...radios, msg, row(el('button', { textContent: 'Cancel', onclick: deny }), el('button', { className: 'primary', textContent: 'Allow', onclick: approve })),
-      el('p', { className: 'hint', textContent: `After you allow, you will be sent to ${new URL(me.redirect).host}.` }));
+      ...radios, msg, row(el('button', { textContent: 'Cancel', onclick: deny }), el('button', { className: 'primary', textContent: 'Allow', onclick: approve })));
   }
 
   async function start() {

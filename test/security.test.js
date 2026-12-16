@@ -187,3 +187,12 @@ test('behind a trusted proxy, visitors get their own sign-in limits; a password 
   await cms.setPassword('a@x.test', 'a brand new long password');
   assert.equal((await login('a@x.test', 'a brand new long password', '9.9.9.9')).status, 200);
 });
+
+test('secrets are compared without leaking how much matched', async () => {
+  const { sameSecret } = await import('../src/security.js');
+  assert.equal(sameSecret('abc', 'abc'), true);
+  assert.equal(sameSecret('abc', 'abd'), false);
+  assert.equal(sameSecret('abc', 'abcd'), false);
+  for (const bad of [null, undefined, '', 5]) { assert.equal(sameSecret(bad, 'abc'), false); assert.equal(sameSecret('abc', bad), false); }
+  assert.equal(sameSecret('', ''), false, 'two missing secrets never match');
+});

@@ -120,7 +120,6 @@ test('hosted MCP: full sign-in, use through the official client, refresh and rem
   const next = await (await c.token({ grant_type: 'refresh_token', refresh_token: issued.refresh_token })).json();
   assert.match(next.access_token, /^cmt_/);
   assert.notEqual(next.refresh_token, issued.refresh_token);
-  assert.equal((await (await c.token({ grant_type: 'refresh_token', refresh_token: issued.refresh_token })).json()).error, 'invalid_grant');
   // Another client cannot use it.
   const other = await connectApp(h, 'editor', 'Someone Else');
   assert.equal((await (await other.token({ grant_type: 'refresh_token', refresh_token: next.refresh_token })).json()).error, 'invalid_grant');
@@ -134,6 +133,26 @@ test('hosted MCP: full sign-in, use through the official client, refresh and rem
     const r = await fetch(`${h.url}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${tok}`, 'content-type': 'application/json' }, body: '{}' });
     assert.equal(r.status, 401);
   }
+});
+
+test('hosted MCP: a reused refresh token or code ends the whole connection', async (t) => {
+  const h = await boot(t);
+  const bearer = (tok) => fetch(`${h.url}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${tok}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+  const a = await connectApp(h, 'editor');
+  const first = await (await a.token({ grant_type: 'authorization_code', code: a.code, redirect_uri: REDIRECT, code_verifier: a.verifier })).json();
+  const second = await (await a.token({ grant_type: 'refresh_token', refresh_token: first.refresh_token })).json();
+  assert.equal((await bearer(second.access_token)).status, 200);
+  // Someone replays the first refresh token: refused, and the tokens the real app holds stop too.
+  assert.equal((await (await a.token({ grant_type: 'refresh_token', refresh_token: first.refresh_token })).json()).error, 'invalid_grant');
+  assert.equal((await bearer(second.access_token)).status, 401);
+  assert.equal((await (await a.token({ grant_type: 'refresh_token', refresh_token: second.refresh_token })).json()).error, 'invalid_grant');
+  assert.ok(!(await (await h.session('GET', '/tokens')).json()).some((x) => x.name.startsWith('AI app:')));
+  // Same for an authorization code used twice.
+  const b = await connectApp(h, 'editor');
+  const got = await (await b.token({ grant_type: 'authorization_code', code: b.code, redirect_uri: REDIRECT, code_verifier: b.verifier })).json();
+  assert.equal((await bearer(got.access_token)).status, 200);
+  assert.equal((await (await b.token({ grant_type: 'authorization_code', code: b.code, redirect_uri: REDIRECT, code_verifier: b.verifier })).json()).error, 'invalid_grant');
+  assert.equal((await bearer(got.access_token)).status, 401);
 });
 
 test('hosted MCP: access is limited by role and by what the person chose', async (t) => {
@@ -216,4 +235,22 @@ test('agent tools for admin work: users, versions, media, activity', async (t) =
   assert.equal((await ad.call('update_user', { id: editorId, password: 'a new long password here' })).error, true, 'passwords are not something the tool can set');
   const log = (await ad.call('get_activity_log', { limit: 5 })).data;
   assert.ok(log.events.length > 0);
+});
+
+test('hosted MCP: the consent page shows where access goes, and owners can allow only known apps', async (t) => {
+  const h = await boot(t);
+  const reg = async (host) => fetch(`${h.url}/oauth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: 'Claude', redirect_uris: [`https://${host}/cb`] }) });
+  const id = (await (await reg('evil.example')).json()).client_id;
+  const page = await (await fetch(`${h.url}/oauth/authorize?${form({ client_id: id, redirect_uri: 'https://evil.example/cb', response_type: 'code', code_challenge_method: 'S256', code_challenge: pkce().challenge })}`)).text();
+  assert.match(page, /data-redirect="https:\/\/evil.example\/cb"/);
+  assert.match(page, /data-checked=""/);
+
+  const strict = await boot(t, { mcp: { redirectHosts: ['claude.ai'] } });
+  const regStrict = (host) => fetch(`${strict.url}/oauth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: 'Claude', redirect_uris: [`https://${host}/cb`] }) });
+  assert.equal((await (await regStrict('evil.example')).json()).error, 'invalid_redirect_uri');
+  const ok = await (await regStrict('claude.ai')).json();
+  const allowed = await fetch(`${strict.url}/oauth/authorize?${form({ client_id: ok.client_id, redirect_uri: 'https://claude.ai/cb', response_type: 'code', code_challenge_method: 'S256', code_challenge: pkce().challenge })}`);
+  assert.equal(allowed.status, 200);
+  assert.match(await allowed.text(), /data-checked="1"/);
+  assert.throws(() => createCMS({ storage: { type: 'file', dir: join(tmpdir(), 'unused') }, origin: 'https://x.test', mcp: { redirectHosts: 'claude.ai' } }), /redirectHosts/);
 });

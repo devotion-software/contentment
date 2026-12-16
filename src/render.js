@@ -7,7 +7,8 @@ import { findAll, findOne, textContent, appendChild } from 'domutils';
 import render from 'dom-serializer';
 import { metaTags, escapeHtml } from './seo.js';
 
-const UNSAFE = new Set(['script', 'style']); // text placed in these could run
+// Elements whose text is written out without escaping: a value placed in them could become markup or run.
+export const UNSAFE = new Set(['script', 'style', 'iframe', 'xmp', 'noembed', 'noframes', 'noscript', 'plaintext']);
 const parse = (html) => parseDocument(html, { withStartIndices: true, withEndIndices: true });
 const isTag = (n) => n.type === 'tag' || n.type === 'script' || n.type === 'style';
 const has = (n, a) => Object.hasOwn(n.attribs, a);
@@ -130,11 +131,26 @@ export async function renderHtml(html, data, meta) {
       if (old) edits.push([old.startIndex, old.endIndex + 1, tag]);
       else added.push(tag);
     }
-    const close = html.toLowerCase().indexOf('</head>', head.startIndex);
+    // Search the page itself: lower-casing a copy can change its length (İ becomes two characters) and shift positions.
+    const closing = /<\/head\s*>/gi;
+    closing.lastIndex = head.startIndex;
+    const close = closing.exec(html)?.index ?? -1;
     if (added.length && close >= 0) edits.push([close, close, `${added.join('\n')}\n`]);
+    // A referrer policy only covers what loads after it, so it goes first in <head>.
+    if (meta?.referrer) {
+      const opening = /<head\b[^>]*>/gi;
+      opening.lastIndex = head.startIndex;
+      const m = opening.exec(html);
+      if (m) edits.push([m.index + m[0].length, m.index + m[0].length, `<meta name="referrer" content="${escapeHtml(meta.referrer)}">`]);
+    }
   }
 
   return edits.sort((a, b) => b[0] - a[0]).reduce((out, [start, end, text]) => out.slice(0, start) + text + out.slice(end), html);
+}
+
+/** The data-cms keys a page uses (templates included). */
+export function contentKeys(html) {
+  return [...new Set(findAll((n) => has(n, 'data-cms'), parse(html).children).map((n) => n.attribs['data-cms']))];
 }
 
 /** The page's own <title> and description, used when nothing better is set. */

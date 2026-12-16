@@ -165,3 +165,36 @@ test('direct uploads to a bucket: the dashboard may reach it, and oversized file
   assert.ok(!s3.seen.includes(`GET ${staged}`), 'the oversized file was never downloaded');
   assert.ok(s3.seen.includes(`DELETE ${staged}`));
 });
+
+test('the memory cache drops the least recently used record, not everything', () => {
+  const c = memoryCache(3);
+  for (const k of ['a', 'b', 'c']) c.set(k, k);
+  c.get('a'); // a is now the most recent
+  c.set('d', 'd');
+  assert.equal(c.get('b'), undefined, 'oldest unused one goes');
+  assert.deepEqual(['a', 'c', 'd'].map((k) => c.get(k)), ['a', 'c', 'd']);
+});
+
+test('renderPage reads only the entries the page uses', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'contentment-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const read = [];
+  const shared = memoryCache();
+  const watched = { get: async (k) => { read.push(k); return shared.get(k); }, set: async (k, v) => shared.set(k, v), delete: async (k) => shared.delete(k) };
+  const cms = createCMS({ storage: { type: 'file', dir }, cacheMs: 0, cache: watched, languages: ['en', 'fr'], auth: { getUser: () => ({ id: 'a', email: 'a@x.test', role: 'publisher' }) } });
+  t.after(() => cms.close());
+  const me = await (await cms.handle(new Request(`${ORIGIN}/cms/api/me`))).json();
+  const put = async (key, value) => {
+    const h = { origin: ORIGIN, 'content-type': 'application/json', 'x-csrf-token': me.csrf };
+    const saved = await (await cms.handle(new Request(`${ORIGIN}/cms/api/entries/${key}`, { method: 'PUT', headers: h, body: JSON.stringify({ type: 'text', value, rev: 0 }) }))).json();
+    await cms.handle(new Request(`${ORIGIN}/cms/api/entries/${key}/publish`, { method: 'POST', headers: h, body: JSON.stringify({ rev: saved.rev }) }));
+  };
+  for (let i = 0; i < 30; i++) await put(`other.${i}`, `x${i}`);
+  await put('home.title', 'Hello');
+  await put('home.title@fr', 'Bonjour');
+  read.length = 0;
+  const page = '<html><head><title>t</title></head><body><h1 data-cms="home.title">fallback</h1></body></html>';
+  assert.match((await cms.renderPage(page, { url: '/' })).html, />Hello</);
+  assert.match((await cms.renderPage(page, { url: '/fr/' })).html, />Bonjour</);
+  assert.ok(!read.some((k) => k.includes('other.')), `read: ${read.filter((k) => k.startsWith('entries/')).join(', ')}`);
+});

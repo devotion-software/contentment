@@ -19,7 +19,7 @@ import * as oauth from './oauth.js';
 import { SiteClient, createServer as createMcpServer } from './mcp.js';
 import * as totp from './totp.js';
 import qrcode from 'qrcode-generator';
-import { renderHtml, pageDefaults } from './render.js';
+import { renderHtml, pageDefaults, contentKeys } from './render.js';
 import { defineCollections, cleanItem, checkRequired, slugify, indexDoc, parseQuery, queryInMemory, plainText, relationIds, fieldsOut, richPaths } from './collections.js';
 
 const { HttpError } = s;
@@ -317,12 +317,21 @@ export function createCMS({
   }
 
   /** Puts published content and metadata into a page's HTML before it is sent. */
+  const VALID_KEY = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
+  function pageKeys(html, lang, at) {
+    const keys = [...contentKeys(html).filter((k) => VALID_KEY.test(k)), 'seo-default', seoKey(at.path)].filter(Boolean);
+    const translated = languages && lang && lang !== languages.default ? keys.map((k) => `${k}@${lang}`) : [];
+    const all = [...keys, ...translated];
+    return all.length > 400 ? undefined : all; // a page with very many keys: one listing is cheaper
+  }
+
   async function renderPage(html, { url = '/' } = {}) {
     const draft = await previewOk(parseUrl(url).query.get('cms-preview'));
     if (!draft) { const moved = await redirectFor(url); if (moved) return { html: '', status: moved.status, redirect: moved, preview: false }; }
     const defaults = pageDefaults(html);
     const { lang, at } = languageOf(url, defaults.lang);
-    const everything = await getContent(undefined, { draft });
+    // Read only what this page shows (and its SEO settings), not every entry on the site.
+    const everything = await getContent(pageKeys(html, lang, at), { draft });
     const content = resolveLanguage(languages, everything, lang);
     const meta = await metadataFor(url, defaults, everything, draft);
     const out = await renderHtml(html, {
@@ -343,7 +352,7 @@ export function createCMS({
         const slug = node.attribs['data-cms-slug'] || (match?.collection.name === name ? match.slug : at.query.get('slug'));
         return slug ? findBySlug(name, slug, { expand: node.attribs['data-cms-expand'] }, { draft }) : null;
       },
-    }, meta);
+    }, draft ? { ...meta, referrer: 'no-referrer' } : meta); // the preview secret is in the address: never send it on
     return { html: out, status: meta.status, preview: draft };
   }
 
@@ -781,7 +790,7 @@ export function createCMS({
   builtIn('POST', '/login/2fa', null, async ({ req, ip }) => {
     const { ticket, code } = await readJson(req);
     const [id, epoch, expires, mac] = String(ticket).split('.');
-    if (!mac || Number(expires) < Date.now() || (await sign(`2fa:${id}:${epoch}:${expires}`)) !== mac) throw new HttpError(401, 'Sign in again');
+    if (!mac || !(Number(expires) >= Date.now()) || !s.sameSecret(await sign(`2fa:${id}:${epoch}:${expires}`), mac)) throw new HttpError(401, 'Sign in again');
     await limits.hit(`2fa:${id}`, 5);
     await limits.hit(`2fa-ip:${ip}`, 30);
     const given = String(code ?? '').replace(/[\s-]/g, '').toLowerCase().slice(0, 40);
@@ -880,6 +889,15 @@ export function createCMS({
     for (const prefix of ['limits/', 'resets/']) {
       for (const { key, modified } of await storage.list(prefix)) if (modified < Date.now() - 2 * RESET_MS) await records.remove(key);
     }
+    // Expired tokens (OAuth refreshes make a new access token every hour), tokens whose connection was removed,
+    // and sign-in attempts through single sign-on that were never finished.
+    const tokens = await records.list('tokens/');
+    const alive = new Set(tokens.filter((t) => t.expires > Date.now()).map((t) => t.id));
+    for (const t of tokens) if (!alive.has(t.id) || (t.parent && !alive.has(t.parent))) await records.remove(tokenPath(t.id));
+    for (const { key } of await storage.list('sso/')) {
+      const attempt = await records.read(key);
+      if (!(attempt?.expires > Date.now())) await records.remove(key);
+    }
     // Preview links last up to a week: remove them by their own expiry, not by age.
     for (const { key } of await storage.list('previews/')) {
       const preview = await records.read(key);
@@ -903,6 +921,12 @@ export function createCMS({
     return json({ ok: true });
   });
 
+  /** Removes a token and, for an AI app connection, every access token issued under it. */
+  async function removeToken(id) {
+    await records.remove(tokenPath(id));
+    for (const t of await records.list('tokens/')) if (t.parent === id) await records.remove(tokenPath(t.id));
+  }
+
   builtIn('GET', '/tokens', 'editor', async ({ user }) => json((await records.list('tokens/')).filter((t) => t.userId === user.id && !t.parent && !t.kind)
     .map(({ id, name, cap, created, expires }) => ({ id, name, cap, created, expires })).sort((a, b) => b.created - a.created)));
   builtIn('POST', '/tokens', 'editor', async ({ req, user }) => {
@@ -922,7 +946,7 @@ export function createCMS({
   builtIn('DELETE', '/tokens/([a-f0-9]{64})', 'editor', async ({ user, params: [id] }) => {
     const rec = await records.read(tokenPath(id));
     if (!rec || (rec.userId !== user.id && user.role !== 'admin')) throw new HttpError(404, 'No such token');
-    await records.remove(tokenPath(id));
+    await removeToken(id);
     return json({ ok: true });
   });
 
@@ -1359,6 +1383,16 @@ export function createCMS({
   const issuer = `${origin}${base}/oauth`;
   const mcpUrl = `${origin}${base}/mcp`;
   const mcpOrigins = new Set([origin, ...(mcpOption?.allowedOrigins ?? [])]);
+  // Anyone can register an AI app under any name. The site owner can list the only places apps may send people back to.
+  const redirectHosts = mcpOption?.redirectHosts;
+  if (redirectHosts !== undefined && (!Array.isArray(redirectHosts) || !redirectHosts.every((h) => typeof h === 'string' && /^[a-z0-9.-]+(:\d+)?$/i.test(h)))) {
+    throw new TypeError('mcp.redirectHosts must be a list of host names, such as ["claude.ai"]');
+  }
+  const hostAllowed = (uri) => {
+    if (!redirectHosts) return true;
+    const u = new URL(uri);
+    return ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname) || redirectHosts.some((h) => h.toLowerCase() === u.host.toLowerCase());
+  };
   const OAUTH_HEADERS = { ...BASE_HEADERS, 'cache-control': 'no-store', 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
   const oauthJson = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...OAUTH_HEADERS, 'content-type': 'application/json' } });
   const oauthError = (error, description, status = 400) => oauthJson({ error, error_description: description }, status);
@@ -1396,7 +1430,7 @@ export function createCMS({
     if (!mcpOn || auth) throw new HttpError(404, 'Not found');
     const b = await readJson(req);
     const client = oauth.readClientId(await csrfSecret(), b.client_id);
-    if (!client || !client.redirects.includes(b.redirect_uri)) throw new HttpError(400, 'This app is not registered correctly');
+    if (!client || !client.redirects.includes(b.redirect_uri) || !hostAllowed(b.redirect_uri)) throw new HttpError(400, 'This app is not registered correctly');
     if (!/^[\w-]{43}$/.test(String(b.code_challenge))) throw new HttpError(400, 'The app did not send a valid code challenge');
     if (!Object.hasOwn(CAPS, b.cap)) throw new HttpError(400, 'Choose what the app may do');
     if (RANK[user.role] < RANK[CAPS[b.cap]]) throw new HttpError(403, `Your role (${user.role}) cannot give ${b.cap} access`);
@@ -1420,6 +1454,7 @@ export function createCMS({
       const id = oauth.makeClientId(await csrfSecret(), { name: b?.client_name, redirects: b?.redirect_uris });
       if (!id) return oauthError('invalid_redirect_uri', 'Give 1 to 5 redirect addresses, each https (or http on localhost)');
       const c = oauth.readClientId(await csrfSecret(), id);
+      if (!c.redirects.every(hostAllowed)) return oauthError('invalid_redirect_uri', 'This site only connects AI apps that return to the addresses its owner allowed');
       return oauthJson({ client_id: id, client_name: c.name, redirect_uris: c.redirects, token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] }, 201);
     }
     if (req.method === 'GET' && path === '/oauth/authorize') {
@@ -1428,8 +1463,9 @@ export function createCMS({
       const client = oauth.readClientId(await csrfSecret(), q.get('client_id'));
       // Until the client and its return address are known, nothing is redirected: the person sees an error instead.
       if (!client || !client.redirects.includes(q.get('redirect_uri'))) return page(400, oauth.errorPage('The app is not registered here, or its return address does not match.'));
+      if (!hostAllowed(q.get('redirect_uri'))) return page(400, oauth.errorPage('This site only connects AI apps that return to the addresses its owner allowed.'));
       if (q.get('response_type') !== 'code' || q.get('code_challenge_method') !== 'S256' || !/^[\w-]{43}$/.test(q.get('code_challenge') ?? '')) return page(400, oauth.errorPage('The app did not use a secure sign-in request (authorization code with PKCE S256).'));
-      return page(200, oauth.consentPage(base, { client, redirect: q.get('redirect_uri'), challenge: q.get('code_challenge'), state: (q.get('state') ?? '').slice(0, 500), cap: oauth.capFromScope(q.get('scope')) }));
+      return page(200, oauth.consentPage(base, { client, checked: !!redirectHosts, redirect: q.get('redirect_uri'), challenge: q.get('code_challenge'), state: (q.get('state') ?? '').slice(0, 500), cap: oauth.capFromScope(q.get('scope')) }));
     }
     if (req.method === 'POST' && path === '/oauth/token') {
       await limits.hit(`oauth-token:${ip}`, 120);
@@ -1441,22 +1477,45 @@ export function createCMS({
       try {
         if (f.grant_type === 'authorization_code') {
           // A code works once: marking it used is a single compare-and-swap, so two requests cannot both win.
-          const row = await records.update(codePath(String(f.code)), (r) => { if (!r || r.used) throw new HttpError(400, 'invalid_grant'); return { ...r, used: true }; });
-          const bad = row.expires < Date.now() || row.client !== client.id || row.redirect !== f.redirect_uri || !oauth.pkceOk(row.challenge, f.code_verifier);
-          await records.remove(codePath(String(f.code))).catch(() => {});
-          if (bad) return oauthError('invalid_grant', 'The code is expired or does not match');
+          let replayed;
+          const row = await records.update(codePath(String(f.code)), (r) => {
+            if (!r) throw new HttpError(400, 'invalid_grant');
+            if (r.used) { replayed = r; throw new HttpError(400, 'invalid_grant'); }
+            return { ...r, used: true };
+          }).catch(async (e) => {
+            // A code used twice may have been stolen: the connection it made is ended too.
+            if (replayed?.family) { await removeToken(replayed.family); await audit('system', ip, 'OAuth code reused: connection ended', [replayed.family.slice(0, 12)]); }
+            throw e;
+          });
+          const bad = !(row.expires >= Date.now()) || row.client !== client.id || row.redirect !== f.redirect_uri || !oauth.pkceOk(row.challenge, f.code_verifier);
+          if (bad) { await records.remove(codePath(String(f.code))).catch(() => {}); return oauthError('invalid_grant', 'The code is expired or does not match'); }
           const u = await records.read(userPath(row.userId));
           if (!u || u.disabled) return oauthError('invalid_grant', 'The account is not available');
           const now = Date.now();
           const family = { id: s.sha256(`cmc_${s.token()}`), userId: u.id, epoch: u.epoch, name: `AI app: ${client.name}`.slice(0, 60), cap: row.cap, created: now, expires: now + REFRESH_MS, scope: scopeOf(undefined), clientId: client.id };
           await records.create(tokenPath(family.id), family);
+          // The used code is kept (until old OAuth records are pruned) so a replay can find and end this connection.
+          await records.update(codePath(String(f.code)), (r) => r && { ...r, family: family.id }).catch(() => {});
           return oauthJson(await mintTokens(family, { clientName: family.name }));
         }
         if (f.grant_type === 'refresh_token') {
           const rt = String(f.refresh_token ?? '');
           if (!/^cmr_[\w-]+$/.test(rt) || rt.length > 100) return oauthError('invalid_grant', 'Unknown refresh token');
-          const old = await records.update(refreshPath(rt), (r) => { if (!r || r.used) throw new HttpError(400, 'invalid_grant'); return { ...r, used: true }; });
-          await records.remove(refreshPath(rt)).catch(() => {});
+          let reused;
+          const old = await records.update(refreshPath(rt), (r) => {
+            if (!r) throw new HttpError(400, 'invalid_grant');
+            if (r.used) { reused = r; throw new HttpError(400, 'invalid_grant'); }
+            return { ...r, used: true };
+          }).catch(async (e) => {
+            // Each refresh token works once. Seeing one again means two parties hold it, so the whole connection ends.
+            if (reused) {
+              const fam = await records.read(tokenPath(reused.family));
+              await removeToken(reused.family);
+              if (fam) await audit('system', ip, 'OAuth refresh token reused: connection ended', [fam.name]);
+            }
+            throw e;
+          });
+          // Used refresh tokens stay (marked used) until old OAuth records are pruned, so reuse is recognised.
           const family = await records.read(tokenPath(old.family));
           if (!family || old.expires < Date.now() || family.clientId !== client.id) return oauthError('invalid_grant', 'The connection was removed or has expired');
           return oauthJson(await mintTokens(family, { clientName: family.name }));
@@ -1567,7 +1626,7 @@ export function createCMS({
         if (user.cap === 'read' && mutating) throw new HttpError(403, 'This token is read-only');
         // Tokens only reach routes that allow them (never sign-out, passwords, tokens, 2FA, export, adding people...).
         if (user.tokenId && !r.tokens) throw new HttpError(403, 'Not available to API tokens');
-        if (mutating && req.headers.get('x-csrf-token') !== user.csrf) throw new HttpError(403, 'Session check failed. Reload the page.');
+        if (mutating && !s.sameSecret(req.headers.get('x-csrf-token'), user.csrf)) throw new HttpError(403, 'Session check failed. Reload the page.');
       }
       let params;
       try { params = match.slice(1).map(decodeURIComponent); } catch { throw new HttpError(400, 'Bad URL'); }

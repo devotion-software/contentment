@@ -559,7 +559,7 @@
       id = item.id;
       saved = snapshot();
     };
-    const back = () => open(c.label);
+    const back = () => open(`collection:${c.name}`);
     const redraw = async () => view.replaceChildren(...(await itemEditor(c, id)));
     const act = (label, fn, cls) => button(label, guard(fn), cls);
     const publish = async (at) => {
@@ -594,14 +594,18 @@
     ];
   }
 
+  // Collections get their own keys, so one named "media" or "users" never replaces a built-in screen.
+  const labels = Object.fromEntries(Object.keys(views).map((k) => [k, k]));
   for (const c of collections) {
-    views[c.label] = async () => {
+    const key = `collection:${c.name}`;
+    labels[key] = Object.hasOwn(views, c.label) ? `${c.label} (collection)` : c.label;
+    views[key] = async () => {
       const at = (state[c.name] ??= { search: '', offset: 0 });
       const { items, total } = await api(`/collections/${c.name}/items?search=${encodeURIComponent(at.search)}&offset=${at.offset}`);
       const edit = (id) => guard(async () => view.replaceChildren(...(await itemEditor(c, id))));
       const search = input({ type: 'search', placeholder: 'Search, then press Enter', value: at.search });
-      search.onchange = guard(async () => { Object.assign(at, { search: search.value, offset: 0 }); await open(c.label); });
-      const page = (label, offset) => button(label, guard(async () => { at.offset = offset; await open(c.label); }));
+      search.onchange = guard(async () => { Object.assign(at, { search: search.value, offset: 0 }); await open(`collection:${c.name}`); });
+      const page = (label, offset) => button(label, guard(async () => { at.offset = offset; await open(`collection:${c.name}`); }));
       return [
         el('div', { className: 'actions' }, button('New', edit(null), 'primary')), el('br'), search, el('br'),
         ...items.map((item) => el('div', { className: 'card' },
@@ -620,17 +624,17 @@
   async function open(name) {
     if (unsavedChanges() && !(await confirmBox('You have changes that are not saved. Leave without saving them?', 'Leave'))) return;
     unsavedChanges = () => false;
-    for (const b of nav.children) b.classList.toggle('on', b.textContent === name);
+    for (const b of nav.children) b.classList.toggle('on', b.dataset.tab === name);
     view.replaceChildren(...(await views[name]()));
   }
-  nav.append(...tabs.map((t) => button(t, guard(() => open(t)))),
+  nav.append(...tabs.map((t) => { const b = button(labels[t], guard(() => open(t))); b.dataset.tab = t; return b; }),
     button('View site', () => { location.href = '/'; }),
     signOutButton(me, guard) ?? '');
   app.replaceChildren(el('h1', { textContent: 'Content dashboard' }), nav, notice, view);
   const [, hashName, hashId] = /^#([a-z][a-z0-9_-]*)(?:\/([\w-]+))?$/.exec(location.hash) ?? [];
   const wanted = collections.find((c) => c.name === hashName);
   await guard(async () => {
-    await open(wanted?.label ?? 'Content');
+    await open(wanted ? `collection:${wanted.name}` : 'Content');
     if (wanted && hashId) view.replaceChildren(...(await itemEditor(wanted, hashId)));
   })();
 })();

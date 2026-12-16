@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, rmSync, utimesSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -299,7 +299,7 @@ test('admin-level API tokens cannot add people or change admins', async (t) => {
   assert.equal((await call('/api/users', { method: 'POST', as: admin, body: { email: 'new@x.test', password: 'a long enough password', role: 'editor' } })).status, 201);
 });
 
-test('preview links last as long as they were made for, even after old records are swept', { skip: !!OTHER }, async (t) => {
+test('preview links last as long as they were made for, and expired tokens and sign-in attempts are swept', { skip: !!OTHER }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'contentment-'));
   t.after(() => rmSync(dir, { recursive: true }));
   const signIn = async (cms) => {
@@ -317,8 +317,18 @@ test('preview links last as long as they were made for, even after old records a
   // Three hours later, a new process signs someone in, which sweeps old records.
   const old = new Date(Date.now() - 3 * 3600000);
   for (const f of readdirSync(join(dir, 'previews'))) utimesSync(join(dir, 'previews', f), old, old);
+  // Leftovers the sweep should clear: an expired token, an access token whose connection is gone, an abandoned SSO attempt.
+  const put = (key, value) => { mkdirSync(join(dir, key, '..'), { recursive: true }); writeFileSync(join(dir, key), JSON.stringify(value)); };
+  const live = { id: 'b'.repeat(64), userId: 'u', name: 'live', expires: Date.now() + 86400000 };
+  put(`tokens/${'a'.repeat(64)}.json`, { id: 'a'.repeat(64), userId: 'u', name: 'old', expires: Date.now() - 1000 });
+  put(`tokens/${live.id}.json`, live);
+  put(`tokens/${'c'.repeat(64)}.json`, { id: 'c'.repeat(64), parent: 'd'.repeat(64), userId: 'u', name: 'orphan', expires: Date.now() + 3600000 });
+  put('sso/abandoned.json', { nonce: 'n', expires: Date.now() - 1000 });
+  put('sso/fresh.json', { nonce: 'n', expires: Date.now() + 60000 });
   const second = createCMS({ storage: store(dir) });
   t.after(() => second.close());
   await signIn(second);
   assert.equal((await second.renderPage('<h1>x</h1>', { url: `/?cms-preview=${week}` })).preview, true);
+  assert.deepEqual(readdirSync(join(dir, 'tokens')), [`${live.id}.json`]);
+  assert.deepEqual(readdirSync(join(dir, 'sso')), ['fresh.json']);
 });

@@ -75,7 +75,7 @@ export const consentPage = (base, data) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Connect an AI app</title><link rel="stylesheet" href="${base}/admin.css"></head>
 <body><main id="app" style="max-width:32rem;margin:3rem auto;padding:0 1rem"><noscript>This page needs JavaScript.</noscript></main>
-<script src="${base}/oauth.js" data-base="${esc(base)}" data-client="${esc(data.client.name)}" data-client-id="${esc(data.client.id)}" data-redirect="${esc(data.redirect)}" data-challenge="${esc(data.challenge)}" data-state="${esc(data.state)}" data-cap="${esc(data.cap)}"></script></body></html>`;
+<script src="${base}/oauth.js" data-base="${esc(base)}" data-client="${esc(data.client.name)}" data-client-id="${esc(data.client.id)}" data-redirect="${esc(data.redirect)}" data-challenge="${esc(data.challenge)}" data-state="${esc(data.state)}" data-cap="${esc(data.cap)}" data-checked="${data.checked ? '1' : ''}"></script></body></html>`;
 
 export const errorPage = (message) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Cannot connect</title></head>
 <body style="font-family:system-ui;max-width:32rem;margin:3rem auto;padding:0 1rem"><h1>Cannot connect this app</h1><p>${esc(message)}</p></body></html>`;

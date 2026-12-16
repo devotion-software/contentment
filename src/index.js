@@ -7,7 +7,7 @@ export { storageFromEnv } from './storage.js';
 /** Adapter for node:http, Express, Connect and Fastify (raw). Mount BEFORE any body parser. */
 export function toNode(cms) {
   return async (req, res, next) => {
-    let response = null;
+    let request;
     try {
       const proto = req.socket.encrypted ? 'https' : 'http';
       const url = new URL(`${proto}://${req.headers.host || 'localhost'}`);
@@ -15,13 +15,23 @@ export function toNode(cms) {
       const headers = new Headers();
       for (const [k, v] of Object.entries(req.headers)) if (!k.startsWith(':')) headers.set(k, Array.isArray(v) ? v.join(', ') : v);
       const hasBody = !['GET', 'HEAD'].includes(req.method);
-      response = await cms.handle(new Request(url.origin + path, {
-        method: req.method, headers, ...(hasBody && { body: Readable.toWeb(req), duplex: 'half' }),
-      }), { ip: req.socket.remoteAddress, context: { req, res } });
-    } catch (e) {
-      console.error('[contentment]', e);
+      request = new Request(url.origin + path, { method: req.method, headers, ...(hasBody && { body: Readable.toWeb(req), duplex: 'half' }) });
+    } catch {
+      // Only a request Node accepted but the web Request cannot express (a bad Host header, say) ends up here.
       res.statusCode = 400;
       return res.end('Bad request');
+    }
+    let response;
+    try {
+      response = await cms.handle(request, { ip: req.socket.remoteAddress, context: { req, res } });
+    } catch (e) {
+      // A failure on our side (storage down, a bug) is a 500, not the visitor's fault. It is never passed to next(),
+      // because many setups use next as "serve the page instead", which would hide the error behind a normal page.
+      console.error('[contentment]', e);
+      if (res.headersSent) return res.destroy(e);
+      res.statusCode = 500;
+      res.setHeader('content-type', 'text/plain; charset=utf-8');
+      return res.end('Server error');
     }
     if (!response) {
       if (next) return next();
@@ -32,6 +42,8 @@ export function toNode(cms) {
     for (const [k, v] of response.headers) if (k !== 'set-cookie') res.setHeader(k, v);
     const set = response.headers.getSetCookie();
     if (set.length) res.setHeader('set-cookie', set);
-    res.end(Buffer.from(await response.arrayBuffer()));
+    if (!response.body || req.method === 'HEAD') return res.end();
+    // Stream the body (pictures, exports) instead of holding it all in memory first.
+    Readable.fromWeb(response.body).on('error', (e) => res.destroy(e)).pipe(res);
   };
 }

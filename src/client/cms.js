@@ -5,7 +5,23 @@
   const isAdmin = document.documentElement.hasAttribute('data-cms-admin');
   let csrf = null;
   // A preview link (?cms-preview=TOKEN) shows unpublished drafts to whoever holds it.
-  const PREVIEW = (new URLSearchParams(location.search).get('cms-preview') || '').replace(/[^\w-]/g, '');
+  // It is taken out of the address bar at once (so it is not shared, bookmarked or sent on as a referrer) and kept
+  // for this tab and this page only, so reloading still shows the drafts.
+  const PREVIEW = (() => {
+    const params = new URLSearchParams(location.search);
+    const from = params.get('cms-preview');
+    params.delete('cms-preview');
+    const page = location.pathname + (params.size ? `?${params}` : '');
+    const KEY = 'contentment-preview';
+    try {
+      if (from) {
+        sessionStorage.setItem(KEY, JSON.stringify({ token: from, page }));
+        window.history.replaceState(window.history.state, '', page + location.hash);
+      }
+      const kept = JSON.parse(sessionStorage.getItem(KEY) || 'null');
+      return kept?.page === page ? String(kept.token).replace(/[^\w-]/g, '') : '';
+    } catch { return (from || '').replace(/[^\w-]/g, ''); }
+  })();
   const LANGUAGES = null; // { default, all } when the site has several languages; filled in by the server
   const WIDTHS = []; // picture sizes the server can make; filled in by the server
   const ALWAYS_CHECK = false; // the server flips this when the host site handles logins
@@ -116,7 +132,7 @@
   function richTools(getBox, { embeds = false, say = () => {} } = {}) {
     const keep = (b) => { b.onmousedown = (e) => e.preventDefault(); return b; };
     const run = (command, arg) => () => { const box = getBox(); if (box) { box.focus(); document.execCommand(command, false, arg); } };
-    const format = (label, command, arg, title) => { const b = keep(button(label, run(command, arg))); if (title) b.title = title; return b; };
+    const format = (label, command, arg, title) => { const b = keep(button(label, run(command, arg))); if (title) { b.title = title; b.setAttribute('aria-label', title); } return b; };
     const insert = (html) => { const box = getBox(); if (box) { box.focus(); document.execCommand('insertHTML', false, html); } };
     const link = keep(button('Link', async () => {
       const box = getBox(); const sel = getSelection();
@@ -434,7 +450,8 @@
     let queue = Promise.resolve(); // saves run one at a time, so revisions stay in step
     let failed = false;
     const bar = el('div', { className: 'bar' });
-    const msg = el('span', { className: 'msg' });
+    const msg = el('span', { className: 'msg', role: 'status' });
+    msg.setAttribute('aria-live', 'polite');
     const say = (text, error = false) => { msg.textContent = text; msg.classList.toggle('error', error); };
     const guard = (fn) => async () => { try { await fn(); } catch (e) { say(e.message, true); } };
 
@@ -540,6 +557,7 @@
         return;
       }
       if (n.isContentEditable) return;
+      before.set(n, n.innerHTML);
       n.setAttribute('contenteditable', type === 'text' ? 'plaintext-only' : 'true');
       rich.hidden = type !== 'rich';
       n.focus();
@@ -553,6 +571,32 @@
       e.stopPropagation();
       guard(() => activate(n))();
     }, true);
+    // Keyboard: Tab reaches each editable part, Enter or Space starts editing it. While editing, Escape puts the
+    // text back as it was and Enter ends a one-line text (Shift+Enter is a new line in formatted text).
+    const before = new WeakMap();
+    addEventListener('keydown', (e) => {
+      if (!editing) return;
+      const n = e.target.closest?.('[data-cms]');
+      if (!n) return;
+      if (!n.isContentEditable) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); guard(() => activate(n))(); }
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (before.has(n)) n.innerHTML = before.get(n);
+        n.blur();
+      } else if (e.key === 'Enter' && typeOf(n) === 'text' && n.getAttribute('contenteditable') === 'plaintext-only') {
+        e.preventDefault();
+        n.blur();
+      }
+    }, true);
+    const focusable = (on) => {
+      for (const n of nodes()) {
+        if (on && !n.hasAttribute('tabindex')) { n.tabIndex = 0; n.dataset.contentmentTab = ''; }
+        if (!on && n.hasAttribute('data-contentment-tab')) { n.removeAttribute('tabindex'); n.removeAttribute('data-contentment-tab'); }
+      }
+    };
     addEventListener('focusout', (e) => {
       const n = e.target.closest?.('[data-cms][contenteditable]');
       // Focus moving into the toolbar or a dialog is still the same edit.
@@ -565,7 +609,8 @@
       toggle.classList.toggle('on', editing);
       toggle.textContent = editing ? 'Done editing' : 'Edit page';
       document.documentElement.classList.toggle('contentment-editing', editing);
-      say(editing ? 'Click anything outlined' : '');
+      focusable(editing);
+      say(editing ? 'Click anything outlined, or Tab to it and press Enter' : '');
     }));
     const selected = () => {
       const e = current && entries.get(storeKey(current.dataset.cms));

@@ -93,6 +93,7 @@ export function createTools(site, { uploadDir } = {}) {
     return entryOut(e, true);
   });
   tool('read', 'list_items', 'Lists items of a collection, most recently changed first (newest first when searching), 25 at a time.', { collection: COLLECTION, search: S.string, offset: { type: 'integer', minimum: 0 } }, ['collection'], async ({ collection, search = '', offset = 0 }) => {
+    offset = whole(offset, 'offset', 0, 1e6);
     const r = await site.call('GET', `${itemsPath(collection)}?search=${encodeURIComponent(search)}&offset=${offset}`);
     return { total: r.total, offset, items: r.items.map((i) => itemOut(i)) };
   });
@@ -194,27 +195,41 @@ export function createTools(site, { uploadDir } = {}) {
       return site.call('PATCH', `/users/${encodeURIComponent(id)}`, changes);
     }, false);
   tool('admin', 'get_activity_log', 'Shows recent changes made on the site: who, what and when. Content itself is not recorded.', { limit: { type: 'integer', minimum: 1, maximum: 200 } }, [],
-    async ({ limit = 50 }) => site.call('GET', `/audit?limit=${limit}`));
+    async ({ limit = 50 }) => site.call('GET', `/audit?limit=${whole(limit, 'limit', 1, 200)}`));
   return tools;
 }
 
 const RANKS = { read: 0, editor: 1, publisher: 2, admin: 3 };
 
+/** Numbers that go into an address are checked here: the client's schema is only a hint. */
+function whole(value, name, min, max) {
+  const n = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
+  if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${name} must be a whole number from ${min} to ${max}`);
+  return n;
+}
+
 /** Handles one JSON-RPC message; returns the response object, or null for notifications. */
 export function createServer(site, options = {}) {
   const tools = createTools(site, options);
-  let allowed;
-  const visible = async () => (allowed ??= (async () => {
-    const me = await site.call('GET', '/me');
-    if (!me.user) throw new Error('The token was refused: it may be wrong, revoked or expired');
-    return tools.filter((t) => RANKS[t.level] <= RANKS[me.cap ?? 'read']);
-  })().catch((e) => { allowed = undefined; throw e; }));
+  // Tools follow the owner's role as it is now (never above the token's level), checked again every minute.
+  let allowed, checkedAt = 0;
+  const visible = async () => {
+    if (Date.now() - checkedAt > 60000) { allowed = undefined; checkedAt = Date.now(); }
+    return (allowed ??= (async () => {
+      const me = await site.call('GET', '/me');
+      if (!me.user) throw new Error('The token was refused: it may be wrong, revoked or expired');
+      const level = Math.min(RANKS[me.cap ?? 'read'] ?? 0, RANKS[me.user.role] ?? 0);
+      return tools.filter((t) => RANKS[t.level] <= level);
+    })().catch((e) => { allowed = undefined; throw e; }));
+  };
 
   return async function handle(msg) {
-    const { id, method, params = {} } = msg;
+    if (msg === null || typeof msg !== 'object' || Array.isArray(msg)) return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid request: send a JSON object' } };
+    const { id = null, method } = msg;
+    const params = msg.params !== null && typeof msg.params === 'object' ? msg.params : {};
     const ok = (result) => ({ jsonrpc: '2.0', id, result });
     const err = (code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
-    if (id === undefined) return null; // notifications need no reply
+    if (!('id' in msg)) return null; // notifications need no reply
     try {
       switch (method) {
         case 'initialize': return ok({
@@ -227,7 +242,8 @@ export function createServer(site, options = {}) {
           const tool = (await visible()).find((t) => t.name === params.name);
           if (!tool) return err(-32602, `Unknown tool: ${params.name}`);
           try {
-            const text = JSON.stringify(await tool.fn(params.arguments ?? {}), null, 2) ?? 'null';
+            const args = params.arguments !== null && typeof params.arguments === 'object' && !Array.isArray(params.arguments) ? params.arguments : {};
+            const text = JSON.stringify(await tool.fn(args), null, 2) ?? 'null';
             return ok({ content: [{ type: 'text', text: text.length > MAX_OUTPUT ? `${text.slice(0, MAX_OUTPUT)}\n… output cut at ${MAX_OUTPUT} characters. Narrow the request.` : text }] });
           } catch (e) { return ok({ isError: true, content: [{ type: 'text', text: e.message }] }); }
         }

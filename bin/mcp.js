@@ -29,6 +29,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   if (!line.trim()) return;
   let msg;
   try { msg = JSON.parse(line); } catch { return send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
-  const job = handle(msg).then((r) => r && send(r)).finally(() => pending.delete(job));
+  const job = handle(msg).then((r) => r && send(r))
+    .catch((e) => send({ jsonrpc: '2.0', id: msg?.id ?? null, error: { code: -32603, message: e.message } }))
+    .finally(() => pending.delete(job));
   pending.add(job);
 }).on('close', async () => { await Promise.all(pending); process.exit(0); });

@@ -148,3 +148,30 @@ test('languages: prefixes, fallbacks, hreflang, per-language SEO and sitemap', a
   assert.throws(() => createCMS({ storage: { type: 'file', dir: tmpdir() }, languages: ['en'] }), /languages/);
   assert.throws(() => createCMS({ storage: { type: 'file', dir: tmpdir() }, languages: ['en', 'FR'] }), /languages/);
 });
+
+test('toNode: failures on the server side are 500s, and bodies are streamed', async (t) => {
+  const { createServer } = await import('node:http');
+  const { toNode } = await import('../src/index.js');
+  const responses = {
+    '/boom': () => { throw new Error('storage is down'); },
+    '/big': () => new Response('x'.repeat(3 * 1024 * 1024), { headers: { 'content-type': 'text/plain' } }),
+  };
+  const fake = { handle: async (req) => { const f = responses[new URL(req.url).pathname]; return f ? f() : null; } };
+  const errors = [];
+  const original = console.error;
+  console.error = (...a) => errors.push(a);
+  t.after(() => { console.error = original; });
+  const server = createServer(toNode(fake));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const boom = await fetch(`${base}/boom`);
+  assert.equal(boom.status, 500);
+  assert.equal(await boom.text(), 'Server error');
+  assert.ok(errors.length, 'the error is logged');
+  const big = await fetch(`${base}/big`);
+  assert.equal((await big.text()).length, 3 * 1024 * 1024);
+  const head = await fetch(`${base}/big`, { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal((await fetch(`${base}/none`)).status, 404);
+});

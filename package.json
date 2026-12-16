@@ -2,6 +2,23 @@
   "name": "contentment",
   "version": "0.13.0",
   "description": "Drop-in, self-hosted CMS for any website",
+  "keywords": [
+    "cms",
+    "headless",
+    "self-hosted",
+    "click-to-edit",
+    "content",
+    "seo",
+    "mcp"
+  ],
+  "homepage": "https://github.com/devotion-software/contentment#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/devotion-software/contentment.git"
+  },
+  "bugs": {
+    "url": "https://github.com/devotion-software/contentment/issues"
+  },
   "main": "src/index.js",
   "directories": {
     "example": "example",
@@ -32,6 +49,8 @@
   "files": [
     "src",
     "bin",
+    "docs",
+    "example",
     "AGENTS.md",
     "llms.txt",
     "README.md"

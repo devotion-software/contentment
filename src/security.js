@@ -46,6 +46,11 @@ export async function verifyPassword(password, stored) {
   return timingSafeEqual(await kdf(password, salt, 32, COST), key);
 }
 export const token = () => randomBytes(32).toString('base64url');
+/** Compares two secrets in constant time (hashing first so differing lengths reveal nothing either). */
+export function sameSecret(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
+  return timingSafeEqual(createHash('sha256').update(a).digest(), createHash('sha256').update(b).digest());
+}
 export const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 
 export function checkPassword(p) {

@@ -5,6 +5,8 @@ Requires Node.js 22+. Stores everything in server files, an S3-compatible bucket
 
 ## Try it
 
+From a clone of the repository:
+
     npm install
     node bin/cli.js create-user you@example.com
     npm run example
@@ -427,6 +429,7 @@ the person signs in, sees which app is asking, chooses **Read only / Edit / Edit
   details are signed with your site's secret, so strangers registering writes nothing to your storage.
 - Only `https` return addresses (or `http` on localhost) are accepted, and the app is shown the exact address it is sent to.
 - Requests from other websites' browsers are refused (`mcp: { allowedOrigins: ['https://tool.example'] }` adds exceptions).
+- Any app can register under any name, so the consent page shows where access goes (the app's return address) in large type and says the name is unchecked. To allow only apps you know, list their return hosts: `mcp: { redirectHosts: ['claude.ai'] }` (apps on this computer, `localhost`, are always allowed).
 - Some apps look for sign-in details at `/.well-known/oauth-protected-resource/cms/mcp`. If yours does, route
   `/.well-known/oauth-*` to `cms.handle` too (it answers them). Most apps follow the address in the `401` reply and need nothing.
 - The hosted endpoint cannot read files from a folder, so `upload_media` takes file data only.

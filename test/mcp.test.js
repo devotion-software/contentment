@@ -106,3 +106,39 @@ test('uploads only from the allowed folder; bad tokens and settings are refused'
   assert.match(run({ CONTENTMENT_URL: 'http://example.com/cms', CONTENTMENT_TOKEN: 'cmt_x' }).stderr, /https/);
   assert.match(run({ CONTENTMENT_URL: url, CONTENTMENT_TOKEN: 'password123' }).stderr, /cmt_/);
 });
+
+test('odd JSON-RPC messages get errors instead of crashing; numbers are checked; tools follow the current role', async (t) => {
+  const { createServer: mcpServer } = await import('../src/mcp.js');
+  const calls = [];
+  let role = 'publisher';
+  const site = { call: async (method, path) => {
+    calls.push(path);
+    if (path === '/me') return { user: { email: 'a@x.test', role }, cap: 'publisher' };
+    if (path === '/collections') return [{ name: 'posts', fields: [] }];
+    return { total: 0, items: [] };
+  } };
+  const handle = mcpServer(site);
+  for (const bad of [null, 5, 'x', []]) assert.equal((await handle(bad)).error.code, -32600);
+  assert.ok((await handle({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: null })).result.tools.length);
+  const injected = await handle({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_items', arguments: { collection: 'posts', offset: '0&x=y' } } });
+  assert.equal(injected.result.isError, true);
+  assert.ok(!calls.some((p) => p.includes('x=y')));
+  await handle({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'list_items', arguments: { collection: 'posts', offset: 25 } } });
+  assert.ok(calls.some((p) => p.endsWith('offset=25')));
+  // The owner was made an editor after the token was made: publishing tools disappear.
+  role = 'editor';
+  const fresh = mcpServer(site);
+  const names = (await fresh({ jsonrpc: '2.0', id: 4, method: 'tools/list' })).result.tools.map((x) => x.name);
+  assert.ok(names.includes('create_item') && !names.some((n) => n.startsWith('publish')));
+
+  // The stdio server keeps running after a null message.
+  const { spawn } = await import('node:child_process');
+  const child = spawn('node', [new URL('../bin/mcp.js', import.meta.url).pathname], { env: { PATH: process.env.PATH, CONTENTMENT_URL: 'http://127.0.0.1:9/cms', CONTENTMENT_TOKEN: 'cmt_x' } });
+  t.after(() => child.kill());
+  let out = '';
+  child.stdout.on('data', (d) => { out += d; });
+  child.stdin.write('null\n{"jsonrpc":"2.0","id":7,"method":"ping"}\n');
+  for (let i = 0; i < 50 && !out.includes('"id":7'); i++) await new Promise((r) => setTimeout(r, 50));
+  assert.match(out, /"id":7,"result":\{\}/);
+  assert.equal(child.exitCode, null);
+});

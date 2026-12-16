@@ -1,4 +1,5 @@
 /* Static check of HTML files against the library's markup rules. No storage needed. */
+import { UNSAFE } from './render.js';
 import { parseDocument } from 'htmlparser2';
 import { findAll } from 'domutils';
 
@@ -33,7 +34,7 @@ export function scanHtml(files, collections = null) {
         else if (key === 'seo-default' || key.startsWith('seo:')) report('error', file, html, n, `Key "${key}" is reserved for SEO settings`, 'Pick a key that does not start with "seo"');
         if (declared && !TYPES.includes(declared)) report('error', file, html, n, `Unknown data-cms-type "${declared}"`, `Use one of: ${TYPES.join(', ')}`);
         const type = TYPES.includes(declared) ? declared : inferred(n);
-        if (n.name === 'script' || n.name === 'style') report('warning', file, html, n, `data-cms on <${n.name}> is ignored`);
+        if (UNSAFE.has(n.name)) report('error', file, html, n, `data-cms on <${n.name}> is ignored: text in it is not escaped`, 'Put data-cms on an ordinary element such as <p> or <span>');
         if (type === 'image' && n.name !== 'img') report('error', file, html, n, 'Type image needs an <img> element');
         if (type === 'link' && n.name !== 'a') report('error', file, html, n, 'Type link needs an <a> element');
         if (type === 'text' && n.children.some((c) => c.type === 'tag')) report('warning', file, html, n, `"${key}" is plain text but contains markup, which editing would flatten`, 'Add data-cms-type="rich" or move the markup outside');
@@ -56,7 +57,11 @@ export function scanHtml(files, collections = null) {
             const def = fields.get(head);
             const builtIn = !owner && ['slug', 'id', 'createdAt', 'publishedAt'].includes(head);
             if (!def && !builtIn) { report('error', file, html, f, `${owner ? `List "${owner}"` : `Collection "${c.name}"`} has no field "${head}"`, `Fields: ${[...fields.keys()].join(', ')}`); continue; }
-            if (!rest.length) continue;
+            if (UNSAFE.has(f.name)) report('error', file, html, f, `data-field on <${f.name}> is ignored: text in it is not escaped`, 'Use an ordinary element such as <p> or <span>');
+            if (!rest.length) {
+              if (attr(f, 'data-field-type') === 'rich' && def && def.type !== 'rich') report('warning', file, html, f, `"${head}" is a ${def.type} field, so it is shown as text even though the template says rich`, 'Make the field rich in the collection, or drop data-field-type="rich"');
+              continue;
+            }
             if (def?.type !== 'relation') report('error', file, html, f, `"${path.join('.')}" reaches into "${head}", which is not a relation`);
             else if (!expand.includes(head)) report('error', file, html, f, `"${path.join('.')}" needs data-cms-expand="${head}" on the list or item`);
             else if (!collections.get(def.collection)?.fields.has(rest[0]) && !['slug', 'id'].includes(rest[0])) report('error', file, html, f, `"${def.collection}" has no field "${rest[0]}"`);

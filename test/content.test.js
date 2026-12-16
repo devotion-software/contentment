@@ -168,3 +168,21 @@ test('a text field is never shown as HTML, even when a template marks it rich', 
   const res = await cms.handle(new Request(`${ORIGIN}/cms/api/public/posts`));
   assert.deepEqual(res.headers.get('x-contentment-rich').split(',').sort(), ['author.bio', 'body', 'steps.text']);
 });
+
+test('values never land unescaped in raw-text elements, and head tags go in the right place', async () => {
+  const { renderHtml } = await import('../src/render.js');
+  const { scanHtml } = await import('../src/scan.js');
+  const evil = { type: 'text', value: '</iframe><b id=x>live</b>' };
+  for (const tag of ['iframe', 'xmp', 'noembed', 'noframes', 'plaintext', 'noscript']) {
+    const html = `<${tag} data-cms="k">fallback</${tag}><div data-cms-item="posts"><${tag} data-field="title">f</${tag}></div>`;
+    const out = await renderHtml(html, { content: { k: evil }, item: async () => ({ title: evil.value }), listItems: async () => [], locale: 'en' }, {});
+    assert.doesNotMatch(out, /<b id=x>/, tag);
+    const problems = scanHtml([{ file: 'a.html', html }], null).problems ?? scanHtml([{ file: 'a.html', html }], null);
+    assert.ok(JSON.stringify(problems).includes(`data-cms on <${tag}>`), tag);
+  }
+  // Lower-casing İ makes it longer: the meta tags must still go just before </head>.
+  const page = '<html><head><title>İİİİ</title></head><body></body></html>';
+  const out = await renderHtml(page, { content: {}, item: async () => null, listItems: async () => [], locale: 'en' }, { title: 'T', description: 'D' });
+  assert.match(out, /<meta[^>]*>\n<\/head>/);
+  assert.doesNotMatch(out, /<\/he<|<\/hea</);
+});
