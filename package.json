@@ -64,7 +64,8 @@
     "!example/sveltekit-charity",
     "AGENTS.md",
     "llms.txt",
-    "README.md"
+    "README.md",
+    "CHANGELOG.md"
   ],
   "engines": {
     "node": ">=24"
