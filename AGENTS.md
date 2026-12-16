@@ -45,6 +45,7 @@ app.use(toNode(cms));          // Express/Connect/node:http: mount BEFORE any bo
 | `<article data-cms-item="posts">` | single item, slug from `?slug=` or `data-cms-slug` |
 | `data-field="title"` (+ `data-field-type="rich\|date"`) | fills from the item |
 | `data-cms-href="/blog/{slug}"` | link built from item values |
+| `data-cms-of="posts" data-cms-id={item.id}` | on items your own code renders: "Edit in dashboard" button in editing mode |
 
 Rules that cause most mistakes:
 - Keys: letters, digits, `. _ : -`, max 128, **must not start with `seo`**. A key keeps the type it was first saved with. The same key on several pages shares one value.

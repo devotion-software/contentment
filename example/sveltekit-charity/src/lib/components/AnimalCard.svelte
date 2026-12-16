@@ -5,7 +5,7 @@
   const tones = { dog: 'clay', cat: 'moss', rabbit: 'honey', 'small pet': 'honey', 'farm animal': 'moss' };
 </script>
 
-<a class="card" href="/adopt/{animal.slug}">
+<a class="card" href="/adopt/{animal.slug}" data-cms-of="animals" data-cms-id={animal.id}>
   <ItemImage image={animal.photo} tone={tones[animal.species] ?? 'moss'} animal={animal.species} />
   <div class="card-body">
     <div class="row">

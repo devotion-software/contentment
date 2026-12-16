@@ -63,10 +63,11 @@
 
 {#if data.appeal}
   <section class="section tint">
-    <div class="wrap appeal">
+    <!-- Appeals are edited in the dashboard: data-cms-of and data-cms-id give editors an "Edit in dashboard" button here. -->
+    <div class="wrap appeal" data-cms-of="appeals" data-cms-id={data.appeal.id}>
       <ItemImage image={data.appeal.image} tone="clay" />
       <div>
-        <span class="eyebrow">Urgent appeal</span>
+        <Text key="home.appealEyebrow" class="eyebrow" fallback="Urgent appeal" />
         <h2>{data.appeal.title}</h2>
         {#if data.appeal.summary}<p class="lede">{data.appeal.summary}</p>{/if}
         <Progress raised={data.appeal.raised} goal={data.appeal.goal} />

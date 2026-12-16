@@ -5,7 +5,7 @@
   let { post } = $props();
 </script>
 
-<a class="card" href="/news/{post.slug}">
+<a class="card" href="/news/{post.slug}" data-cms-of="news" data-cms-id={post.id}>
   <ItemImage image={post.image} tone="honey" ratio="16 / 9" />
   <div class="card-body">
     {#if post.date}<p class="meta"><time datetime={post.date}>{longDate(post.date)}</time></p>{/if}

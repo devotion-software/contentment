@@ -101,6 +101,7 @@
     .grid img { width: 100%; height: 80px; object-fit: cover; display: block; }
     .item { border-top: 1px solid #e4e7ec; padding: 9px 0; display: flex; gap: 10px; align-items: center; justify-content: space-between; }
     .item span { overflow-wrap: anywhere; }
+    .item-link { white-space: nowrap; position: fixed; z-index: 2147482999; transform: translateX(-100%); font-size: 12px; font-weight: 600; padding: 4px 10px; background: #0f766e; border-color: #0f766e; color: #fff; box-shadow: 0 2px 8px #0003; }
     .changes { max-height: 45vh; overflow: auto; margin: 4px 0 6px; border-bottom: 1px solid #e4e7ec; }
     .changes small { color: #5d6573; }
     .changes .tag { flex: none; font-weight: 600; color: #8a4a06; background: #fdecd8; border-radius: 20px; padding: 1px 8px; }
@@ -641,6 +642,11 @@
         for (const item of items) {
           const copy = template.content.cloneNode(true);
           fill(copy, item, rich);
+          // Each item says which one it is, so editors can open it in the dashboard.
+          for (const c of copy.children) {
+            c.dataset.cmsOf = n.dataset.cmsCollection;
+            if (/^[\w-]+$/.test(item.id || '')) c.dataset.cmsId = item.id;
+          }
           n.append(copy);
         }
       }),
@@ -785,6 +791,7 @@
         textContent: `
       .contentment-editing [data-cms] { outline: 2px dashed #2456d6 !important; outline-offset: 2px; cursor: pointer; }
       .contentment-editing [data-cms][contenteditable] { outline-style: solid !important; cursor: text; }
+      .contentment-editing [data-cms-id][data-cms-of], .contentment-editing [data-cms-id][data-cms-item] { outline: 2px dashed #0f766e !important; outline-offset: 3px; }
       [data-cms][data-contentment-unsaved] { outline: 2px solid #c62828 !important; outline-offset: 2px; }`,
       }),
     );
@@ -1096,6 +1103,7 @@
         toggle.classList.toggle('on', editing);
         toggle.textContent = editing ? 'Done editing' : 'Edit page';
         document.documentElement.classList.toggle('contentment-editing', editing);
+        placeItemButtons();
         focusable(editing);
         say(editing ? 'Click anything outlined, or Tab to it and press Enter' : '');
       }),
@@ -1238,6 +1246,48 @@
     };
     new MutationObserver(showHere).observe(document.body, { attributes: true, attributeFilter: ['data-cms-id'], subtree: true });
     showHere();
+
+    // Collection items (in lists, cards or item pages) are edited in the dashboard. In editing mode each one on the page
+    // gets a button that opens it there. Sites mark their own markup with data-cms-of="name" (or data-cms-item) and data-cms-id.
+    const itemButtons = el('div');
+    root().append(itemButtons);
+    let placed = [];
+    let frame = 0;
+    const placeItemButtons = () => {
+      frame = 0;
+      const nodes = editing
+        ? [...document.querySelectorAll('[data-cms-id][data-cms-of], [data-cms-id][data-cms-item]')].filter((n) =>
+            /^[\w-]+$/.test(n.dataset.cmsId),
+          )
+        : [];
+      if (nodes.length !== placed.length || nodes.some((n, i) => placed[i].node !== n)) {
+        placed = nodes.map((node) => {
+          const name = node.dataset.cmsOf || node.dataset.cmsItem;
+          const b = button(
+            'Edit in dashboard',
+            () => {
+              location.href = `${ADMIN}#${encodeURIComponent(name)}/${encodeURIComponent(node.dataset.cmsId)}`;
+            },
+            'item-link',
+          );
+          b.ariaLabel = `Edit this ${name} item in the dashboard`;
+          return { node, b };
+        });
+        itemButtons.replaceChildren(...placed.map((p) => p.b));
+      }
+      for (const { node, b } of placed) {
+        const r = node.getBoundingClientRect();
+        b.hidden = !r.width || r.bottom < 70 || r.top > innerHeight - 30;
+        b.style.top = `${Math.max(6, r.top + 8)}px`;
+        b.style.left = `${Math.max(140, Math.min(innerWidth - 8, r.right - 8))}px`;
+      }
+    };
+    const placeSoon = () => {
+      if (editing && !frame) frame = requestAnimationFrame(placeItemButtons);
+    };
+    addEventListener('scroll', placeSoon, { passive: true });
+    addEventListener('resize', placeSoon);
+    new MutationObserver(placeSoon).observe(document.body, { childList: true, subtree: true });
     bar.onmousedown = (e) => e.preventDefault();
     root().append(bar);
   }

@@ -16,7 +16,7 @@
 <div class="wrap">
   <div class="grid">
     {#each data.open as appeal (appeal.id)}
-      <a class="card" href="/appeals/{appeal.slug}">
+      <a class="card" href="/appeals/{appeal.slug}" data-cms-of="appeals" data-cms-id={appeal.id}>
         <ItemImage image={appeal.image} tone="clay" ratio="16 / 9" />
         <div class="card-body">
           <h3>{appeal.title}</h3>

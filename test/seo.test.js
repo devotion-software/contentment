@@ -79,7 +79,10 @@ test('page content and head tags are rendered on the server', async (t) => {
   assert.match(html, /property="og:image" content="https:\/\/site.test\/cms\/media\/a.png"/);
   assert.match(html, /<script data-cms="t">var untouched = 1;<\/script>/);
   assert.ok(html.includes('<!-- keep   this comment and spacing -->'));
-  assert.match(html, /<li><a data-cms-href="\/blog\/\{slug\}" data-field="title" href="\/blog\/first-b-post-b">First &lt;b&gt;post/);
+  assert.match(
+    html,
+    /<li data-cms-of="posts" data-cms-id="\w+"><a data-cms-href="\/blog\/\{slug\}" data-field="title" href="\/blog\/first-b-post-b">First &lt;b&gt;post/,
+  );
   assert.match(html, /data-cms-rendered/);
 });
 

@@ -136,7 +136,12 @@ export async function renderHtml(html, data, meta) {
         for (const item of items) {
           for (const child of template.children) {
             const copy = child.cloneNode(true);
-            if (isTag(copy)) fill(within(copy), item, data.locale, data.srcset, data.richPaths?.(n.attribs['data-cms-collection']));
+            if (isTag(copy)) {
+              fill(within(copy), item, data.locale, data.srcset, data.richPaths?.(n.attribs['data-cms-collection']));
+              // Each item says which one it is, so editors can open it in the dashboard.
+              copy.attribs['data-cms-of'] = n.attribs['data-cms-collection'];
+              if (/^[\w-]+$/.test(item.id ?? '')) copy.attribs['data-cms-id'] = item.id;
+            }
             appendChild(n, copy);
           }
         }

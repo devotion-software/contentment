@@ -192,6 +192,14 @@ The page for one item reads `?slug=` from the address (or `data-cms-slug`):
 
 A missing item gets the attribute `data-cms-missing`. See `example/`.
 
+Collection items are edited in the dashboard, not on the page. When an editor presses **Edit page**, every item on the page
+gets an **Edit in dashboard** button that opens it there. Contentment marks the items it fills itself; when your own code
+or framework renders items, add `data-cms-of="<collection>"` and `data-cms-id="<item id>"` to each item's outer element:
+
+```html
+<a class="card" href="/adopt/{slug}" data-cms-of="animals" data-cms-id="{id}">...</a>
+```
+
 ### Or query from the server (better for SEO)
 
 ```js
