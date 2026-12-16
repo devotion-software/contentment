@@ -173,6 +173,7 @@ createCMS({
   collections: {
     posts: {
       label: 'Blog posts',
+      icon: 'article',
       sort: '-date',
       fields: {
         title: { type: 'text', required: true },
@@ -189,6 +190,8 @@ createCMS({
 Field types: `text`, `rich`, `image`, `link`, `number`, `boolean`, `date`, `select`. Items have drafts,
 publishing, scheduling and history like page content, plus **Unpublish** and **Delete**. Each gets a
 `slug` from its title, which never changes, so links keep working. `required` is checked on publish.
+`icon` picks the collection's icon in the dashboard menu: `collection` (the default), `article`, `calendar`, `heart`,
+`paw`, `tag`, `box`, `star`, `user`, `folder`, `image`, `megaphone`, `map` or `book`.
 
 ### Show them with HTML only
 

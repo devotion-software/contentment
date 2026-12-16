@@ -42,15 +42,36 @@ function parseFields(config = {}, nested, where) {
   return fields;
 }
 
+/** Icons a collection can show in the dashboard menu (`icon` option). */
+export const COLLECTION_ICONS = [
+  'collection',
+  'article',
+  'calendar',
+  'heart',
+  'paw',
+  'tag',
+  'box',
+  'star',
+  'user',
+  'folder',
+  'image',
+  'megaphone',
+  'map',
+  'book',
+];
+
 export function defineCollections(config = {}) {
   const out = new Map();
   for (const [name, c] of Object.entries(config)) {
     if (!/^[a-z][a-z0-9_-]{0,39}$/.test(name)) throw new TypeError(`Invalid collection name "${name}"`);
     const fields = parseFields(c.fields, false, `Collection "${name}"`);
+    if (c.icon !== undefined && !COLLECTION_ICONS.includes(c.icon))
+      throw new TypeError(`Collection "${name}": icon must be one of ${COLLECTION_ICONS.join(', ')}`);
     const titleField = c.titleField ?? [...fields.values()].find((f) => f.type === 'text')?.name;
     out.set(name, {
       name,
       label: c.label ?? name[0].toUpperCase() + name.slice(1),
+      icon: c.icon ?? 'collection',
       titleField,
       fields,
       sort: c.sort ?? '-createdAt',

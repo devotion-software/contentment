@@ -112,6 +112,22 @@ export type FieldSpec =
 
 export interface CollectionConfig {
   label?: string;
+  /** Icon in the dashboard menu. Default: 'collection' (a stack of cards). */
+  icon?:
+    | 'collection'
+    | 'article'
+    | 'calendar'
+    | 'heart'
+    | 'paw'
+    | 'tag'
+    | 'box'
+    | 'star'
+    | 'user'
+    | 'folder'
+    | 'image'
+    | 'megaphone'
+    | 'map'
+    | 'book';
   /** Field names: a letter, then letters, digits or _. Not id, slug, createdAt or publishedAt. */
   fields: Record<string, FieldSpec>;
   /** The field used as the item's title. Default: the first text field. */

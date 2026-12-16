@@ -164,6 +164,7 @@ test('bad collection definitions are refused', () => {
     { x: { fields: { slug: 'text' } } },
     { x: { fields: { a: 'blob' } } },
     { x: {} },
+    { x: { icon: 'rocket', fields: { a: 'text' } } },
   ]) {
     assert.throws(() => createCMS({ collections }), TypeError);
   }

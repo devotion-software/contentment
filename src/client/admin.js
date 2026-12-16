@@ -69,6 +69,21 @@
     plus: 'M12 5v14M5 12h14',
     minus: 'M5 12h14',
     fit: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
+    // Collection icons (the `icon` option).
+    collection: 'M7 4h10M5 8h14M5 12h14a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1z',
+    article: 'M5 4h11l3 3v13H5zM8 9h8M8 13h8M8 17h5',
+    calendar: 'M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM4 10h16M8 3v4M16 3v4',
+    heart: 'M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z',
+    paw: 'M12 13c-3 0-5 3-5 5 0 1.5 1.5 2 3 1.5s2.5-.5 4 0 3 0 3-1.5c0-2-2-5-5-5zM6 8.5a1.5 2 0 1 0 0 4 1.5 2 0 0 0 0-4zM18 8.5a1.5 2 0 1 0 0 4 1.5 2 0 0 0 0-4zM9.5 4a1.5 2 0 1 0 0 4 1.5 2 0 0 0 0-4zM14.5 4a1.5 2 0 1 0 0 4 1.5 2 0 0 0 0-4z',
+    tag: 'M3 12V4h8l9 9-8 8zM7.5 7.5h.01',
+    box: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8',
+    star: 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z',
+    user: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21c0-4 4-6 8-6s8 2 8 6',
+    folder: 'M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z',
+    image: 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM21 16l-5-5-9 9',
+    megaphone: 'M3 10v4h4l8 5V5L7 10zM18 9a4 4 0 0 1 0 6M7 14l1 6h3l-1-5',
+    map: 'M12 21s-7-6-7-11a7 7 0 0 1 14 0c0 5-7 11-7 11zM12 7.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z',
+    book: 'M4 5a2 2 0 0 1 2-2h13v15H6a2 2 0 0 0-2 2zM4 20a2 2 0 0 0 2 2h13v-4',
   };
   const icon = (name, size = 18) => {
     const NS = 'http://www.w3.org/2000/svg';
@@ -2480,11 +2495,16 @@
     Account: 'account',
   };
   const tabs = new Map();
+  // Collections: their own icon (the `icon` option), so they stand apart from Text content.
+  const collectionIcon = (t) => {
+    const name = collections.find((c) => `collection:${c.name}` === t)?.icon;
+    return ICONS[name] ? name : 'collection';
+  };
   const tab = (t) => {
     const b = el(
       'button',
       { type: 'button', className: 'tab' },
-      icon(ICON_OF[t] ?? 'list'),
+      icon(ICON_OF[t] ?? collectionIcon(t)),
       el('span', { className: 'label', textContent: labels[t] }),
       el('span', { className: 'count' }),
     );

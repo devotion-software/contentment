@@ -209,6 +209,7 @@ export function setupItems(ctx) {
         .map((c) => ({
           name: c.name,
           label: c.label,
+          icon: c.icon,
           titleField: c.titleField,
           fields: fieldsOut(c.fields),
           url: c.seo?.url ?? c.previewUrl,

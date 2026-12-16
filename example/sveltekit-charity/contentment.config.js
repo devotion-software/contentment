@@ -15,6 +15,7 @@ export default {
   collections: {
     animals: {
       label: 'Animals for adoption',
+      icon: 'paw',
       fields: {
         name: { type: 'text', required: true },
         species: { type: 'select', options: ['dog', 'cat', 'rabbit', 'small pet', 'farm animal'], required: true },
@@ -33,6 +34,7 @@ export default {
     },
     appeals: {
       label: 'Appeals',
+      icon: 'heart',
       fields: {
         title: { type: 'text', required: true },
         summary: { type: 'text', label: 'One-line summary' },
@@ -47,6 +49,7 @@ export default {
     },
     news: {
       label: 'News',
+      icon: 'megaphone',
       fields: {
         title: { type: 'text', required: true },
         date: 'date',
@@ -59,6 +62,7 @@ export default {
     },
     events: {
       label: 'Events',
+      icon: 'calendar',
       fields: {
         title: { type: 'text', required: true },
         date: { type: 'date', required: true },
