@@ -113,7 +113,8 @@ signed-in publisher, or the dashboard; there is no unauthenticated write path by
 ## Known gaps (do not promise these to users)
 
 no relations between collections; no JSON-LD or redirects; collection items are
-edited in the dashboard, not click-to-edit; rate limits are per process; frameworks that re-render the DOM (React/Vue)
+edited in the dashboard, not click-to-edit (pages made on the Pages screen are the exception: their `data-field="title"` and
+`data-field="body"` are edited on the page); rate limits are per process; frameworks that re-render the DOM (React/Vue)
 may overwrite filled content, so feed them from `cms.getContent()` / `/cms/api/content` as state.
 
 ## Verify before saying "done"

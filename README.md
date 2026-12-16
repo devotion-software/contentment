@@ -267,7 +267,10 @@ createCMS({ pages: { template: new URL('./page.html', import.meta.url) } });
 The template is your site's page with one element marked `data-cms-page`, where each page goes (as a heading and its
 content; put your own `data-cms-item="site-pages"` markup with `data-field`s inside it to lay pages out yourself). The
 `<title>` and description are set for you. Without a template, a plain page is used. Add `/cms/sections.css` or your
-own styles for the blocks.
+own styles for the blocks. In editing mode the page's title (`data-field="title"`) and content (`data-field="body"`)
+are edited on the page like any other part, and published with it; the address and description stay in the dashboard
+(**Page settings** on the edit bar). On the Pages screen every page has **Edit on page** and **Edit here**: for the
+site's own pages, Edit here lists their editable parts to change in the dashboard.
 
 **Frameworks (your site does the routing).** With `pages: { serve: false }`, Contentment leaves the addresses alone
 and a catch-all route draws pages in your own layout with `cms.findPage(path, { draft })`, which gives the title,

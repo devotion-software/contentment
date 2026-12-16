@@ -461,6 +461,18 @@
               type,
               text: n.textContent.trim().replace(/\s+/g, ' ').slice(0, 120),
               alt: n.getAttribute('alt') ?? '',
+              // What the page shows before anything is saved, to start editing from in the dashboard. Rich HTML is
+              // kept as text here and cleaned (cleanHtml) before it is ever shown.
+              fallback:
+                type === 'image'
+                  ? { src: n.getAttribute('src') ?? '', alt: n.getAttribute('alt') ?? '' }
+                  : type === 'link'
+                    ? { href: n.getAttribute('href') ?? '', text: n.textContent.trim() }
+                    : type === 'rich'
+                      ? n.innerHTML.slice(0, 20000)
+                      : type === 'text'
+                        ? n.textContent.trim().slice(0, 5000)
+                        : null,
             });
           } else if (n.dataset.cmsCollection || n.dataset.cmsOf) {
             const name = n.dataset.cmsCollection || n.dataset.cmsOf;
@@ -511,7 +523,16 @@
   // Pages: the site's pages as a tree (nested by address) or as a map of the links between them, with the chosen page's
   // layout, links and buttons beside either view. What is shown is kept between visits to the screen.
   const mediaUi = { sort: 'new', kind: 'all', search: '', selected: new Set(), open: null };
-  const pagesUi = { mode: 'tree', selected: '/', filter: 'all', search: '', open: new Set(['/']), items: true, view: null };
+  const pagesUi = {
+    mode: 'tree',
+    selected: '/',
+    filter: 'all',
+    search: '',
+    open: new Set(['/']),
+    items: true,
+    view: null,
+    lastClick: null,
+  };
 
   async function pagesView(rescan = false) {
     let scan;
@@ -545,15 +566,16 @@
     };
     const body = el('div', { className: 'pages-body' });
     const side = el('aside', { className: 'card page-detail', ariaLabel: 'Chosen page' });
+    const grip = detailGrip(body, side);
     const draw = () => {
       body.replaceChildren(pagesUi.mode === 'map' ? linksMap(site, choose) : pageTree(site, choose), side);
-      side.replaceChildren(...pageDetail(site, site.byPath.get(pagesUi.selected), choose));
+      side.replaceChildren(grip, ...pageDetail(site, site.byPath.get(pagesUi.selected), choose));
     };
     // Choosing a page redraws the panel, and the chosen row or dot.
     const choose = (path, redraw = true) => {
       pagesUi.selected = path;
       if (redraw) draw();
-      else side.replaceChildren(...pageDetail(site, site.byPath.get(path), choose));
+      else side.replaceChildren(grip, ...pageDetail(site, site.byPath.get(path), choose));
     };
 
     const seg = (mode, label, ic) => {
@@ -645,6 +667,51 @@
       ].filter(Boolean);
     };
     return build();
+  }
+
+  /** The handle on the page panel's left edge that makes it wider or narrower. The width is kept on this device. */
+  function detailGrip(body, side) {
+    const KEY = 'contentment:pagesPanel';
+    const set = (w) => {
+      const max = Math.max(320, body.getBoundingClientRect().width - 360);
+      const v = Math.round(Math.min(max, Math.max(280, w)));
+      body.style.setProperty('--detail-w', `${v}px`);
+      grip.setAttribute('aria-valuenow', String(v));
+      localStorage.setItem(KEY, String(v));
+    };
+    const grip = el('div', {
+      className: 'detail-grip',
+      role: 'separator',
+      tabIndex: 0,
+      ariaLabel: 'Panel width',
+      title: 'Drag to resize; double-click to reset',
+    });
+    grip.setAttribute('aria-orientation', 'vertical');
+    const saved = Number(localStorage.getItem(KEY));
+    if (saved) body.style.setProperty('--detail-w', `${saved}px`);
+    grip.onpointerdown = (e) => {
+      e.preventDefault();
+      grip.setPointerCapture(e.pointerId);
+      grip.classList.add('on');
+      const right = side.getBoundingClientRect().right;
+      grip.onpointermove = (m) => set(right - m.clientX);
+      grip.onpointerup = () => {
+        grip.classList.remove('on');
+        grip.onpointermove = grip.onpointerup = null;
+      };
+    };
+    grip.onkeydown = (e) => {
+      const step = e.shiftKey ? 80 : 20;
+      if (e.key === 'ArrowLeft') set(side.getBoundingClientRect().width + step);
+      else if (e.key === 'ArrowRight') set(side.getBoundingClientRect().width - step);
+      else return;
+      e.preventDefault();
+    };
+    grip.ondblclick = () => {
+      localStorage.removeItem(KEY);
+      body.style.removeProperty('--detail-w');
+    };
+    return grip;
   }
 
   /**
@@ -771,6 +838,8 @@
     const parentPath = (path) => {
       let p = path.includes('?') ? path.split('?')[0] : path.replace(/\/[^/]*$/, '') || '/';
       while (p !== '/' && !byPath.has(p)) p = p.replace(/\/[^/]*$/, '') || '/';
+      // Top-level pages (/about) sit beside Home rather than under it; only /?x=1 style pages belong to Home.
+      if (p === '/' && !path.startsWith('/?')) return null;
       return path === '/' || !byPath.has(p) || p === path ? null : p;
     };
     for (const p of byPath.values()) {
@@ -825,27 +894,109 @@
   }
   const pageBadges = (p) => [
     p.hidden ? badge('Hidden from visitors', 'warn') : null,
-    p.made ? badge('Made in the dashboard', 'info') : null,
     p.waiting ? badge(`${p.waiting} not published`, 'warn') : null,
     p.orphan ? badge('Nothing links here', 'muted') : null,
     ...p.lists.filter((n) => !p.itemOf || n !== p.itemOf).map((n) => badge(`Lists ${collectionLabel(n)}`, 'info')),
   ];
-  const editLinkFor = (p) => {
-    // A page made in the dashboard is edited there; the site's own pages are edited on the page.
-    const madeIn = p.made && collections.find((c) => c.served);
-    const a = madeIn
-      ? el(
-          'a',
-          { className: 'button icon', href: `#${madeIn.name}/${p.made.id}`, ariaLabel: `Edit ${p.name}`, title: 'Edit page' },
-          icon('edit', 16),
-        )
-      : el(
-          'a',
-          { className: 'button icon', href: `${p.path}#cms-edit`, ariaLabel: `Edit ${p.name} on the page`, title: 'Edit on page' },
-          icon('edit', 16),
+  // Every page can be edited on the page itself; the panel beside the tree also offers editing here.
+  const editLinkFor = (p) =>
+    el(
+      'a',
+      { className: 'button icon', href: `${p.path}#cms-edit`, ariaLabel: `Edit ${p.name} on the page`, title: 'Edit on page' },
+      icon('edit', 16),
+    );
+
+  /** Formatted text read from a page, reduced to plain formatting before it is shown in an editor. */
+  function cleanHtml(raw) {
+    const KEEP = new Set(['P', 'H2', 'H3', 'H4', 'STRONG', 'B', 'EM', 'I', 'U', 'A', 'UL', 'OL', 'LI', 'BR', 'BLOCKQUOTE']);
+    const out = document.createElement('div');
+    const copy = (from, to) => {
+      for (const n of from.childNodes) {
+        if (n.nodeType === 3) to.append(n.textContent);
+        else if (n.nodeType === 1) {
+          if (!KEEP.has(n.tagName)) {
+            if (!['SCRIPT', 'STYLE', 'TEMPLATE', 'IFRAME', 'OBJECT'].includes(n.tagName)) copy(n, to);
+            continue;
+          }
+          const c = document.createElement(n.tagName.toLowerCase());
+          const href = n.tagName === 'A' ? n.getAttribute('href') : null;
+          if (href && /^(https?:|mailto:|\/(?!\/)|#)/i.test(href)) c.setAttribute('href', href);
+          copy(n, c);
+          to.append(c);
+        }
+      }
+    };
+    copy(new DOMParser().parseFromString(String(raw ?? ''), 'text/html').body, out);
+    return out.innerHTML;
+  }
+
+  /** Edits each area of one of the site's own pages here, as a list, rather than on the page. */
+  async function editPageHere(site, p) {
+    const parts = [...new Map(p.parts.filter((x) => x.kind === 'area').map((x) => [x.key, x])).values()];
+    let changed = false;
+    await modal(`Edit ${p.name}`, (done) => {
+      // The dialog is drawn outside the dashboard's stylesheet, so its rows carry their own styles.
+      const list = el('div', {
+        style: 'display:flex;flex-direction:column;gap:6px;max-height:60vh;overflow:auto;margin:8px 0 12px;min-width:min(560px,80vw)',
+      });
+      const draw = () =>
+        list.replaceChildren(
+          ...parts.map((part) => {
+            const e = site.entries.get(part.key);
+            const type = e?.type ?? part.type;
+            const value = e && e.value !== null ? e.value : type === 'rich' ? cleanHtml(part.fallback) : part.fallback;
+            const shown = type === 'image' ? `Picture: ${value?.alt || 'no description'}` : preview(type, value) || part.text || '(empty)';
+            const action =
+              value === null || value === undefined
+                ? el('a', { className: 'button', href: `${p.path}#cms-edit` }, 'Edit on page')
+                : button(
+                    'Edit',
+                    guard(async () => {
+                      const next = await editValue({ key: part.key, type, value });
+                      if (next === null || next === undefined) return;
+                      const saved = await api(`/entries/${encodeURIComponent(part.key)}`, {
+                        method: 'PUT',
+                        body: { type, value: next, rev: e?.rev ?? 0 },
+                      });
+                      site.entries.set(part.key, saved);
+                      changed = true;
+                      toast('Draft saved.');
+                      draw();
+                    }),
+                  );
+            return el(
+              'div',
+              { style: 'display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid #e3e6eb;border-radius:8px' },
+              el(
+                'span',
+                { style: 'flex:1;min-width:0;display:flex;flex-direction:column;gap:2px' },
+                el('strong', { style: 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500', textContent: shown }),
+                el('small', {
+                  style: 'color:#6b7280',
+                  textContent: `${TYPES[type] ?? type}${site.everywhere.has(part.key) ? ' · on most pages' : ''}`,
+                }),
+              ),
+              e?.mine ? statusBadge(e) : null,
+              action,
+            );
+          }),
         );
-    return a;
-  };
+      draw();
+      return [
+        el('p', {
+          className: 'muted',
+          textContent: 'Changes are saved as your drafts. Publish them on the Text content screen or on the page.',
+        }),
+        parts.length ? list : el('p', { className: 'muted', textContent: 'Nothing on this page can be edited.' }),
+        el(
+          'div',
+          { className: 'row' },
+          button('Done', () => done(true), 'primary'),
+        ),
+      ];
+    });
+    if (changed) await redrawPages();
+  }
 
   function pageTree(site, choose) {
     const box = el('section', { className: 'card page-tree', ariaLabel: 'Pages as a tree' });
@@ -890,26 +1041,11 @@
       box.replaceWith(pageTree(site, choose));
     };
     const walk = (p, depth) => {
-      const kids = p.children.filter((c) => !c.grouped);
-      const hasKids = kids.length || p.group.length;
-      rowFor(p, depth, { toggle: hasKids ? flip(p.path) : null });
-      if (!hasKids || !pagesUi.open.has(p.path)) return;
+      // Sections first, then single pages (item pages last), each in address order.
+      const kids = [...p.children].sort((a, b) => Number(!!a.grouped) - Number(!!b.grouped) || a.path.localeCompare(b.path));
+      rowFor(p, depth, { toggle: kids.length ? flip(p.path) : null });
+      if (!kids.length || !pagesUi.open.has(p.path)) return;
       for (const c of kids) walk(c, depth + 1);
-      if (p.group.length) {
-        const of = p.group.find((c) => c.itemOf)?.itemOf;
-        const key = `group:${p.path}`;
-        rowFor(p, depth + 1, {
-          name: `${p.group.length} ${of ? 'item pages' : 'pages'}`,
-          path: `${p.path === '/' ? '' : p.path}/…`,
-          meta: `${of ? `${collectionLabel(of)}: ` : ''}${p.group
-            .slice(0, 3)
-            .map((c) => c.name)
-            .join(', ')}${p.group.length > 3 ? '…' : ''}`,
-          toggle: flip(key),
-          group: true,
-        });
-        if (pagesUi.open.has(key)) for (const c of p.group) walk(c, depth + 2);
-      }
     };
     if (filtered) for (const p of site.pages.filter(matches)) rowFor(p, 0);
     else for (const r of site.roots) walk(r, 0);
@@ -927,9 +1063,7 @@
         'div',
         { className: 'pg-bar' },
         el('span', {
-          textContent: filtered
-            ? `${rows.length} matching ${rows.length === 1 ? 'page' : 'pages'}`
-            : 'Nested by address. Pages for collection items are grouped.',
+          textContent: filtered ? `${rows.length} matching ${rows.length === 1 ? 'page' : 'pages'}` : 'Nested by address.',
         }),
         filtered ? null : el('span', { className: 'actions' }, linkButton('Open all', all(true)), linkButton('Close all', all(false))),
       ),
@@ -991,25 +1125,54 @@
     const near = new Set([sel, ...(site.byPath.get(sel)?.to ?? []), ...(site.byPath.get(sel)?.from ?? [])]);
     // Menu links (to pages most pages link to) would join everything to everything: drawn only for the chosen page.
     const menu = new Set(site.pages.filter((p) => p.from.length >= Math.max(3, site.pages.length * 0.6)).map((p) => p.path));
+    const size = (p) => (p === center ? 26 : pos.get(p.path).level === 1 ? 15 : 7) + Math.min(6, Math.sqrt(p.from.length));
+    // Arrowheads show which way a link goes. The chosen page's links are coloured: out (it links there) and in
+    // (that page links to it); a link both ways has a head at each end.
+    const arrow = (id) =>
+      svgEl(
+        'marker',
+        { id, viewBox: '0 0 10 10', refX: '9', refY: '5', markerWidth: '7', markerHeight: '7', orient: 'auto-start-reverse' },
+        svgEl('path', { d: 'M0 1 L10 5 L0 9 z', class: id }),
+      );
+    const defs = svgEl('defs', {}, arrow('arrow-plain'), arrow('arrow-out'), arrow('arrow-in'), arrow('arrow-both'));
     const lines = svgEl('g');
     const hot = svgEl('g');
-    const seen = new Set();
+    const pairs = new Map();
     for (const p of shown)
       for (const l of p.to) {
-        if (!visible.has(l)) continue;
-        const key = [p.path, l].sort().join('\n');
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const a = pos.get(p.path);
-        const b = pos.get(l);
-        const lit = p.path === sel || l === sel;
-        if (!lit && (menu.has(l) || menu.has(p.path)) && !(site.byPath.get(l)?.parent === p.path || p.parent === l)) continue;
-        const line = svgEl('line', { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: lit ? 'edge lit' : 'edge' });
-        (lit ? hot : lines).append(line);
+        if (!visible.has(l) || l === p.path) continue;
+        const [x, y] = [p.path, l].sort();
+        const pair = pairs.get(`${x}\n${y}`) ?? { x, y, xy: false, yx: false };
+        if (p.path === x) pair.xy = true;
+        else pair.yx = true;
+        pairs.set(`${x}\n${y}`, pair);
       }
+    for (const { x, y, xy, yx } of pairs.values()) {
+      const lit = x === sel || y === sel;
+      if (!lit && (menu.has(x) || menu.has(y)) && !(site.byPath.get(y)?.parent === x || site.byPath.get(x)?.parent === y)) continue;
+      const a = pos.get(x);
+      const b = pos.get(y);
+      const d = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      const ux = (b.x - a.x) / d;
+      const uy = (b.y - a.y) / d;
+      // Lines end at the edge of each dot, so the arrowheads show.
+      const ra = size(site.byPath.get(x)) + 2;
+      const rb = size(site.byPath.get(y)) + 2;
+      if (d <= ra + rb) continue;
+      const way = !lit ? 'plain' : xy && yx ? 'both' : (x === sel ? xy : yx) ? 'out' : 'in';
+      const line = svgEl('line', {
+        x1: a.x + ux * ra,
+        y1: a.y + uy * ra,
+        x2: b.x - ux * rb,
+        y2: b.y - uy * rb,
+        class: lit ? `edge lit ${way}` : 'edge',
+      });
+      if (xy) line.setAttribute('marker-end', `url(#arrow-${way})`);
+      if (yx) line.setAttribute('marker-start', `url(#arrow-${way})`);
+      (lit ? hot : lines).append(line);
+    }
     const dots = svgEl('g');
     const words = svgEl('g');
-    const size = (p) => (p === center ? 26 : pos.get(p.path).level === 1 ? 15 : 7) + Math.min(6, Math.sqrt(p.from.length));
     for (const p of shown) {
       const { x, y, level, a } = pos.get(p.path);
       const r = size(p);
@@ -1029,8 +1192,14 @@
       g.append(svgEl('title', {}, p.name), svgEl('circle', { cx: x, cy: y, r }));
       if (p.path === sel) g.append(svgEl('circle', { cx: x, cy: y, r: r + 7, class: 'halo' }));
       if (p.waiting) g.append(svgEl('circle', { cx: x + r * 0.72, cy: y - r * 0.72, r: 5.5, class: 'waiting' }));
-      g.onclick = () => choose(p.path);
-      g.ondblclick = () => location.assign(`${p.path}#cms-edit`);
+      // Choosing a page draws the map again, so a second click lands on a new dot: a double click is told by its timing.
+      g.onclick = () => {
+        const now = Date.now();
+        const again = pagesUi.lastClick?.path === p.path && now - pagesUi.lastClick.at < 450;
+        pagesUi.lastClick = again ? null : { path: p.path, at: now };
+        if (again) location.assign(`${p.path}#cms-edit`);
+        else choose(p.path);
+      };
       g.onkeydown = (e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
@@ -1085,6 +1254,7 @@
     const svg = svgEl(
       'svg',
       { class: 'map', role: 'group', 'aria-label': 'Links between your pages', viewBox: pagesUi.view.join(' ') },
+      defs,
       lines,
       hot,
       dots,
@@ -1158,7 +1328,9 @@
       el(
         'div',
         { className: 'pg-bar legend' },
-        key('lit', 'Links of the chosen page'),
+        key('out', 'The chosen page links to'),
+        key('in', 'Links to the chosen page'),
+        key('both', 'Both ways'),
         key('edge', 'Other links (menu links only for the chosen page)'),
         key('waiting', 'Unpublished changes'),
         key('orphan', 'Nothing links here'),
@@ -1253,23 +1425,22 @@
       return list;
     };
     return [
-      el('div', { className: 'crumbs' }, ...trail.flatMap((q) => [crumb(q), el('span', { textContent: ' / ', ariaHidden: 'true' })])),
+      // Top-level pages have no trail, and no empty line for one.
+      trail.length
+        ? el('div', { className: 'crumbs' }, ...trail.flatMap((q) => [crumb(q), el('span', { textContent: ' / ', ariaHidden: 'true' })]))
+        : null,
       el('h2', { textContent: p.name }),
       el('code', { className: 'muted', textContent: p.path }),
       el(
         'div',
         { className: 'actions' },
-        p.made
-          ? (() => {
-              const b = button(
-                '',
-                guard(() => openItem(site.madeIn, p.made.id)),
-                'primary',
-              );
-              b.append(icon('edit', 16), 'Edit page');
-              return b;
-            })()
-          : el('a', { className: 'button primary', href: `${p.path}#cms-edit` }, icon('edit', 16), 'Edit on page'),
+        // Two ways for every page: on the page itself, or here (a page made here opens its editor, with its
+        // address and description; the site's own pages list their editable parts).
+        el('a', { className: 'button primary', href: `${p.path}#cms-edit` }, icon('edit', 16), 'Edit on page'),
+        button(
+          'Edit here',
+          guard(() => (p.made ? openItem(site.madeIn, p.made.id) : editPageHere(site, p))),
+        ),
         el('a', { className: 'button', href: p.path, target: '_blank', rel: 'noopener' }, 'View ', icon('ext', 14)),
       ),
       // Pages made in the dashboard can be archived or deleted here; the site's own pages live in its code.
