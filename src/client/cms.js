@@ -97,6 +97,9 @@
     .grid img { width: 100%; height: 80px; object-fit: cover; display: block; }
     .item { border-top: 1px solid #e4e7ec; padding: 9px 0; display: flex; gap: 10px; align-items: center; justify-content: space-between; }
     .item span { overflow-wrap: anywhere; }
+    .changes { max-height: 45vh; overflow: auto; margin: 4px 0 6px; border-bottom: 1px solid #e4e7ec; }
+    .changes small { color: #5d6573; }
+    .changes .tag { flex: none; font-weight: 600; color: #8a4a06; background: #fdecd8; border-radius: 20px; padding: 1px 8px; }
     .toasts { position: fixed; z-index: 2147483001; left: 50%; bottom: 84px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; width: max-content; max-width: 90vw; pointer-events: none; }
     .toast { display: flex; align-items: center; gap: 10px; padding: 12px 18px; border-radius: 10px; background: #1a1d23; color: #fff; font-size: 15px; font-weight: 600; box-shadow: 0 12px 34px #0005; animation: toast-in .2s ease-out; }
     .toast svg { flex: none; color: #7ee2b0; }
@@ -895,7 +898,8 @@
       const note = await modal('Ask for a review', (done) => {
         const text = el('textarea', { rows: 4, maxLength: 1000, placeholder: 'What should the reviewer look at?' });
         return [
-          el('p', { textContent: `${todo.length} change(s) on this page will be sent to a publisher.` }),
+          el('p', { textContent: `These ${changes(todo.length)} will be sent to a publisher:` }),
+          changeList(todo),
           field('Note (optional)', text),
           el(
             'div',
@@ -912,6 +916,34 @@
       toast('Sent for review');
     }
 
+    const KINDS = { text: 'Text', rich: 'Formatted text', image: 'Image', link: 'Link', seo: 'Search and sharing' };
+    const changes = (n) => (n === 1 ? '1 change' : `${n} changes`);
+    /** The changes about to be published or reviewed, one line each, so people know what they are agreeing to. */
+    const changeList = (todo) =>
+      el(
+        'div',
+        { className: 'changes' },
+        ...todo.map((e) => {
+          const lang = e.key.match(/@([\w-]+)$/)?.[1];
+          return el(
+            'div',
+            { className: 'item' },
+            el(
+              'span',
+              {},
+              el('strong', { textContent: preview(e.type, e.value) || '(empty)' }),
+              el('br'),
+              el('small', {
+                textContent: [KINDS[e.type] ?? e.type, e.type === 'seo' ? null : e.key, lang && `language: ${lang}`]
+                  .filter(Boolean)
+                  .join(' · '),
+              }),
+            ),
+            el('small', { className: 'tag', textContent: e.status === 'unpublished' ? 'New' : e.status === 'changed' ? 'Edited' : 'Live' }),
+          );
+        }),
+      );
+
     async function publish(at) {
       if (current) await finish(current);
       await queue;
@@ -923,7 +955,19 @@
         .map((k) => entries.get(k))
         .filter((e) => e && (at || e.status !== 'published'));
       if (!todo.length) return say('Nothing to publish');
-      if (!(await confirmBox(`${at ? 'Schedule' : 'Publish'} ${todo.length} item(s) on this page?`, at ? 'Schedule' : 'Publish'))) return;
+      const ok = await modal(
+        at ? `Schedule ${changes(todo.length)} for ${new Date(at).toLocaleString()}?` : `Publish ${changes(todo.length)} on this page?`,
+        (done) => [
+          changeList(todo),
+          el(
+            'div',
+            { className: 'row' },
+            button('Cancel', () => done(null)),
+            button(at ? 'Schedule' : 'Publish', () => done(true), 'primary'),
+          ),
+        ],
+      );
+      if (!ok) return;
       for (const e of todo)
         refresh(await api(`/entries/${encodeURIComponent(e.key)}/publish`, { method: 'POST', body: { rev: e.rev, at } }));
       say('');
