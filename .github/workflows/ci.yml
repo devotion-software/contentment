@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Format, lint and types
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+
+  test:
+    name: Tests (file storage)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  storage:
+    name: Tests (${{ matrix.storage }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        storage: [sqlite, mariadb, postgres, s3]
+    services:
+      mariadb:
+        image: ${{ matrix.storage == 'mariadb' && 'mariadb:10.11' || '' }}
+        env:
+          MARIADB_ROOT_PASSWORD: test
+          MARIADB_DATABASE: scratch
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      postgres:
+        image: ${{ matrix.storage == 'postgres' && 'postgres:16' || '' }}
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: scratch
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      moto:
+        image: ${{ matrix.storage == 's3' && 'motoserver/moto:5.2.6' || '' }}
+        ports: ['5000:5000']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Choose the storage
+        run: |
+          case "${{ matrix.storage }}" in
+            sqlite)   echo 'TEST_STORAGE={"type":"sqlite"}' >> "$GITHUB_ENV" ;;
+            mariadb)  echo 'TEST_STORAGE={"type":"mariadb","host":"127.0.0.1","port":3306,"user":"root","password":"test","database":"scratch"}' >> "$GITHUB_ENV" ;;
+            postgres) echo 'TEST_STORAGE={"type":"postgres","host":"127.0.0.1","port":5432,"user":"postgres","password":"test","database":"scratch"}' >> "$GITHUB_ENV" ;;
+            s3)
+              for i in $(seq 30); do curl -sf http://127.0.0.1:5000/moto-api/ > /dev/null && break; sleep 1; done
+              curl -sf -X PUT http://127.0.0.1:5000/scratch
+              echo 'TEST_STORAGE={"type":"s3","endpoint":"http://127.0.0.1:5000","region":"us-east-1","bucket":"scratch","accessKeyId":"test","secretAccessKey":"test"}' >> "$GITHUB_ENV"
+              ;;
+          esac
+      - run: npm test
