@@ -1,0 +1,16 @@
+/* Contentment page sections: a plain default. Override any of it in your own stylesheet. */
+.cms-block { margin: 0 0 1.5em; }
+.cms-block:last-child { margin-bottom: 0; }
+.cms-text > :first-child { margin-top: 0; }
+.cms-columns { display: grid; gap: 1.5em; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cms-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.cms-cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.cms-column > :first-child { margin-top: 0; }
+@media (max-width: 700px) { .cms-columns { grid-template-columns: 1fr; } }
+.cms-image { margin-left: 0; margin-right: 0; }
+.cms-image img { display: block; max-width: 100%; height: auto; }
+.cms-image figcaption { margin-top: 0.5em; font-size: 0.9em; opacity: 0.75; }
+.cms-button-link { display: inline-block; padding: 0.6em 1.2em; border-radius: 6px; background: var(--cms-button, #1f2937); color: #fff; text-decoration: none; font-weight: 600; }
+.cms-quote { margin-left: 0; margin-right: 0; padding-left: 1em; border-left: 3px solid currentColor; font-style: italic; }
+.cms-quote footer { margin-top: 0.4em; font-style: normal; font-size: 0.9em; opacity: 0.75; }
+.cms-divider { border: 0; border-top: 1px solid currentColor; opacity: 0.2; }

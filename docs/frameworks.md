@@ -96,7 +96,7 @@ export const cms = (globalThis.__contentment ??= createCMS({ ...config, origin: 
 ```
 
 * Load `cms.getContent()` in the root `+layout.server.js` and render `data-cms` elements with the published value (Svelte
-  escapes text; use `{@html}` only for `rich` values). Collections come from `cms.find()` / `cms.findBySlug()` in each page's
+  escapes text; use `{@html}` only for `rich` values and `sectionsHtml(value)` for `sections`). Collections come from `cms.find()` / `cms.findBySlug()` in each page's
   load and are rendered with `{#each}`.
 * Head tags: return `head: await cms.headTags(url.pathname, { title })` from a page's load and put `{@html page.data.head}` in
   `<svelte:head>` in the layout.

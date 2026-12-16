@@ -146,3 +146,44 @@ test('dates with a time part, or unreadable ones, are still shown', async () => 
   assert.match(out, /data-field="c" data-field-type="date">soon</);
   assert.doesNotMatch(out, /Invalid Date/);
 });
+
+test('sections: cleaned when saved, rendered on the server, unknown or unsafe blocks refused', async (t) => {
+  const { cms, publish } = await setup(t);
+  await publish('home.body', 'sections', [
+    { type: 'text', html: '<p>Hello <b>there</b></p><script>alert(1)</script>', extra: 'dropped' },
+    { type: 'columns', columns: ['<p>One</p>', '<p onclick="x()">Two</p>'] },
+    { type: 'image', src: '/cms/media/a.png', alt: 'A "loaf"', caption: 'Fresh <today>' },
+    { type: 'button', text: 'Order <now>', href: '/order' },
+    { type: 'quote', text: 'Best bread', cite: 'Sam' },
+    { type: 'divider' },
+  ]);
+  const { 'home.body': stored } = await cms.getContent(['home.body']);
+  assert.equal(stored.type, 'sections');
+  assert.deepEqual(stored.value[0], { type: 'text', html: '<p>Hello <b>there</b></p>' });
+  assert.equal(stored.value[1].columns[1], '<p>Two</p>');
+  const { html } = await cms.renderPage('<head></head><main data-cms="home.body" data-cms-type="sections"><p>Fallback</p></main>', {
+    url: '/',
+  });
+  assert.ok(!html.includes('Fallback') && !html.includes('<script>alert') && !html.includes('onclick'));
+  assert.match(html, /<div class="cms-block cms-columns cms-cols-2"><div class="cms-column"><p>One<\/p><\/div>/);
+  assert.match(
+    html,
+    /<img src="\/cms\/media\/a.png" alt="A &quot;loaf&quot;" loading="lazy"><figcaption>Fresh &lt;today&gt;<\/figcaption>/,
+  );
+  assert.match(html, /<a class="cms-button-link" href="\/order">Order &lt;now&gt;<\/a>/);
+  assert.match(html, /<hr class="cms-block cms-divider">/);
+  const { sectionsHtml } = await import('../src/index.js');
+  assert.match(sectionsHtml(stored.value), /^<div class="cms-block cms-text"><p>Hello/);
+  for (const bad of [
+    [{ type: 'script' }],
+    [{ type: 'button', text: 'x', href: 'javascript:alert(1)' }],
+    [{ type: 'image', src: '//evil.test/x.png' }],
+    [{ type: 'columns', columns: ['only one'] }],
+    'not a list',
+    Array.from({ length: 61 }, () => ({ type: 'divider' })),
+  ])
+    await assert.rejects(publish('home.bad', 'sections', bad), undefined, JSON.stringify(bad).slice(0, 60));
+  const css = await cms.handle(new Request(`${SITE}/cms/sections.css`));
+  assert.equal(css.status, 200);
+  assert.match(css.headers.get('content-type'), /text\/css/);
+});

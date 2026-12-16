@@ -178,6 +178,9 @@ export function cleanValue(type, value, opts) {
       return { src: safeUrl(value?.src), alt: str(value?.alt ?? '', 500) };
     case 'link':
       return { href: safeUrl(value?.href, { links: true }), text: str(value?.text ?? '', 500) };
+    case 'sections':
+      if (!Array.isArray(value) || value.length > 60) fail('Sections must be a list of at most 60');
+      return value.map((b) => cleanSection(b, opts));
     case 'seo':
       return {
         title: str(value?.title ?? '', 200),
@@ -187,6 +190,27 @@ export function cleanValue(type, value, opts) {
       };
     default:
       return fail('Unknown content type');
+  }
+}
+
+/** One block of a sections value. Unknown keys are dropped; every type keeps only what it needs. */
+function cleanSection(b, opts) {
+  switch (b?.type) {
+    case 'text':
+      return { type: 'text', html: cleanHtml(str(b.html ?? '', 100000), opts) };
+    case 'image':
+      return { type: 'image', src: safeUrl(b.src ?? ''), alt: str(b.alt ?? '', 500), caption: str(b.caption ?? '', 500) };
+    case 'columns':
+      if (!Array.isArray(b.columns) || b.columns.length < 2 || b.columns.length > 4) fail('Columns need 2 to 4 columns');
+      return { type: 'columns', columns: b.columns.map((c) => cleanHtml(str(c ?? '', 50000), opts)) };
+    case 'button':
+      return { type: 'button', text: str(b.text ?? '', 200), href: safeUrl(b.href ?? '', { links: true }) };
+    case 'quote':
+      return { type: 'quote', text: str(b.text ?? '', 5000), cite: str(b.cite ?? '', 300) };
+    case 'divider':
+      return { type: 'divider' };
+    default:
+      return fail('Unknown section type');
   }
 }
 

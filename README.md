@@ -139,9 +139,22 @@ web server proxy `/cms/` to it.
 <script src="/cms/client.js" defer></script>
 ```
 
+**Sections.** An area marked `data-cms-type="sections"` lets editors build part of a page themselves: in editing mode,
+clicking it opens a list where they add, change, reorder and remove text, pictures, 2 to 4 columns, buttons, quotes and dividers.
+
+```html
+<link rel="stylesheet" href="/cms/sections.css">   <!-- a plain default look; style .cms-text, .cms-columns… yourself -->
+<div data-cms="about.more" data-cms-type="sections"><p>Shown until sections are published</p></div>
+```
+
+Blocks get the classes `cms-block` plus `cms-text`, `cms-image`, `cms-columns cms-cols-2|3|4` (each column `cms-column`),
+`cms-button` (link `cms-button-link`; set `--cms-button` for its colour), `cms-quote` or `cms-divider`. Text in them is
+sanitised like `rich`, addresses are checked like links. `renderPage` fills them on the server; frameworks turn a stored
+value into HTML with `import { sectionsHtml } from 'contentment'` and render it with `{@html}` / `dangerouslySetInnerHTML`.
+
 The script finds the CMS from its own address. If you load it as a module or from another script, add `data-cms-base="/cms"` to `<html>` (or the script tag) when `basePath` is not `/cms`.
 
-Types: `text`, `rich`, `image`, `link`. Images and links are detected from the tag.
+Types: `text`, `rich`, `image`, `link`, `sections`. Images and links are detected from the tag.
 The HTML you write is the fallback until something is published. A key keeps the type it
 was first saved with. The same key on several pages shares one value.
 
@@ -614,7 +627,7 @@ penetration test. Have one done before storing anything sensitive or exposing th
 - Serverless platforms and edge runtimes have not been tried.
 
 **Not built:**
-- No drag-and-drop page builder: collection items are edited in the dashboard and pages in place; repeatable blocks cover repeated sections.
+- No free-form page builder: a page's layout is its own HTML. Areas marked `sections` let editors add and reorder text, pictures, columns, buttons, quotes and dividers; collection items are edited in the dashboard.
 - Pictures: no focal points or cropping. Resizing needs `sharp` (a native module). Relations cannot filter lists by several values.
 - Collections and fields are defined in code; there is no screen or MCP tool to change them.
 - Searching the dashboard (not the public site on a database) reads every item of a collection. Public search on a database uses SQL.

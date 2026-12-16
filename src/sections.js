@@ -1,0 +1,40 @@
+/*
+ * Page sections: a list of blocks (text, picture, columns, button, quote, divider) that editors add, reorder and
+ * remove on the page. Values are cleaned by cleanValue('sections') before they are stored; this turns them into HTML.
+ * Class names start with cms- so sites can style them; /cms/sections.css gives a plain default.
+ */
+import { escapeHtml } from './seo.js';
+
+export const SECTION_TYPES = ['text', 'image', 'columns', 'button', 'quote', 'divider'];
+
+/** HTML for a stored (already cleaned) list of sections. Rich text in it was sanitised when it was saved. */
+export function sectionsHtml(blocks) {
+  if (!Array.isArray(blocks)) return '';
+  return blocks
+    .map((b) => {
+      switch (b?.type) {
+        case 'text':
+          return `<div class="cms-block cms-text">${b.html}</div>`;
+        case 'image':
+          if (!b.src) return '';
+          return `<figure class="cms-block cms-image"><img src="${escapeHtml(b.src)}" alt="${escapeHtml(b.alt)}" loading="lazy">${
+            b.caption ? `<figcaption>${escapeHtml(b.caption)}</figcaption>` : ''
+          }</figure>`;
+        case 'columns':
+          return `<div class="cms-block cms-columns cms-cols-${b.columns.length}">${b.columns
+            .map((c) => `<div class="cms-column">${c}</div>`)
+            .join('')}</div>`;
+        case 'button':
+          return b.href
+            ? `<p class="cms-block cms-button"><a class="cms-button-link" href="${escapeHtml(b.href)}">${escapeHtml(b.text || b.href)}</a></p>`
+            : '';
+        case 'quote':
+          return `<blockquote class="cms-block cms-quote"><p>${escapeHtml(b.text)}</p>${b.cite ? `<footer>${escapeHtml(b.cite)}</footer>` : ''}</blockquote>`;
+        case 'divider':
+          return '<hr class="cms-block cms-divider">';
+        default:
+          return '';
+      }
+    })
+    .join('\n');
+}

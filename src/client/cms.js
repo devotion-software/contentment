@@ -90,6 +90,19 @@
     .state::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #1f9d63; flex: none; }
     .state.draft::before { background: #d97706; }
     .state.bad::before { background: #c62828; }
+    dialog.wide { width: min(780px, 94vw); }
+    .sections { display: grid; gap: 10px; max-height: 52vh; overflow: auto; margin: 10px 0; padding: 2px; }
+    .sec { border: 1px solid #d5d9e0; border-radius: 8px; padding: 10px; display: grid; gap: 8px; }
+    .sec-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; color: #5d6573; }
+    .sec-head button { padding: 3px 8px; font-size: 12px; text-transform: none; }
+    .sec-rich { min-height: 3em; padding: 8px; border: 1px solid #c8ced8; border-radius: 6px; background: #fff; overflow-wrap: anywhere; }
+    .sec-rich:focus { outline: 2px solid #2456d6; outline-offset: 1px; }
+    .sec-cols { display: grid; gap: 8px; }
+    .sec-img { max-height: 90px; max-width: 160px; border-radius: 6px; object-fit: cover; }
+    .sec-add { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
+    .row.start { justify-content: flex-start; align-items: center; margin-top: 0; }
+    .sec-head .row { margin: 0; gap: 4px; }
+    .muted { color: #5d6573; margin: 0; }
     dialog { font: 14px/1.4 system-ui, sans-serif; color: #17202a; background: #fff; border: 0; border-radius: 12px; padding: 18px; width: min(560px, 90vw); max-height: 85vh; box-shadow: 0 20px 60px #0006; }
     dialog::backdrop { background: #0007; }
     dialog h2 { margin: 0 0 12px; font-size: 17px; }
@@ -395,6 +408,158 @@
     });
   }
 
+  /** Add, change, reorder and remove the sections of one area. Resolves to the new list, or null if cancelled. */
+  function editSections(start, { embeds = false } = {}) {
+    const blocks = structuredClone(start);
+    let lastBox = null;
+    const tools = richTools(() => lastBox, { embeds });
+    return modal('Sections', (done) => {
+      const list = el('div', { className: 'sections' });
+      const richBox = (get, set, label) => {
+        const box = el('div', { className: 'sec-rich', contentEditable: 'true', role: 'textbox', ariaLabel: label });
+        box.innerHTML = get(); // sanitised by the server, or typed here
+        box.addEventListener('focus', () => (lastBox = box));
+        box.addEventListener('input', () => set(box.innerHTML));
+        return box;
+      };
+      const input = (value, placeholder, set, label) => {
+        const i = el('input', { value: value ?? '', placeholder, ariaLabel: label });
+        i.addEventListener('input', () => set(i.value));
+        return i;
+      };
+      const move = (i, by) => () => {
+        const [b] = blocks.splice(i, 1);
+        blocks.splice(i + by, 0, b);
+        draw();
+      };
+      const body = (b) => {
+        switch (b.type) {
+          case 'text':
+            return [
+              richBox(
+                () => b.html,
+                (v) => (b.html = v),
+                'Text',
+              ),
+            ];
+          case 'columns': {
+            const count = el('select', { ariaLabel: 'Number of columns' });
+            count.append(
+              ...[2, 3, 4].map((n) => el('option', { value: n, textContent: `${n} columns`, selected: n === b.columns.length })),
+            );
+            count.onchange = () => {
+              const n = Number(count.value);
+              b.columns = Array.from({ length: n }, (_, i) => b.columns[i] ?? '<p></p>');
+              draw();
+            };
+            const cols = el(
+              'div',
+              { className: 'sec-cols' },
+              ...b.columns.map((_, i) =>
+                richBox(
+                  () => b.columns[i],
+                  (v) => (b.columns[i] = v),
+                  `Column ${i + 1}`,
+                ),
+              ),
+            );
+            cols.style.gridTemplateColumns = `repeat(${b.columns.length}, minmax(0, 1fr))`;
+            return [count, cols];
+          }
+          case 'image': {
+            const shown = b.src
+              ? el('img', { src: b.src, alt: b.alt, className: 'sec-img' })
+              : el('p', { className: 'muted', textContent: 'No picture yet' });
+            return [
+              el(
+                'div',
+                { className: 'row start' },
+                shown,
+                button(b.src ? 'Change picture' : 'Choose picture', async () => {
+                  const picked = await pickImage({ src: b.src, alt: b.alt });
+                  if (picked) Object.assign(b, picked);
+                  draw();
+                }),
+              ),
+              input(b.caption, 'Caption (optional)', (v) => (b.caption = v), 'Caption'),
+            ];
+          }
+          case 'button':
+            return [
+              input(b.text, 'Button text', (v) => (b.text = v), 'Button text'),
+              input(b.href, 'https://… or /page', (v) => (b.href = v), 'Button address'),
+            ];
+          case 'quote': {
+            const t = el('textarea', { value: b.text ?? '', placeholder: 'Quote', ariaLabel: 'Quote', rows: 3 });
+            t.addEventListener('input', () => (b.text = t.value));
+            return [t, input(b.cite, 'Who said it (optional)', (v) => (b.cite = v), 'Who said it')];
+          }
+          default:
+            return [el('p', { className: 'muted', textContent: 'A line between sections.' })];
+        }
+      };
+      const draw = () => {
+        list.replaceChildren(
+          ...blocks.map((b, i) => {
+            const up = button('↑', move(i, -1));
+            const down = button('↓', move(i, 1));
+            const remove = button('Remove', () => {
+              blocks.splice(i, 1);
+              draw();
+            });
+            up.disabled = i === 0;
+            down.disabled = i === blocks.length - 1;
+            up.ariaLabel = `Move ${SECTION_LABELS[b.type]} up`;
+            down.ariaLabel = `Move ${SECTION_LABELS[b.type]} down`;
+            return el(
+              'section',
+              { className: 'sec' },
+              el(
+                'div',
+                { className: 'sec-head' },
+                el('span', { textContent: `${i + 1}. ${SECTION_LABELS[b.type]}` }),
+                el('span', { className: 'row' }, up, down, remove),
+              ),
+              ...body(b),
+            );
+          }),
+        );
+        if (!blocks.length) list.append(el('p', { className: 'muted', textContent: 'No sections yet. Add one below.' }));
+      };
+      const add = (label, make) =>
+        button(label, () => {
+          blocks.push(make());
+          draw();
+          list.lastElementChild?.scrollIntoView({ block: 'nearest' });
+        });
+      draw();
+      const dialogBox = list;
+      queueMicrotask(() => dialogBox.closest('dialog')?.classList.add('wide'));
+      return [
+        tools,
+        list,
+        el(
+          'div',
+          { className: 'sec-add' },
+          el('strong', { textContent: 'Add:' }),
+          add('Text', () => ({ type: 'text', html: '<p></p>' })),
+          add('Picture', () => ({ type: 'image', src: '', alt: '', caption: '' })),
+          add('2 columns', () => ({ type: 'columns', columns: ['<p></p>', '<p></p>'] })),
+          add('3 columns', () => ({ type: 'columns', columns: ['<p></p>', '<p></p>', '<p></p>'] })),
+          add('Button', () => ({ type: 'button', text: '', href: '' })),
+          add('Quote', () => ({ type: 'quote', text: '', cite: '' })),
+          add('Divider', () => ({ type: 'divider' })),
+        ),
+        el(
+          'div',
+          { className: 'row' },
+          button('Cancel', () => done(null)),
+          button('Save draft', () => done(blocks), 'primary'),
+        ),
+      ];
+    });
+  }
+
   function editLink(current) {
     return modal('Link', (done) => {
       const text = el('input', { value: current.text || '' });
@@ -493,11 +658,13 @@
         ? `${v.title} · ${v.description}`
         : type === 'text'
           ? v
-          : type === 'rich'
-            ? v.replace(/<[^>]*>/g, ' ')
-            : type === 'image'
-              ? v.src
-              : `${v.text} → ${v.href}`,
+          : type === 'sections'
+            ? `${v.length} ${v.length === 1 ? 'section' : 'sections'}: ${v.map((b) => SECTION_LABELS[b.type] ?? b.type).join(', ')}`
+            : type === 'rich'
+              ? v.replace(/<[^>]*>/g, ' ')
+              : type === 'image'
+                ? v.src
+                : `${v.text} → ${v.href}`,
     );
 
   /** History and scheduled versions of one document. Resolves true if something changed. */
@@ -670,6 +837,7 @@
 
   window.Contentment = {
     richTools,
+    editSections,
     editSeo,
     seoKey,
     signOutButton,
@@ -715,6 +883,63 @@
     content.set(base, record);
   }
   const typeOf = (n) => n.dataset.cmsType || (n.tagName === 'IMG' ? 'image' : n.tagName === 'A' ? 'link' : 'text');
+  /** Page sections as elements. Text in them was sanitised by the server when it was saved. */
+  const SECTION_LABELS = { text: 'Text', image: 'Picture', columns: 'Columns', button: 'Button', quote: 'Quote', divider: 'Divider' };
+  function sectionNodes(blocks) {
+    const html = (tag, className, h) => {
+      const n = el(tag, { className });
+      n.innerHTML = h; // sanitised by the server
+      return n;
+    };
+    return (Array.isArray(blocks) ? blocks : [])
+      .map((b) => {
+        switch (b?.type) {
+          case 'text':
+            return html('div', 'cms-block cms-text', b.html);
+          case 'image':
+            return b.src
+              ? el(
+                  'figure',
+                  { className: 'cms-block cms-image' },
+                  el('img', { src: b.src, alt: b.alt, loading: 'lazy' }),
+                  b.caption ? el('figcaption', { textContent: b.caption }) : null,
+                )
+              : null;
+          case 'columns':
+            return el(
+              'div',
+              { className: `cms-block cms-columns cms-cols-${b.columns.length}` },
+              ...b.columns.map((c) => html('div', 'cms-column', c)),
+            );
+          case 'button':
+            return b.href
+              ? el(
+                  'p',
+                  { className: 'cms-block cms-button' },
+                  el('a', { className: 'cms-button-link', href: b.href, textContent: b.text || b.href }),
+                )
+              : null;
+          case 'quote':
+            return el(
+              'blockquote',
+              { className: 'cms-block cms-quote' },
+              el('p', { textContent: b.text }),
+              b.cite ? el('footer', { textContent: b.cite }) : null,
+            );
+          case 'divider':
+            return el('hr', { className: 'cms-block cms-divider' });
+          default:
+            return null;
+        }
+      })
+      .filter(Boolean);
+  }
+  /** The default look for sections, placed first in <head> so the site's own styles win. */
+  function sectionsStyle() {
+    const href = `${BASE}/sections.css`;
+    if ([...document.querySelectorAll('link[rel=stylesheet]')].some((l) => l.getAttribute('href') === href)) return;
+    document.head.prepend(el('link', { rel: 'stylesheet', href }));
+  }
   const content = new Map(); // key -> {type, value}
   const painted = new WeakMap();
   const unsaved = new Set(); // elements whose text did not save: never repainted, so the editor's typing is kept
@@ -727,7 +952,10 @@
     if (type === 'text') n.textContent = value;
     else if (type === 'rich')
       n.innerHTML = value; // sanitised by the server
-    else if (type === 'image') {
+    else if (type === 'sections') {
+      sectionsStyle();
+      n.replaceChildren(...sectionNodes(value));
+    } else if (type === 'image') {
       picture(n, value);
       n.alt = value.alt;
     } else {
@@ -740,6 +968,12 @@
 
   function read(n) {
     switch (typeOf(n)) {
+      case 'sections': {
+        const stored = content.get(n.dataset.cms);
+        if (stored?.type === 'sections') return stored.value;
+        // Never saved: what the page shows becomes the first text section.
+        return n.innerHTML.trim() ? [{ type: 'text', html: n.innerHTML }] : [];
+      }
       case 'rich':
         return n.innerHTML;
       case 'image':
@@ -1027,6 +1261,11 @@
       const type = entries.get(key)?.type ?? entries.get(n.dataset.cms)?.type ?? typeOf(n);
       if (type === 'image' || type === 'link') {
         const value = await (type === 'image' ? pickImage : editLink)(read(n));
+        if (value) await save(key, type, value);
+        return;
+      }
+      if (type === 'sections') {
+        const value = await editSections(read(n), { embeds: !!me.embeds });
         if (value) await save(key, type, value);
         return;
       }

@@ -39,6 +39,7 @@ app.use(toNode(cms));          // Express/Connect/node:http: mount BEFORE any bo
 |---|---|
 | `<h1 data-cms="home.title">` | editable plain text |
 | `<div data-cms="home.about" data-cms-type="rich">` | editable formatted text (sanitised) |
+| `<div data-cms="about.more" data-cms-type="sections">` | editors add/reorder text, pictures, columns, buttons, quotes, dividers; frameworks render with `sectionsHtml(value)` |
 | `<img data-cms="home.photo" src alt>` | image picker (type inferred from tag) |
 | `<a data-cms="home.cta" href>` | label + address (type inferred from tag) |
 | `<ul data-cms-collection="posts" data-cms-limit data-cms-sort data-cms-where="category=news"><template>...</template></ul>` | list; `<template>` holds ONE item |
@@ -70,7 +71,7 @@ to `cms.handle`. Item pages need `seo: { url: '/blog/{slug}' }` on the collectio
 ## Security rules: do not weaken these
 
 - Do not disable `secureCookies` outside local http. Do not loosen `origin` (set it to the public address behind a proxy).
-- Do not render CMS values with `innerHTML`/`dangerouslySetInnerHTML` except `rich` values (server-sanitised) and
+- Do not render CMS values with `innerHTML`/`dangerouslySetInnerHTML` except `rich` values (server-sanitised) or the output of `sectionsHtml()`, and
   never for `text` values: escape them.
 - Do not add upload types, remove CSRF/origin checks, or widen the media CSP.
 - `auth.getUser` must return `null` when unsure; it must read cookies/headers only (it never receives the body).

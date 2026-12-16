@@ -6,6 +6,7 @@ import { parseDocument } from 'htmlparser2';
 import { findAll, findOne, textContent, appendChild } from 'domutils';
 import render from 'dom-serializer';
 import { metaTags, escapeHtml } from './seo.js';
+import { sectionsHtml } from './sections.js';
 
 // Elements whose text is written out without escaping: a value placed in them could become markup or run.
 export const UNSAFE = new Set(['script', 'style', 'iframe', 'xmp', 'noembed', 'noframes', 'noscript', 'plaintext']);
@@ -26,6 +27,7 @@ function paint(n, item, srcset) {
   const { type, value } = item;
   if (type === 'text') setText(n, value);
   else if (type === 'rich') setHtml(n, value);
+  else if (type === 'sections') setHtml(n, sectionsHtml(value));
   else if (type === 'image' && n.name === 'img') {
     if (value.src) {
       n.attribs.src = value.src;

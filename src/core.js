@@ -28,6 +28,7 @@ const STATIC = {
   '/client.js': [join(HERE, 'client/cms.js'), 'text/javascript'],
   '/admin.js': [join(HERE, 'client/admin.js'), 'text/javascript'],
   '/admin.css': [join(HERE, 'client/admin.css'), 'text/css'],
+  '/sections.css': [join(HERE, 'client/sections.css'), 'text/css'],
   '/oauth.js': [join(HERE, 'client/oauth.js'), 'text/javascript'],
 };
 const ADMIN_HTML = join(HERE, 'client/admin.html');

@@ -71,6 +71,17 @@ export type StorageConfig = MainStorage & { media?: FileStorage | S3Storage };
 /** Storage settings from CONTENTMENT_* environment variables (run `npx contentment` to list them). */
 export function storageFromEnv(env?: Record<string, string | undefined>): StorageConfig;
 
+/** One block of a sections area. html values were sanitised by the server when saved. */
+export type Section =
+  | { type: 'text'; html: string }
+  | { type: 'image'; src: string; alt: string; caption: string }
+  | { type: 'columns'; columns: string[] }
+  | { type: 'button'; text: string; href: string }
+  | { type: 'quote'; text: string; cite: string }
+  | { type: 'divider' };
+/** HTML for a sections value (classes cms-block, cms-text, cms-columns cms-cols-2…; default styles at basePath + '/sections.css'). */
+export function sectionsHtml(sections: Section[]): string;
+
 /** A cache shared by several instances (for example backed by Redis). Only ever used together with stored etags. */
 export interface SharedCache {
   get(key: string): Promise<{ data: unknown; etag?: string; at: number } | undefined | null>;
@@ -315,6 +326,8 @@ export type ContentEntry =
   | { type: 'rich'; value: string }
   | { type: 'image'; value: ImageValue }
   | { type: 'link'; value: LinkValue }
+  /** Sections editors add to a page area marked data-cms-type="sections". Turn them into HTML with sectionsHtml(). */
+  | { type: 'sections'; value: Section[] }
   /** SEO settings made in the dashboard (keys 'seo-default' and 'seo:<path>'). */
   | { type: 'seo'; value: Record<string, unknown> };
 

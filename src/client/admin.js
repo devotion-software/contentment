@@ -12,6 +12,7 @@
     upload,
     pickImage,
     editLink,
+    editSections,
     askTime,
     history,
     preview,
@@ -336,6 +337,7 @@
     if (entry.type === 'seo') return editSeo(entry.value, `SEO: ${entry.key}`);
     if (entry.type === 'image') return pickImage(entry.value);
     if (entry.type === 'link') return editLink(entry.value);
+    if (entry.type === 'sections') return editSections(entry.value, { embeds: !!me.embeds });
     return modal(`Edit ${entry.key}`, (done) => {
       // Rich HTML from the API is already sanitised by the server.
       const box =
@@ -359,7 +361,7 @@
   }
 
   const label = (key) => (key === 'seo-default' ? 'Site defaults' : key.startsWith('seo:') ? `/${key.slice(4).replaceAll(':', '/')}` : key);
-  const TYPES = { text: 'Text', rich: 'Formatted text', image: 'Image', link: 'Link', seo: 'Search and sharing' };
+  const TYPES = { text: 'Text', rich: 'Formatted text', image: 'Image', link: 'Link', sections: 'Sections', seo: 'Search and sharing' };
 
   /**
    * Finds the site's pages the way a visitor would: from the home page, the sitemap and the links between pages, read here

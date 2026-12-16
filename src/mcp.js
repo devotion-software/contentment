@@ -99,7 +99,10 @@ const itemsPath = (c) => `/collections/${encodeURIComponent(c)}/items`;
 const S = { string: { type: 'string' }, key: { type: 'string', description: 'Content key, e.g. home.title' } };
 const COLLECTION = { type: 'string', description: 'Collection name from site_info' };
 const ID = { type: 'string', description: 'Item id from list_items' };
-const VALUE_HELP = 'text: a string. rich: an HTML string. image: {"src","alt"}. link: {"href","text"}.';
+const VALUE_HELP =
+  'text: a string. rich: an HTML string. image: {"src","alt"}. link: {"href","text"}. sections: a list of blocks, each one of ' +
+  '{"type":"text","html"}, {"type":"image","src","alt","caption"}, {"type":"columns","columns":["<p>html</p>", ...2 to 4]}, ' +
+  '{"type":"button","text","href"}, {"type":"quote","text","cite"}, {"type":"divider"}.';
 
 export function createTools(site, { uploadDir } = {}) {
   const entry = async (key) => (await site.call('GET', `/entries?keys=${encodeURIComponent(key)}`))[0];
@@ -214,11 +217,11 @@ export function createTools(site, { uploadDir } = {}) {
     'editor',
     'set_content',
     `Saves a DRAFT for a content entry (does not publish). ${VALUE_HELP} Give type only when creating a new key; existing keys keep their type.`,
-    { key: S.key, value: {}, type: { enum: ['text', 'rich', 'image', 'link'] } },
+    { key: S.key, value: {}, type: { enum: ['text', 'rich', 'image', 'link', 'sections'] } },
     ['key', 'value'],
     async ({ key, value, type }) => {
       const e = await entry(key);
-      if (!e && !type) throw new Error(`"${key}" does not exist yet, so say which type to create: text, rich, image or link`);
+      if (!e && !type) throw new Error(`"${key}" does not exist yet, so say which type to create: text, rich, image, link or sections`);
       return entryOut(
         await site.call('PUT', `/entries/${encodeURIComponent(key)}`, { type: e?.type ?? type, value, rev: e?.rev ?? 0 }),
         true,

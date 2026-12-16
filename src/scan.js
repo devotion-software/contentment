@@ -4,7 +4,7 @@ import { parseDocument } from 'htmlparser2';
 import { findAll } from 'domutils';
 
 const KEY = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
-const TYPES = ['text', 'rich', 'image', 'link'];
+const TYPES = ['text', 'rich', 'image', 'link', 'sections'];
 const attr = (n, a) => n.attribs?.[a];
 const has = (n, a) => Object.hasOwn(n.attribs ?? {}, a);
 const tags = (root) => findAll((n) => n.type === 'tag' || n.type === 'script' || n.type === 'style', root.children ?? []);
