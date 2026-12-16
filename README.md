@@ -602,3 +602,7 @@ penetration test. Have one done before storing anything sensitive or exposing th
 - A login-limit flood of made-up emails writes short-lived records to storage.
 - Visitors' content from a bucket can be up to `cacheMs` old; there is no push invalidation between instances.
 - Moving content between storage types is possible with export and import (from 0.12 onward), not from versions 0.1 or 0.2.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
