@@ -96,6 +96,11 @@
     .grid img { width: 100%; height: 80px; object-fit: cover; display: block; }
     .item { border-top: 1px solid #e4e7ec; padding: 9px 0; display: flex; gap: 10px; align-items: center; justify-content: space-between; }
     .item span { overflow-wrap: anywhere; }
+    .toasts { position: fixed; z-index: 2147483001; left: 50%; bottom: 84px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; width: max-content; max-width: 90vw; pointer-events: none; }
+    .toast { display: flex; align-items: center; gap: 10px; padding: 12px 18px; border-radius: 10px; background: #1a1d23; color: #fff; font-size: 15px; font-weight: 600; box-shadow: 0 12px 34px #0005; animation: toast-in .2s ease-out; }
+    .toast svg { flex: none; color: #7ee2b0; }
+    @keyframes toast-in { from { opacity: 0; transform: translateY(10px); } }
+    @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
   `;
 
   // Dialogs and toolbar live in a shadow root so the host site's CSS cannot break them.
@@ -107,6 +112,36 @@
     shadow = host.attachShadow({ mode: 'open' });
     shadow.append(el('style', { textContent: UI_CSS }));
     return shadow;
+  }
+
+  /** A clear confirmation above the editing bar that goes away by itself. */
+  let toasts;
+  function toast(text) {
+    if (!toasts?.isConnected) {
+      toasts = el('div', { className: 'toasts', role: 'status' });
+      toasts.setAttribute('aria-live', 'polite');
+      root().append(toasts);
+    }
+    const NS = 'http://www.w3.org/2000/svg';
+    const tick = document.createElementNS(NS, 'svg');
+    for (const [k, v] of Object.entries({
+      width: 20,
+      height: 20,
+      viewBox: '0 0 24 24',
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': 2.4,
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      'aria-hidden': 'true',
+    }))
+      tick.setAttribute(k, v);
+    const path = document.createElementNS(NS, 'path');
+    path.setAttribute('d', 'M5 12l5 5L20 7');
+    tick.append(path);
+    const t = el('div', { className: 'toast' }, tick, el('span', { textContent: text }));
+    toasts.append(t);
+    setTimeout(() => t.remove(), 4500);
   }
 
   function modal(title, build) {
@@ -856,7 +891,8 @@
       if (note === null) return;
       for (const e of todo)
         refresh(await api(`/entries/${encodeURIComponent(e.key)}/review`, { method: 'POST', body: { rev: e.rev, note } }));
-      say('Sent for review');
+      say('');
+      toast('Sent for review');
     }
 
     async function publish(at) {
@@ -873,7 +909,12 @@
       if (!(await confirmBox(`${at ? 'Schedule' : 'Publish'} ${todo.length} item(s) on this page?`, at ? 'Schedule' : 'Publish'))) return;
       for (const e of todo)
         refresh(await api(`/entries/${encodeURIComponent(e.key)}/publish`, { method: 'POST', body: { rev: e.rev, at } }));
-      say(at ? 'Scheduled' : 'Published');
+      say('');
+      toast(
+        at
+          ? `Scheduled ${todo.length === 1 ? '1 change' : `${todo.length} changes`}`
+          : `Published ${todo.length === 1 ? '1 change' : `${todo.length} changes`}`,
+      );
     }
 
     const rich = richTools(() => (current?.isContentEditable ? current : null), { embeds: !!me.embeds, say });
@@ -1028,7 +1069,8 @@
             const r = await api(`/entries/${encodeURIComponent(e.key)}/discard`, { method: 'POST', body: { rev: e.rev } });
             if (r.removed) return location.reload();
             refresh(r);
-            say('Draft discarded');
+            say('');
+            toast('Draft discarded');
           }),
         ),
         pageSeo
