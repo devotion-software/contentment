@@ -183,11 +183,12 @@
     .sec-code { width: 100%; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; tab-size: 2; }
     .sec-img { max-height: 90px; max-width: 160px; border-radius: 6px; object-fit: cover; }
     .device { position: fixed; inset: 0; z-index: 2147483001; display: flex; flex-direction: column; background: #e7eaef; font: 13px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif; color: #343a46; }
-    .device-top { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: center; padding: 8px 12px; background: #fff; border-bottom: 1px solid rgba(23, 32, 42, .12); }
-    .device-top label { display: inline-flex; align-items: center; gap: 6px; }
-    .device-top input { width: 5.5em; margin: 0; padding: 4px 6px; }
-    .device-top .muted { color: #5d6573; }
-    .device-stage { flex: 1; min-height: 0; overflow: auto; display: flex; justify-content: center; padding: 16px 32px; }
+    /* The preview's controls float at the bottom, where the editing bar is, so the size switch stays in the same place. */
+    .device-controls { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: center; width: max-content; max-width: 94vw; padding: 6px 12px 6px 6px; box-sizing: border-box; background: #fff; border: 1px solid rgba(23, 32, 42, .12); border-radius: 14px; box-shadow: 0 10px 34px rgba(16, 24, 40, .22), 0 1px 2px rgba(16, 24, 40, .08); }
+    .device-controls label { display: inline-flex; align-items: center; gap: 6px; }
+    .device-controls input { width: 5.5em; margin: 0; padding: 4px 6px; }
+    .device-controls .muted { color: #5d6573; }
+    .device-stage { flex: 1; min-height: 0; overflow: auto; display: flex; justify-content: center; padding: 16px 32px 84px; }
     .device-box { position: relative; flex: none; height: 100%; border-radius: 12px; background: #fff; box-shadow: 0 8px 30px rgba(16, 24, 40, .25); }
     .device-box iframe { display: block; width: 100%; height: 100%; border: 0; border-radius: 12px; background: #fff; }
     .device-handle { position: absolute; top: 50%; right: -20px; width: 10px; height: 72px; margin-top: -36px; border-radius: 6px; background: #9aa3ae; cursor: ew-resize; touch-action: none; }
@@ -2117,15 +2118,14 @@
       const overlay = el(
         'div',
         { className: 'device', role: 'dialog', ariaLabel: 'Screen size preview' },
+        stage,
         el(
           'div',
-          { className: 'device-top' },
+          { className: 'device-controls' },
           el('span', { className: 'modes', role: 'group', ariaLabel: 'Screen size' }, ...buttons),
-          el('label', {}, 'Width', input, 'px'),
+          el('label', { title: 'Or drag the handles beside the page' }, 'Width', input, 'px'),
           range,
-          el('span', { className: 'muted', textContent: 'Drag the handles to try other widths. You edit this size’s version here.' }),
         ),
-        stage,
       );
       // A page that refuses to be shown in a frame (its own X-Frame-Options or frame-ancestors) cannot be previewed this way.
       frame.addEventListener('load', () => {
