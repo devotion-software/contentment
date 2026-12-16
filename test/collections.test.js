@@ -244,3 +244,11 @@ test('nested collections: an arrangement publishers save, shown as a tree', asyn
   assert.equal((await save([{ id: about, parent: about }], 1)).status, 400);
   await assert.rejects(cms.tree('products'), /not a nested collection|No such collection/);
 });
+
+test('newer(): compares versions', async () => {
+  const { newer } = await import('../src/core/overview.js');
+  assert.equal(newer('0.14.0', '0.13.0'), true);
+  assert.equal(newer('0.13.0', '0.13.0'), false);
+  assert.equal(newer('0.13.0', '0.13.1'), false);
+  assert.equal(newer('1.0.0', '0.99.9'), true);
+});

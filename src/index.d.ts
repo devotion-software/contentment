@@ -338,6 +338,8 @@ export interface CMSOptions {
    * What every new password needs (built-in logins). minLength: 8 to 128, default 12. The character rules are off
    * by default; each one, when true, asks for at least one such character.
    */
+  /** Admins see on the dashboard's home page when a newer Contentment is published (asks npm twice a day). Default false. */
+  updateCheck?: boolean;
   passwords?: { minLength?: number; lowercase?: boolean; uppercase?: boolean; numbers?: boolean; symbols?: boolean };
   /** Number of proxies in front of the site (0 to 10), for visitor addresses. Default 0. */
   trustProxy?: number;

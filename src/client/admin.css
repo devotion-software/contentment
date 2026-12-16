@@ -1293,3 +1293,37 @@ dl.facts.code-facts dd { overflow: visible; white-space: normal; overflow-wrap: 
 .arr-row .arr-tools { display: flex; gap: 2px; }
 .arr-row .tool { min-height: 0; width: 30px; height: 30px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 .arr-row .tool:disabled { opacity: .3; }
+
+/* Home: widgets on a six-column grid. Small is a third, medium a half, wide the whole row. */
+.home-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-flow: row dense; gap: 16px; align-items: start; }
+.widget { grid-column: span 2; min-width: 0; margin: 0; }
+.widget.w-medium { grid-column: span 3; }
+.widget.w-large { grid-column: span 6; }
+@media (max-width: 1100px) { .widget, .widget.w-medium { grid-column: span 3; } }
+@media (max-width: 720px) { .widget, .widget.w-medium, .widget.w-large { grid-column: 1 / -1; } }
+.whead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-bottom: 10px; }
+.whead h2 { font-size: 15px; margin: 0; flex: 1 1 120px; }
+.wtools { display: flex; align-items: center; gap: 4px; }
+.wtools select { width: auto; padding: 3px 6px; font-size: 13px; }
+.wtools button { padding: 3px 8px; font-size: 13px; }
+.wtools .grip { cursor: grab; color: var(--faint); padding: 0 4px; }
+.home-grid.editing .widget { outline: 1px dashed var(--field); outline-offset: 3px; }
+.widget.dragging { opacity: 0.45; }
+.widget.drop-here { outline: 2px solid var(--accent) !important; }
+.home-hidden { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 12px; }
+.home-hidden:empty { display: none; }
+.todos, .wlist, .counts { list-style: none; margin: 0; padding: 0; }
+.todos li { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line-2); }
+.todos li:first-child { border-top: 0; }
+.todos strong { min-width: 28px; height: 28px; border-radius: 14px; display: grid; place-items: center; background: var(--info-bg); color: var(--info-ink); font-size: 13px; }
+.todos .warn strong { background: var(--warn-bg); color: var(--warn-ink); }
+.wlist li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 6px 0; border-top: 1px solid var(--line-2); }
+.wlist li:first-child { border-top: 0; }
+.wlist .meta, .counts .meta { color: var(--muted); font-size: 13px; }
+.wlist .linklike { text-align: left; font-weight: 500; overflow-wrap: anywhere; }
+.counts li { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; padding: 6px 0; border-top: 1px solid var(--line-2); }
+.counts li:first-child { border-top: 0; }
+.counts .linklike { text-align: left; justify-self: start; }
+.counts .meta { grid-column: 1 / -1; }
+.shortcuts { display: flex; flex-wrap: wrap; gap: 8px; }
+.widget p.small { font-size: 13px; margin: 8px 0 0; }

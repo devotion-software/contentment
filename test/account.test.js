@@ -190,3 +190,42 @@ test('attempt limits are shared between servers', async (t) => {
     );
   assert.deepEqual(results, [401, 401, 401, 401, 401, 429, 429]);
 });
+
+test('home page: overview of what needs doing, and a layout kept per person', async (t) => {
+  const { call, signIn } = await setup(t, { collections: { news: { fields: { title: { type: 'text', required: true } } } } });
+  const a = await signIn();
+  const over = await call('/overview', { method: 'GET', cookie: a.cookie });
+  assert.equal(over.status, 200);
+  assert.equal(over.data.mine.total, 0);
+  assert.equal(over.data.reviews, 0);
+  assert.deepEqual(over.data.counts[0], { name: 'news', label: 'News', live: 0, all: 0 });
+  // The update check is off unless the site turns it on: nothing is asked of npm.
+  assert.equal(over.data.updateCheck, false);
+  assert.equal(over.data.latest, null);
+
+  const made = await call('/collections/news/items', { cookie: a.cookie, csrf: a.csrf, body: { value: { title: 'Hello' } } });
+  assert.equal(made.status, 201);
+  const after = await call('/overview', { method: 'GET', cookie: a.cookie });
+  assert.equal(after.data.mine.total, 1);
+  assert.equal(after.data.mine.items[0].title, 'Hello');
+  assert.equal(after.data.counts[0].all, 1);
+  assert.equal(after.data.counts[0].live, 0);
+
+  assert.equal(a.me.home, null);
+  const layout = [
+    { id: 'drafts', size: 'large', hidden: false },
+    { id: 'todo', size: 'small', hidden: true },
+  ];
+  for (const bad of [
+    [{ id: 'nope', size: 'small', hidden: false }],
+    [{ id: 'todo', size: 'huge', hidden: false }],
+    [layout[0], layout[0]],
+    'todo',
+  ])
+    assert.equal((await call('/me/home', { method: 'PUT', cookie: a.cookie, csrf: a.csrf, body: { widgets: bad } })).status, 400);
+  assert.equal((await call('/me/home', { method: 'PUT', cookie: a.cookie, csrf: a.csrf, body: { widgets: layout } })).status, 200);
+  assert.deepEqual((await call('/me', { method: 'GET', cookie: a.cookie })).data.home, layout);
+  assert.equal((await call('/me/home', { method: 'PUT', cookie: a.cookie, csrf: a.csrf, body: { widgets: null } })).status, 200);
+  assert.equal((await call('/me', { method: 'GET', cookie: a.cookie })).data.home, null);
+  assert.equal((await call('/overview', { method: 'GET' })).status, 401);
+});

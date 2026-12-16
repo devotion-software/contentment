@@ -403,6 +403,17 @@ Served at `/sitemap.xml` (with `toNode` or `cms.handle`; route that address to i
 `seo.pages`, pages with published SEO settings and published items, leaving out hidden pages.
 Add `Sitemap: https://example.com/sitemap.xml` to your `robots.txt`, or let the Settings screen write robots.txt for you.
 
+### The dashboard's home page
+
+The dashboard opens on **Home**: widgets that say what needs doing. Changes waiting for review (publishers), your drafts
+that need changes or are not published, drafts shared with you, what is scheduled, how much content there is, shortcuts,
+broken links (found by following your site's links, when you ask), and, for admins, recent activity and the Contentment
+version. Each person chooses **Customise** to reorder the widgets (drag, or the arrows), make them small, medium or wide,
+and hide them; the layout is kept with their account (in the browser with your own `auth`).
+
+The version widget only checks for newer releases with `updateCheck: true`: the server then asks the npm registry at most
+twice a day. It is off by default, so nothing leaves your server unasked.
+
 ### Site settings (admins)
 
 The dashboard's **Settings** screen (`/cms/admin/settings`, admins only) changes, over what your code sets:
@@ -763,7 +774,8 @@ The API: `PATCH /api/media/<id>` (`name`, `alt`, `path`), `PUT /api/media/<id>/f
 `adminPath` (the dashboard's address, default `/cms/admin`: for example `/editor`; the old address then answers 404), `origin`, `secureCookies` (`true`),
 `maxUploadBytes` (10 MB), `uploadTypes` (see above), `passwords` (rules for new passwords, see below), `signIn` (ways in: password, email codes, passkeys, see below), `trustProxy` (proxies in front of the site, for visitor addresses), `auth`, `richText` (`{ embeds: true }` lets editors add YouTube and Vimeo videos),
 `images` (`false` turns picture handling off), `languages` (`['en', 'fr']`), `webhooks`, `onPublish`, `audit`, `sso`,
-`mcp` (`true` offers the hosted MCP address), `cache` (a shared cache for several instances).
+`mcp` (`true` offers the hosted MCP address), `cache` (a shared cache for several instances), `updateCheck` (`true`
+shows admins on the home page when a newer Contentment is out; asks npm twice a day).
 
 ## Security checklist for production
 

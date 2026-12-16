@@ -415,7 +415,6 @@ export function setupItems(ctx) {
         if ((row?.rev ?? 0) !== rev) throw new HttpError(409, 'Someone else changed this arrangement. Reload to see it.');
         return { nodes: checked, rev: (row?.rev ?? 0) + 1, at: Date.now(), by: user.email };
       });
-      await ctx.audit(user, ip, 'Arranged', [c.name]);
       return json({ nodes: saved.nodes, rev: saved.rev });
     },
   );

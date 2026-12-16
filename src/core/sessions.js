@@ -242,6 +242,7 @@ export function setupSessions(ctx) {
       cap: user?.cap,
       totp: user?.totp,
       accent: user?.accent, // the person's own dashboard colour, over the site's
+      home: await ctx.homeLayout(user), // their own home page layout (null: the default)
       sso: ssoConfig && { label: ssoConfig.label },
       admin: adminUrl,
       brand: await ctx.brand(), // name, logo, colour and message for the sign-in screen and dashboard (Settings over code)
