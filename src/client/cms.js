@@ -82,6 +82,7 @@
     .bar { position: fixed; z-index: 2147483000; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: center; width: max-content; max-width: 94vw; padding: 8px; background: #fff; border: 1px solid #d5d9e0; border-radius: 12px; box-shadow: 0 8px 30px #0003; }
     button { font: inherit; padding: 6px 11px; border-radius: 7px; border: 1px solid #c8ced8; background: #fff; color: inherit; cursor: pointer; }
     button.primary { background: #2456d6; border-color: #2456d6; color: #fff; }
+    button:disabled { background: #f3f4f6; border-color: #e3e6eb; color: #8b919c; cursor: default; }
     button.on { background: #e4ecff; border-color: #2456d6; }
     .msg { padding: 0 6px; min-width: 80px; }
     .msg.error { color: #b3261e; }
@@ -746,6 +747,7 @@
   async function startEditor(me) {
     const user = me.user;
     const entries = new Map();
+    let syncPublish = () => {}; // set once the bar exists
     const loadEntries = async () => {
       await load('/entries', (list) => {
         for (const e of list) {
@@ -754,6 +756,7 @@
         }
       });
       paintAll();
+      syncPublish();
     };
     await loadEntries();
     watch(loadEntries);
@@ -790,6 +793,7 @@
       entries.set(e.key, e);
       putContent(e.key, { type: e.type, value: e.value });
       paintAll();
+      syncPublish();
     };
 
     let saving = 0;
@@ -818,6 +822,7 @@
         })
         .finally(() => {
           saving--;
+          syncPublish();
         });
       queue = done.then(() => {});
       return done;
@@ -861,6 +866,7 @@
         unsaved.add(n);
         n.setAttribute('data-contentment-unsaved', '');
       }
+      syncPublish();
     }
 
     /** Editors cannot publish: they ask a publisher to look at what changed on this page. */
@@ -934,6 +940,7 @@
       n.setAttribute('contenteditable', type === 'text' ? 'plaintext-only' : 'true');
       rich.hidden = type !== 'rich';
       n.focus();
+      syncPublish();
     }
 
     addEventListener(
@@ -1023,23 +1030,35 @@
       [...entries.values()].forEach(refresh);
     };
     const canPublish = user.role !== 'editor';
+    const mainButton = canPublish
+      ? button(
+          'Publish',
+          guard(() => publish()),
+          'primary',
+        )
+      : button(
+          'Ask for review',
+          guard(() => askReview()),
+          'primary',
+        );
+    // Nothing to publish (or send for review) when everything on this page is live and no edit is under way.
+    syncPublish = () => {
+      const pending = current?.isContentEditable || saving > 0 || unsaved.size > 0;
+      const waiting = pageKeys().some((k) => {
+        const e = entries.get(k);
+        return e && e.status !== 'published';
+      });
+      mainButton.disabled = !pending && !waiting;
+      mainButton.title = mainButton.disabled ? 'Everything on this page is already published' : '';
+    };
+    syncPublish();
 
     // Buttons a role does not get are null: leave them out (append would write the word "null").
     bar.append(
       ...[
         toggle,
         rich,
-        canPublish
-          ? button(
-              'Publish',
-              guard(() => publish()),
-              'primary',
-            )
-          : button(
-              'Ask for review',
-              guard(() => askReview()),
-              'primary',
-            ),
+        mainButton,
         canPublish
           ? button(
               'Schedule',
