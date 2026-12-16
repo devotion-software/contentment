@@ -1,0 +1,592 @@
+# Contentment
+
+A self-hosted CMS you add to an existing website. Mark up elements, sign in, click and edit.
+Requires Node.js 22+. Stores everything in server files, an S3-compatible bucket or a database.
+
+## Try it
+
+    npm install
+    node bin/cli.js create-user you@example.com
+    npm run example
+
+Open http://localhost:3000/cms/admin to sign in, then visit http://localhost:3000 and press **Edit page**.
+
+## Choose where everything is stored
+
+Content, accounts, sessions and uploads all go to the one place you pick.
+
+**Files on the server** (default):
+
+```js
+createCMS({ storage: { type: 'file', dir: './cms-data' } });
+```
+
+**Amazon S3:**
+
+```js
+createCMS({ storage: {
+  type: 's3', bucket: 'my-site', region: 'eu-west-2',
+  accessKeyId: process.env.S3_KEY, secretAccessKey: process.env.S3_SECRET,
+} });
+```
+
+**Cloudflare R2** (or another S3-compatible service): the same, with
+`endpoint: 'https://<account-id>.r2.cloudflarestorage.com'` in place of `region`.
+Add `prefix: 'site-name'` to share a bucket between sites.
+
+- **Keep the bucket private.** It holds account records with password hashes. Never enable public access;
+  Contentment serves uploads itself.
+- Give the key read, write and delete on that bucket only.
+- The provider must support conditional writes (`If-Match`, `If-None-Match`). Contentment
+  checks this before writing and refuses to run if they are ignored.
+
+**MariaDB** (also MySQL), after `npm install mariadb`:
+
+```js
+createCMS({ storage: {
+  type: 'mariadb', host: 'localhost', database: 'mysite',
+  user: process.env.DB_USER, password: process.env.DB_PASSWORD,
+} });
+```
+
+- Already have a pool from the `mariadb` package? Pass `{ type: 'mariadb', pool }`.
+  Contentment then leaves closing it to you.
+- `url: 'mariadb://user:pass@host/db'` also works, as do the connector's other options such as `ssl`.
+- Everything goes in one table, `contentment` by default (`table` changes it). It is created on
+  first use. If the account may not create tables, make it yourself:
+
+```sql
+CREATE TABLE contentment (k VARBINARY(191) PRIMARY KEY, etag CHAR(36) NOT NULL,
+  body LONGBLOB NOT NULL, modified BIGINT NOT NULL);
+```
+
+**PostgreSQL** (`npm install pg`): `type: 'postgres'` with the same settings, `url` or `pool`.
+**SQLite** (Node 22.13+, nothing to install): `{ type: 'sqlite', file: './cms-data/cms.db' }`.
+
+Each record is one row holding JSON, so you get your database's backups and transactions,
+but not tidy columns to query yourself.
+
+**Uploads** go in the database too. To keep them out of it, add `media`:
+
+```js
+storage: { type: 'mariadb', /* … */ media: { type: 'file', dir: './cms-uploads' } }  // or type: 's3'
+```
+
+For uploads in the database, MariaDB's `max_allowed_packet` must be larger than your biggest
+file (`maxUploadBytes`, 10 MB by default).
+
+The CLI and example site read the same choice from the environment:
+`CONTENTMENT_STORAGE=s3` with `CONTENTMENT_S3_BUCKET`, `_REGION`, `_ENDPOINT`,
+`_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY` and `_PREFIX`. In your own code, use
+`createCMS({ storage: storageFromEnv() })`. For databases, set `CONTENTMENT_STORAGE=mariadb` (or `mysql`, `postgres`, `sqlite`) with
+`CONTENTMENT_DB_URL`, or `_DB_HOST`, `_DB_USER`, `_DB_PASSWORD`, `_DB_NAME`; SQLite uses `_DB_FILE`.
+`CONTENTMENT_MEDIA=file` or `s3` moves uploads out. Test the settings with `node bin/cli.js check-storage`.
+
+## 1. Add the server
+
+Express (mount **before** any body parser):
+
+```js
+import express from 'express';
+import { createCMS, toNode } from 'contentment';
+
+const cms = createCMS({ storage: { type: 'file', dir: './cms-data' }, origin: 'https://example.com' });
+const app = express();
+app.use(toNode(cms));
+// On shutdown: await cms.close();
+```
+
+Plain Node: `createServer((req, res) => toNode(cms)(req, res, yourHandler))`.
+
+Web-standard servers (Next.js route handlers on a Node server, Hono on Node):
+
+```js
+// app/cms/[...path]/route.js
+const handler = (req) => cms.handle(req, { ip: req.headers.get('x-real-ip') ?? 'unknown' });
+export { handler as GET, handler as PUT, handler as POST, handler as PATCH, handler as DELETE };
+```
+
+Only use an IP header that your own proxy sets; visitors can fake others.
+
+Sites that are not written in Node can run Contentment as its own process and have the
+web server proxy `/cms/` to it.
+
+## 2. Mark up your pages
+
+```html
+<h1 data-cms="home.title">Default heading</h1>
+<img data-cms="home.photo" src="/default.jpg" alt="Shop">
+<a data-cms="home.cta" href="/order">Order</a>
+<div data-cms="home.about" data-cms-type="rich"><p>Formatted text</p></div>
+<script src="/cms/client.js" defer></script>
+```
+
+Types: `text`, `rich`, `image`, `link`. Images and links are detected from the tag.
+The HTML you write is the fallback until something is published. A key keeps the type it
+was first saved with. The same key on several pages shares one value.
+
+To render on the server (better for SEO, no flash of old content), use `cms.getContent()`,
+which resolves to `{ key: { type, value } }`. `text` values are plain text: escape them.
+
+## Collections: blog posts, products and more
+
+Declare them in code. The dashboard builds a tab and a form for each.
+
+```js
+createCMS({
+  collections: {
+    posts: {
+      label: 'Blog posts',
+      sort: '-date',
+      fields: {
+        title: { type: 'text', required: true },
+        date: 'date',
+        image: 'image',
+        body: 'rich',
+        category: { type: 'select', options: ['news', 'events'] },
+      },
+    },
+  },
+});
+```
+
+Field types: `text`, `rich`, `image`, `link`, `number`, `boolean`, `date`, `select`. Items have drafts,
+publishing, scheduling and history like page content, plus **Unpublish** and **Delete**. Each gets a
+`slug` from its title, which never changes, so links keep working. `required` is checked on publish.
+
+### Show them with HTML only
+
+```html
+<ul data-cms-collection="posts" data-cms-limit="10" data-cms-sort="-date"
+    data-cms-where="category=news">
+  <template>
+    <li><a data-cms-href="/post?slug={slug}"><span data-field="title"></span></a>
+        <small data-field="date" data-field-type="date"></small></li>
+  </template>
+</ul>
+```
+
+The page for one item reads `?slug=` from the address (or `data-cms-slug`):
+
+```html
+<article data-cms-item="posts">
+  <h1 data-field="title"></h1>
+  <img data-field="image" alt="">
+  <div data-field="body" data-field-type="rich"></div>
+</article>
+```
+
+A missing item gets the attribute `data-cms-missing`. See `example/`.
+
+### Or query from the server (better for SEO)
+
+```js
+const { items, total } = await cms.find('posts', {
+  where: { category: 'news' }, search: 'bread', sort: '-date', limit: 10, offset: 0,
+});
+const post = await cms.findBySlug('posts', 'hot-cross-buns');
+```
+
+The browser can use `/cms/api/public/posts?where.category=news&sort=-date&limit=10` and
+`/cms/api/public/posts/<slug>`. Only published items are returned, and **all of them are public**.
+
+Filtering (exact match) and sorting work on `text`, `number`, `boolean`, `date` and `select` fields,
+plus `createdAt` and `publishedAt`. Search looks in `text`, `rich` and `select` fields. Text is compared
+ignoring case, and only its first 191 characters for filtering and sorting.
+
+With a **database**, these run as SQL against two indexed tables (`contentment_items` and
+`contentment_fields`, created on first use, so the account needs `CREATE` once). With files or S3
+they run in memory, which suits smaller collections. The index rebuilds itself when fields change;
+`cms.reindex()` forces it.
+
+## Pictures, rich text, relations and repeatable blocks
+
+**Pictures.** Install `sharp` (`npm install sharp`) and uploads are decoded (broken or huge files are refused),
+JPEGs are rotated and stripped of camera data such as location, and every picture can be served smaller: add
+`?w=640` to its address (320, 640, 960, 1280 or 1920; never enlarged). The smaller copy is made once and kept.
+Pictures you place with `data-cms` or `data-field` get a `srcset` automatically. Without sharp everything
+works as before and pictures are served as uploaded. GIFs and PDFs are never changed.
+
+**Rich text** supports headings, lists, quotes, tables, alignment, links, pictures with captions, and (with
+`richText: { embeds: true }`) YouTube and Vimeo videos. Nothing else is allowed through.
+
+**Relations and blocks.** A field can point at another collection and a page can show the related item:
+
+```js
+collections: {
+  authors: { fields: { name: 'text' } },
+  posts: { fields: {
+    title: 'text',
+    author: { type: 'relation', collection: 'authors' },          // add many: true for several
+    extras: { type: 'list', max: 10, fields: { heading: 'text', text: 'rich' } }, // repeatable blocks
+  } },
+}
+```
+
+```html
+<article data-cms-item="posts" data-cms-expand="author">
+  <p data-field="author.name"></p>
+  <div data-field="extras"><template><h2 data-field="heading"></h2></template></div>
+</article>
+```
+
+Single relations can be used in `data-cms-where`. `contentment scan` checks these paths.
+
+**Preview links.** In the dashboard, "Preview link" on an item makes an address (valid 1 to 7 days) that shows
+unpublished drafts to anyone holding it, with `noindex`. Revoke all links with `DELETE /cms/api/previews`.
+On an item page, editors see "Edit this …", which opens that item in the dashboard.
+
+## SEO
+
+```js
+const cms = createCMS({
+  seo: { siteUrl: 'https://example.com', siteName: 'My bakery', pages: ['/', '/contact'] },
+  collections: {
+    posts: { fields: { /* … */ }, seo: { url: '/blog/{slug}' } },   // or '/post?slug={slug}'
+  },
+});
+```
+
+### Render pages on the server
+
+Social networks and many crawlers do not run JavaScript. Pass your HTML through `renderPage`
+before sending it, and it arrives with content, lists, item pages and `<head>` tags filled in:
+
+```js
+app.get('/', async (req, res) => {
+  const { html, status } = await cms.renderPage(await readFile('index.html', 'utf8'), { url: req.originalUrl });
+  res.status(status).send(html);   // status is 404 for a missing item
+});
+```
+
+Using a framework with its own `<head>`, such as Next.js? Call `await cms.metadata('/blog/buns')` for
+`{ title, description, image, canonical, noindex, siteName, type, status }`, or `cms.headTags(url)`
+for ready-made HTML. **Without one of these, the settings below are saved but never appear on your pages.**
+
+### What editors can change
+
+- **SEO** button on a page, or the **SEO** tab: title, description, social image, hide from search.
+- **Site defaults**, used where a page has nothing of its own.
+- Drafts, publishing, scheduling and history work as for other content.
+
+A page uses its published settings, then the `<title>` and description already in your HTML, then the
+site defaults. Item pages take title, description and image from the item's fields. To choose which:
+`seo: { url, title: 'headline', description: 'summary', image: 'photo' }`.
+
+### Sitemap
+
+Served at `/sitemap.xml` (with `toNode` or `cms.handle`; route that address to it). It lists
+`seo.pages`, pages with published SEO settings and published items, leaving out hidden pages.
+Add `Sitemap: https://example.com/sitemap.xml` to your `robots.txt`.
+
+## Search engines: structured data, several languages, redirects
+
+**Structured data (JSON-LD).** With the `seo` option, the home page gets `WebSite` data (and `Organization` if you set
+`seo.organization: { name, logo, sameAs: [...] }`). Collection item pages get an `Article` (or `BlogPosting`, `NewsArticle`,
+`WebPage`: set `seo.schemaType` on the collection) with headline, description, image, dates, address and publisher. Set
+`seo.author` to a text field, or a relation to a collection with a title field, to include an author. Nothing is emitted for
+drafts, previews or noindex pages, and data is escaped so it cannot end the script block.
+
+**Languages.** `languages: ['en', 'fr']` (the first is the default). Editors open `/fr/…` (or a page with `<html lang="fr">`)
+and edit as usual; translations are saved next to the original (`headline` and `headline@fr`). Anything not yet translated shows the
+default language. Page SEO settings, canonical addresses, `hreflang` links and the sitemap are all per language. Your site must serve
+the pages under the `/fr/` prefix (see `example/server.js`). Items in collections are **not** translated: they show the same text in every
+language (use a field per language, or a collection per language, if you need that).
+
+**Redirects.** The dashboard's Redirects tab (publishers) sends an old address to a new path or `https` address (301, 302, 307 or 308).
+`cms.renderPage()` returns `{ redirect: { to, status } }`; for addresses that have no page at all, call `cms.redirect(url)` where you
+handle "not found". Loops, paths under `/cms` and non-https targets are refused.
+
+## Telling other systems: webhooks and onPublish
+
+```js
+createCMS({
+  webhooks: [{ url: 'https://example.com/hooks/rebuild', secret: 'at least 16 characters, kept private', events: ['published', 'unpublished', 'deleted'] }],
+  onPublish: (event) => { /* e.g. revalidate a framework cache */ },
+});
+```
+
+Each event is a JSON `POST` `{ event, kind: 'page'|'item', key | collection, id, slug, url, by, at }`. Check it with the headers
+`x-contentment-timestamp` and `x-contentment-signature: sha256=` + HMAC-SHA256(secret, `${timestamp}.${body}`) (reject old timestamps).
+The first attempt is waited for (up to 5 seconds); a failure is retried twice in the background. Addresses must be https (http only for
+localhost). **Scheduled** publications go live by the clock and send no event; if you need one, publish at once or poll the site.
+
+## Frameworks
+
+See [docs/frameworks.md](docs/frameworks.md): Express, Hono and Next.js were run; SvelteKit, Astro, Nuxt and others are written out but untested.
+
+## Running a team: limits, review, activity, backups, single sign-on
+
+**Limits (scopes).** Roles say what someone may do; a limit says where. In the dashboard (Users, then Limits) choose the collections
+a person can work in and which page content they can touch: everything, nothing, or keys that start with certain text (`blog.`).
+Admins are never limited. API tokens can be limited too (and can only narrow their owner's limits). With host logins, return
+`scope: { collections: ['posts'], pages: ['blog.'] }` from `auth.getUser`; an unreadable scope means no access.
+
+**Review.** Editors cannot publish. They press "Ask for review" (on a page, or on an item in the dashboard) with an optional note.
+Publishers see a Review tab, and either publish (which clears the request) or "Send back" with a note. Anyone who can edit can leave
+comments. Webhooks and `onPublish` get `review_requested` and `changes_requested`. Editing after asking marks the request "edited since".
+
+**Activity.** Every successful change is recorded: who, what, where, when and (unless `audit: { ip: false }`) the address they came from.
+Never passwords, tokens or content. Admins read it in the Activity tab or `GET /cms/api/audit`. Kept 365 days (`audit: { retainDays }`),
+`audit: false` turns it off. Failed attempts and reads are not recorded.
+
+**Backups and moving.** Dashboard, Backup tab, or `contentment export backup.ndjson` (`--without-users` leaves out accounts and API tokens).
+One text file with content, drafts, history, uploads and redirects. To restore, or to move between files, S3 and any database:
+`contentment import backup.ndjson` against the new setup (into an empty store; `--force` merges over existing data). Imports are
+checked completely (every line, the key and shape of every record, the type of every upload, and a checksum) before anything is
+written. Treat an export file like a password: with accounts included it holds password hashes and two-step secrets. Not included:
+sessions, login limits, previews, the activity log, resized copies (made again on demand). Collections must be in the configuration
+you import into. The checksum finds damage and edits, but a file someone built on purpose can contain anything an admin could,
+so import only files you made.
+
+**Single sign-on (OpenID Connect).** Google, Microsoft Entra ID, Okta, Auth0, Keycloak and the like:
+
+```js
+createCMS({
+  origin: 'https://example.com',   // required: the return address is https://example.com/cms/api/sso/callback
+  sso: { issuer: 'https://accounts.google.com', clientId: '…', clientSecret: process.env.GOOGLE_SECRET,
+         label: 'Google', defaultRole: 'editor', allowedDomains: ['example.com'] },
+});
+```
+
+Register that return address with the provider. People with an account sign in with their verified email. Someone new gets an account (as
+`defaultRole`, never admin) only if their email is in `allowedDomains` or `allowedEmails`; without `defaultRole`, only existing accounts can come in.
+`onlySso: true` switches off password sign-in. The code flow uses PKCE, a one-time state tied to the browser, a nonce, and checks the token's signature,
+issuer, audience and expiry. The provider must say the email is verified (`trustEmail: true` relaxes that for single-company Microsoft tenants,
+whose tokens do not carry the flag). For Microsoft use your own tenant's issuer (`https://login.microsoftonline.com/<tenant-id>/v2.0`). Two-step sign-in is the provider's job.
+
+## Let an AI agent edit your content (MCP)
+
+`contentment-mcp` is an [MCP](https://modelcontextprotocol.io) server, so Claude and other agents can read and edit
+your content: page text, collection items, SEO settings and uploads. It talks to your site's normal API with an
+**API token**, so roles, validation, HTML sanitising and edit-conflict checks all still apply.
+
+1. In the dashboard, open **Account → API tokens** and create a token. Choose the access:
+   - **Read only**: the agent can look but not change anything.
+   - **Edit drafts** (recommended): the agent saves drafts; a person reviews and publishes.
+   - **Edit and publish**: the agent can also publish. Only if you trust the task.
+   A token never has more access than the person who made it, is shown once, expires (90 days by default)
+   and is revoked from the same screen. Changing that person's password or disabling them ends it too.
+2. Add the server to your MCP client:
+
+```json
+{ "mcpServers": { "contentment": {
+  "command": "npx", "args": ["contentment-mcp"],
+  "env": { "CONTENTMENT_URL": "https://example.com/cms", "CONTENTMENT_TOKEN": "cmt_..." } } } }
+```
+
+Optional `CONTENTMENT_MCP_UPLOAD_DIR=/some/folder` lets the agent upload files from that folder only
+(symlinks out of it are refused); otherwise it can only send file data directly.
+
+| Access | Tools |
+|---|---|
+| all | `site_info`, `list_content`, `get_content`, `list_items`, `get_item`, `list_versions`, `list_media`, `get_page_seo` |
+| edit drafts | `set_content`, `set_page_seo`, `create_item`, `update_item`, `delete_item` (never-published only), `upload_media` |
+| edit drafts | also `restore_version` (puts an older version back as the draft) |
+| publish | `publish_content`, `publish_item`, `unpublish_item` (also accept a future time to schedule), `delete_media` |
+| admin | `list_users`, `update_user` (role editor or publisher, disable, limits), `get_activity_log` |
+
+The **admin** level exists for tasks like “disable Sam's account”. It cannot make admins, set passwords or change
+two-step sign-in, and it cannot edit its own owner: those stay in the dashboard. Collections and their fields are
+set in your site's code (the `collections` option), so an agent changes them by editing that code in your
+repository, not through MCP. Give admin tokens short lives and only when needed.
+
+Tools the token cannot use are not offered. The agent is told that site text is untrusted data, and that it
+may only publish when you ask. Edits are credited in history as `you@example.com via <token name>`.
+
+**Things to know:**
+- A token is a password for the agent. Put it in the MCP client's environment, never in code or chat.
+- Text an agent reads from your site can contain instructions written by someone else (a comment, a
+  pasted page). The “edit drafts” level means a manipulated agent can only create drafts you can review.
+- Tokens work with built-in logins. With `auth` (your own logins), your `getUser` receives the
+  `Authorization` header and can accept your own tokens; the MCP server works unchanged.
+- The server needs `CONTENTMENT_URL` to be the same address editors use (or your `origin` option).
+
+### Connect from Claude, ChatGPT and other apps without a token file (hosted MCP)
+
+Instead of running `contentment-mcp` on your own computer, your site can offer an MCP address that AI apps
+connect to directly, signing in with OAuth. Turn it on (it needs built-in logins and your public `origin`):
+
+```js
+createCMS({ origin: 'https://example.com', mcp: true, /* ... */ });
+```
+
+Then add `https://example.com/cms/mcp` as a custom connector in the AI app. It will open a page on your site where
+the person signs in, sees which app is asking, chooses **Read only / Edit / Edit and publish** (admins also get
+**Admin**), and allows or cancels. The app then gets a one-hour token it renews quietly; the connection shows under
+**Account → API tokens** as “AI app: …” and removing it stops everything it was given at once.
+
+- Uses OAuth 2.1 with PKCE (S256 only) and rotating refresh tokens. Client registration is stateless: the app's
+  details are signed with your site's secret, so strangers registering writes nothing to your storage.
+- Only `https` return addresses (or `http` on localhost) are accepted, and the app is shown the exact address it is sent to.
+- Requests from other websites' browsers are refused (`mcp: { allowedOrigins: ['https://tool.example'] }` adds exceptions).
+- Some apps look for sign-in details at `/.well-known/oauth-protected-resource/cms/mcp`. If yours does, route
+  `/.well-known/oauth-*` to `cms.handle` too (it answers them). Most apps follow the address in the `401` reply and need nothing.
+- The hosted endpoint cannot read files from a folder, so `upload_media` takes file data only.
+
+## For AI agents and scripts
+
+`AGENTS.md` and `llms.txt` ship in the package; point your coding agent at `node_modules/contentment/AGENTS.md`
+(or copy it into your project's `AGENTS.md` / `CLAUDE.md`). The CLI prints JSON an agent can act on:
+
+    npx contentment scan site/ --config contentment.config.js --json   # markup problems, with fixes
+    npx contentment describe --config contentment.config.js            # collections, fields, SEO setup
+    npx contentment doctor --config contentment.config.js              # storage, users, cookies, SEO checks
+    npx contentment list                                               # all entries, drafts included
+
+`scan` needs no storage. It finds invalid or reserved keys, type clashes between pages, nested or misplaced
+`data-cms`, lists without a `<template>`, and unknown collections, fields, filters and sorts (with `--config`).
+All commands exit with code 1 when they find a problem.
+
+## Two-step sign-in and password reset (built-in logins)
+
+**Two-step sign-in:** each person turns it on under **Account → Two-step sign-in**: scan a QR code with any
+authenticator app (Google Authenticator, 1Password, Authy…), confirm one code, and save the 10 one-time recovery
+codes. Sign-in then asks for a code after the password. A code works once, wrong guesses are limited (5 per 15
+minutes), and tokens cannot touch these settings. Lost phone? An admin can press **Reset two-step** on the Users
+tab, or run `contentment reset-2fa <email>`. The secret is stored in the user's record, so keep storage private.
+
+**Password reset by email:** Contentment does not send mail itself. Give it a function:
+
+```js
+import nodemailer from 'nodemailer';
+const transport = nodemailer.createTransport(process.env.SMTP_URL);
+createCMS({
+  origin: 'https://example.com',        // required: used in the link
+  mail: { send: ({ to, subject, text }) => transport.sendMail({ from: 'cms@example.com', to, subject, text }) },
+});
+```
+
+The sign-in page then shows **Forgot password?**. The link works once, for an hour, and signing out everywhere
+follows. The page answers the same whether or not the address has an account. Without `mail`, an admin sets
+a password in the Users tab, or run `contentment reset-password <email>`.
+
+Login, two-step, reset and token-failure limits are kept in storage, so they hold across several servers.
+
+## Check it against your own storage
+
+I tested S3 against a local emulator, not real AWS or R2. The whole suite can run against yours, in a scratch
+bucket or with a throwaway prefix (each test uses its own prefix and cleans nothing it did not create):
+
+    TEST_STORAGE='{"type":"s3","endpoint":"https://<account>.r2.cloudflarestorage.com","region":"auto","bucket":"scratch","accessKeyId":"…","secretAccessKey":"…"}' npm test
+    TEST_STORAGE='{"type":"mariadb","host":"…","user":"…","password":"…","database":"scratch"}' npm test
+
+Everything should pass. If the first thing to fail is "ignores conditional writes", the provider cannot be used.
+
+## Logins: built in, or your own
+
+**Built in** (default): create the first admin with `contentment create-user`, then manage
+people in the dashboard.
+
+**Your site's logins:** pass `auth`. Contentment then stores no accounts or passwords.
+
+```js
+const cms = createCMS({
+  auth: {
+    // Return { id, email, role } for someone allowed to edit, otherwise null.
+    async getUser(request, context) {
+      const user = await mySessions.lookup(request.headers.get('cookie'));
+      return user?.canEdit ? { id: user.id, email: user.email, role: 'publisher' } : null;
+    },
+    loginUrl: '/login',
+    logoutUrl: '/logout',
+  },
+});
+```
+
+- `context.req` is the Node request when you use `toNode` (useful for `req.session` or `req.user`,
+  if your session middleware is mounted first).
+- Your login must be cookie-based. Tokens kept in `localStorage` are not sent by the editor.
+- You own password rules, 2FA, lockout and sign-out. Return `null` for anyone unsure.
+- Every page view makes one extra request to check who is signed in.
+
+## What is stored
+
+Paths are file names, bucket keys or values of the `k` column.
+
+| Path | Contents |
+|---|---|
+| `entries/` | one file per content item: draft, live and scheduled versions |
+| `history/<item>/` | one file per replaced version (the last 50 are kept, including the live one) |
+| `users/`, `sessions/` | one file per account and per login |
+| `media/`, `meta/` | each upload and its details |
+| `items/<collection>/`, `slugs/`, `schema/` | collection items, their addresses, index version |
+| `admins.json`, `csrf.key` | list of active admins; secret for host logins |
+
+Item and account file names are hashes. `getContent(['home.title'])` reads only those items.
+
+## Roles
+
+| Role | Can |
+|---|---|
+| editor | edit drafts, upload media, restore old versions |
+| publisher | also publish, schedule, delete media |
+| admin | also manage users (built-in logins only) |
+
+## Bigger sites and several servers
+
+- **Dashboard lists** read only the page you are looking at (25 items), ordered by last change. Searching still reads
+  every item of that collection, which is fine for thousands of items but not hundreds of thousands.
+- **Direct uploads to the bucket.** With media in an S3-compatible bucket, the dashboard sends files straight from
+  the browser to the bucket using a short-lived signed address, then the server checks and files them. This avoids
+  hosting limits on request size (for example 4.5 MB on some serverless platforms) and saves bandwidth. Add a CORS rule
+  to the bucket that allows `PUT` from your site's address with the `Content-Type` header. If the browser is refused,
+  the editor sees a message naming CORS. Files are checked by their real contents after upload and removed if they
+  are the wrong type or size. The signed address cannot cap size by itself, so the server checks it afterwards.
+- **Several instances or serverless.** Everything is stored in the shared storage, and every read of content checks the
+  stored version tag, so instances do not serve each other's old content except for the `cacheMs` window (set it
+  to `0` for always-fresh). To share the cache itself, pass `cache` with async `get(key)`, `set(key, {data, etag, at})`
+  and `delete(key)` (for example backed by Redis). It is only used together with the stored etag, so it can make
+  reads cheaper but never wrong. Login limits, sessions, reviews and everything else already live in storage.
+
+## Options
+
+`storage`, `cacheMs` (how stale visitors' content may be: 5000 on S3, 0 on files), `basePath` (`/cms`), `origin`, `secureCookies` (`true`),
+`maxUploadBytes` (10 MB), `auth`, `richText` (`{ embeds: true }` lets editors add YouTube and Vimeo videos),
+`images` (`false` turns picture handling off), `languages` (`['en', 'fr']`), `webhooks`, `onPublish`, `audit`, `sso`,
+`mcp` (`true` offers the hosted MCP address), `cache` (a shared cache for several instances).
+
+## Security checklist for production
+
+- Serve over HTTPS and leave `secureCookies` on.
+- Set `origin` to your public address, especially behind a proxy.
+- Keep the storage folder outside any publicly served folder (or the bucket private), and back it up.
+- Behind a proxy, `toNode` sees the proxy's IP, so all visitors share one login rate limit.
+
+Built in: scrypt password hashing, hashed server-side sessions (8 hours), HttpOnly SameSite=Strict
+cookies, origin and CSRF token checks, login rate limits, server-side HTML sanitising, URL scheme
+checks, upload type detection by file contents (no SVG), and edit-conflict detection.
+
+## Limits of version 0.13
+
+What this version does not do, and what has and has not been checked:
+
+**Not independently verified.** The security work has been checked by the project's own tests (`test/security.test.js` and
+the adversarial cases in the other test files) and self-review only. There has been no independent security audit or
+penetration test. Have one done before storing anything sensitive or exposing the hosted MCP endpoint widely.
+
+**Tested only partly:**
+- S3 support runs against a local S3 emulator (moto), not real AWS S3 or Cloudflare R2. The checklist is under "Check it against
+  your own storage", and direct uploads need your bucket's CORS rule.
+- Databases tested: MariaDB 10.11, PostgreSQL 16 and SQLite. MySQL uses the MariaDB driver but has not been tested.
+- Browsers: Chromium only. Frameworks run: Express, Hono and Next.js 15; SvelteKit, Astro and Nuxt are documented but untried.
+- Single sign-on was tested against a stand-in provider, not Google or Microsoft. No SAML.
+- The hosted MCP endpoint was tested with the official MCP SDK client and a scripted OAuth sign-in, not with Claude, ChatGPT or other apps themselves.
+- Serverless platforms and edge runtimes have not been tried.
+
+**Not built:**
+- No drag-and-drop page builder: collection items are edited in the dashboard and pages in place; repeatable blocks cover repeated sections.
+- Pictures: no focal points or cropping. Resizing needs `sharp` (a native module). Relations cannot filter lists by several values.
+- Collections and fields are defined in code; there is no screen or MCP tool to change them.
+- Searching the dashboard (not the public site on a database) reads every item of a collection. Public search on a database uses SQL.
+- Limits cover page keys and collections, not individual pages or items, and not uploads. Reviews have one requester and any publisher approves.
+- SEO: one sitemap of up to 50,000 addresses; item SEO comes from fields; collection items are not translated; redirects are exact paths;
+  structured data covers site, organisation and articles only.
+- The activity log is not tamper-proof (anyone who can write to storage can change it) and is pruned by age.
+- Webhooks: no event for scheduled publications; retries are not kept if the process stops.
+- The hosted MCP endpoint answers with plain JSON (no streaming), so very long-running tools are not supported; it needs built-in logins.
+- Direct uploads: the signed address cannot limit size, so an editor could briefly leave an oversized object in the bucket (removed
+  when finishing, or after an hour if abandoned).
+- A login-limit flood of made-up emails writes short-lived records to storage.
+- Visitors' content from a bucket can be up to `cacheMs` old; there is no push invalidation between instances.
+- Moving content between storage types is possible with export and import (from 0.12 onward), not from versions 0.1 or 0.2.

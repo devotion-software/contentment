@@ -1,0 +1,115 @@
+import { scrypt, randomBytes, timingSafeEqual, createHash } from 'node:crypto';
+import { promisify } from 'node:util';
+import sanitizeHtml from 'sanitize-html';
+
+const kdf = promisify(scrypt);
+const COST = { N: 2 ** 15, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
+
+export class HttpError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+const fail = (m, s = 400) => { throw new HttpError(s, m); };
+
+export async function hashPassword(password) {
+  const salt = randomBytes(16);
+  const key = await kdf(password, salt, 32, COST);
+  return `${salt.toString('base64')}:${key.toString('base64')}`;
+}
+export async function verifyPassword(password, stored) {
+  const [salt, key] = stored.split(':').map((s) => Buffer.from(s, 'base64'));
+  return timingSafeEqual(await kdf(password, salt, 32, COST), key);
+}
+export const token = () => randomBytes(32).toString('base64url');
+export const sha256 = (s) => createHash('sha256').update(s).digest('hex');
+
+export function checkPassword(p) {
+  if (typeof p !== 'string' || p.length < 12 || p.length > 200) fail('Password must be 12 to 200 characters');
+}
+export function checkEmail(e) {
+  if (typeof e !== 'string' || e.length > 200 || !/^[^\s@]+@[^\s@]+$/.test(e)) fail('Enter a valid email');
+  return e.trim().toLowerCase();
+}
+export function checkKey(k) {
+  if (typeof k !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}(@[a-z]{2,3})?$/.test(k)) fail('Invalid content key');
+  return k;
+}
+
+export function safeUrl(u, { links = false } = {}) {
+  if (typeof u !== 'string' || u.length > 2000) fail('Invalid URL');
+  const s = u.trim();
+  // Control characters and backslashes are normalised by browsers into other URLs.
+  if (/[\u0000-\u001f\u007f\\]/.test(s)) fail('Invalid URL');
+  if (s === '' || s.startsWith('//')) { if (s === '') return s; fail('Protocol-relative URLs are not allowed'); }
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(s)?.[1].toLowerCase();
+  const allowed = links ? ['http', 'https', 'mailto', 'tel'] : ['http', 'https'];
+  if (scheme && !allowed.includes(scheme)) fail(`URL scheme "${scheme}" is not allowed`);
+  return s;
+}
+
+const COMMON_TAGS = ['p', 'br', 'div', 'strong', 'b', 'em', 'i', 'u', 's', 'a', 'ul', 'ol', 'li', 'h2', 'h3', 'h4', 'blockquote', 'code', 'pre', 'img', 'hr', 'sup', 'sub',
+  'table', 'thead', 'tbody', 'tr', 'th', 'td', 'caption', 'figure', 'figcaption'];
+const EMBED_HOSTS = ['www.youtube-nocookie.com', 'www.youtube.com', 'player.vimeo.com'];
+const cleaner = (embeds) => ({
+  allowedTags: embeds ? [...COMMON_TAGS, 'iframe'] : COMMON_TAGS,
+  allowedAttributes: {
+    a: ['href', 'title', 'target', 'rel'], img: ['src', 'alt', 'width', 'height', 'srcset', 'sizes'], th: ['colspan', 'rowspan', 'scope'], td: ['colspan', 'rowspan'],
+    '*': ['style'], ...(embeds && { iframe: ['src', 'width', 'height', 'title', 'allowfullscreen', 'loading', 'referrerpolicy', 'sandbox'] }),
+  },
+  // Only text alignment can be set with style.
+  allowedStyles: { '*': { 'text-align': [/^(left|center|right|justify)$/] } },
+  allowedSchemes: ['http', 'https', 'mailto', 'tel'],
+  allowedSchemesByTag: { img: ['http', 'https'] },
+  allowProtocolRelative: false,
+  ...(embeds && { allowedIframeHostnames: EMBED_HOSTS, allowIframeRelativeUrls: false }),
+  // An iframe whose address was refused is removed altogether.
+  ...(embeds && { exclusiveFilter: (frame) => frame.tag === 'iframe' && !frame.attribs.src }),
+  transformTags: {
+    a: (tagName, attribs) => ({ tagName, attribs: { ...attribs, rel: 'noopener noreferrer' } }),
+    ...(embeds && { iframe: (tagName, attribs) => ({ tagName, attribs: { ...attribs, sandbox: 'allow-scripts allow-same-origin allow-presentation allow-popups', referrerpolicy: 'strict-origin-when-cross-origin', loading: 'lazy' } }) }),
+  },
+});
+const CLEANERS = [cleaner(false), cleaner(true)];
+/** options.embeds allows YouTube and Vimeo players, and nothing else. */
+export const cleanHtml = (html, { embeds = false } = {}) => sanitizeHtml(html, CLEANERS[embeds ? 1 : 0]);
+
+const str = (v, max) => (typeof v === 'string' && v.length <= max ? v : fail('Value is missing or too long'));
+
+export function cleanValue(type, value, opts) {
+  switch (type) {
+    case 'text': return str(value, 20000);
+    case 'rich': return cleanHtml(str(value, 200000), opts);
+    case 'image': return { src: safeUrl(value?.src), alt: str(value?.alt ?? '', 500) };
+    case 'link': return { href: safeUrl(value?.href, { links: true }), text: str(value?.text ?? '', 500) };
+    case 'seo': return {
+      title: str(value?.title ?? '', 200), description: str(value?.description ?? '', 500),
+      image: { src: safeUrl(value?.image?.src ?? ''), alt: str(value?.image?.alt ?? '', 500) }, noindex: value?.noindex === true,
+    };
+    default: return fail('Unknown content type');
+  }
+}
+
+/** Identify uploads by their bytes, never by the name or header the browser sent. */
+export function sniff(buf) {
+  const at = (s, o = 0) => buf.subarray(o, o + s.length).equals(Buffer.from(s, 'latin1'));
+  if (at('\x89PNG\r\n\x1a\n')) return { ext: 'png', mime: 'image/png' };
+  if (at('\xff\xd8\xff')) return { ext: 'jpg', mime: 'image/jpeg' };
+  if (at('GIF87a') || at('GIF89a')) return { ext: 'gif', mime: 'image/gif' };
+  if (at('RIFF') && at('WEBP', 8)) return { ext: 'webp', mime: 'image/webp' };
+  if (at('%PDF-')) return { ext: 'pdf', mime: 'application/pdf' };
+  return null;
+}
+
+/** Fixed-window counter. Per process: use a shared store if you run several instances. */
+export function rateLimiter(windowMs = 15 * 60 * 1000) {
+  const hits = new Map();
+  return {
+    hit(key, max) {
+      const now = Date.now();
+      if (hits.size > 10000) for (const [k, v] of hits) if (v.reset < now) hits.delete(k);
+      let h = hits.get(key);
+      if (!h || h.reset < now) hits.set(key, (h = { n: 0, reset: now + windowMs }));
+      if (++h.n > max) fail('Too many attempts. Try again later.', 429);
+    },
+    clear(key) { hits.delete(key); },
+  };
+}

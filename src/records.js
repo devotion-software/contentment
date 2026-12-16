@@ -1,0 +1,99 @@
+/* One JSON object per record, cached by ETag and changed with compare-and-swap. */
+import { Conflict } from './storage.js';
+
+/** The default cache lives in this process. A site running several instances can pass `cache`
+ *  (async get/set/delete of {data, etag, at}) so that all of them share one, such as Redis. A shared
+ *  cache is only ever used together with the stored etag, so it can make reads cheaper but never wrong. */
+export function memoryCache(limit = 20000) {
+  const map = new Map();
+  return {
+    get: (key) => map.get(key),
+    set: (key, value) => { if (map.size > limit) map.clear(); map.set(key, value); },
+    delete: (key) => { map.delete(key); },
+  };
+}
+
+export function createRecords(storage, shared) {
+  const cache = shared ?? memoryCache(); // key -> {data, etag, at}; data is never changed in place
+  const lists = new Map();
+  const queues = new Map();
+  const remember = async (key, data, etag, at = Date.now()) => {
+    await cache.set(key, { data, etag, at });
+    return data;
+  };
+
+  async function read(key, maxAge = 0) {
+    const hit = await cache.get(key);
+    if (hit && Date.now() - hit.at < maxAge) return hit.data;
+    const at = Date.now();
+    const found = await storage.get(key, { ifNoneMatch: hit?.etag });
+    if (found?.notModified) return remember(key, hit.data, hit.etag, at);
+    return found ? remember(key, JSON.parse(found.body), found.etag, at) : remember(key, null, undefined, at);
+  }
+
+  /** Every record under a prefix. Unchanged ones come from the cache. */
+  async function list(prefix, maxAge = 0) {
+    let listing = lists.get(prefix);
+    if (!listing || Date.now() - listing.at >= maxAge) lists.set(prefix, (listing = { at: Date.now(), items: await storage.list(prefix) }));
+    const out = [];
+    for (let i = 0; i < listing.items.length; i += 16) {
+      out.push(...(await Promise.all(listing.items.slice(i, i + 16).map(async ({ key, etag }) => {
+        const hit = await cache.get(key);
+        return etag && hit?.etag === etag ? hit.data : read(key, maxAge);
+      }))));
+    }
+    return out.filter(Boolean);
+  }
+
+  /** Only the names, etags and change times under a prefix: no record bodies are read. */
+  async function keys(prefix, maxAge = 0) {
+    let listing = lists.get(prefix);
+    if (!listing || Date.now() - listing.at >= maxAge) lists.set(prefix, (listing = { at: Date.now(), items: await storage.list(prefix) }));
+    return listing.items;
+  }
+
+  const json = { type: 'application/json' };
+
+  /** fn gets a copy (or null) and returns the new record. It may run again after a clash. */
+  function update(key, fn) {
+    const job = (queues.get(key) ?? Promise.resolve()).then(async () => {
+      await storage.verify();
+      for (let attempt = 0; attempt < 10; attempt++) {
+        const old = await read(key);
+        const etag = (await cache.get(key))?.etag;
+        const next = await fn(structuredClone(old));
+        try {
+          const written = await storage.put(key, JSON.stringify(next), { ...json, ...(old ? { ifMatch: etag } : { onlyIfNew: true }) });
+          await remember(key, next, written);
+          lists.clear();
+          return next;
+        } catch (e) {
+          if (!(e instanceof Conflict)) throw e;
+          await cache.delete(key);
+          await new Promise((r) => setTimeout(r, Math.random() * 40 * (attempt + 1)));
+        }
+      }
+      throw new Error('Storage is too busy to save');
+    });
+    const tail = job.catch(() => {}).then(() => { if (queues.get(key) === tail) queues.delete(key); });
+    queues.set(key, tail);
+    return job;
+  }
+
+  /** Writes a record only if it does not exist. Returns false if it does. */
+  async function create(key, data) {
+    await storage.verify();
+    try { await remember(key, data, await storage.put(key, JSON.stringify(data), { ...json, onlyIfNew: true })); }
+    catch (e) { if (e instanceof Conflict) return false; throw e; }
+    lists.clear();
+    return true;
+  }
+
+  async function remove(key) {
+    await storage.delete(key);
+    await cache.delete(key);
+    lists.clear();
+  }
+
+  return { read, list, keys, update, create, remove };
+}

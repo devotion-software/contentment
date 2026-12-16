@@ -1,0 +1,202 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { setup } from './helpers.js';
+
+const collections = { posts: { fields: { title: 'text' } }, products: { fields: { name: 'text' } } };
+
+test('activity log: records who did what, never content, only for admins', async (t) => {
+  const { api, as } = await setup(t, { collections }, 'admin');
+  await api('PUT', '/entries/secret-page', { type: 'text', value: 'hunter2-is-my-password', rev: 0 });
+  await api('POST', '/redirects', { from: '/a', to: '/b' });
+  const editor = await as('editor');
+  await editor('PUT', '/entries/other', { type: 'text', value: 'x', rev: 0 });
+  assert.equal((await editor('GET', '/audit')).status, 403);
+  const { events } = (await api('GET', '/audit')).data;
+  assert.ok(events.length >= 3);
+  const mine = events.find((e) => e.by === 'p@x.test' && e.action === 'PUT /entries/:id');
+  assert.deepEqual([mine.role, mine.target], ['admin', 'secret-page']);
+  assert.ok(events.some((e) => e.by === 'editor@x.test' && e.target === 'other'));
+  assert.ok(events.some((e) => e.action === 'POST /redirects'));
+  assert.ok(!JSON.stringify(events).includes('hunter2'), 'content is not logged');
+  // Failed requests and reads are not logged; paging works.
+  const before = events.length;
+  await api('PUT', '/entries/secret-page', { type: 'text', value: 'x', rev: 99 });
+  await api('GET', '/entries');
+  assert.equal((await api('GET', '/audit')).data.events.length, before);
+  const first = (await api('GET', '/audit?limit=1')).data;
+  assert.equal(first.events.length, 1);
+  const second = (await api('GET', `/audit?limit=1&before=${first.next}`)).data;
+  assert.notEqual(second.events[0].at + second.events[0].action, first.events[0].at + first.events[0].action);
+  assert.equal((await api('GET', '/audit?before=../x')).status, 400);
+});
+
+test('activity log can be turned off or stripped of addresses', async (t) => {
+  const off = await setup(t, { audit: false }, 'admin');
+  await off.api('POST', '/redirects', { from: '/a', to: '/b' });
+  assert.deepEqual((await off.api('GET', '/audit')).data.events, []);
+  const noIp = await setup(t, { audit: { ip: false } }, 'admin');
+  await noIp.api('POST', '/redirects', { from: '/a', to: '/b' });
+  assert.equal((await noIp.api('GET', '/audit')).data.events[0].ip, undefined);
+});
+
+test('scopes limit people to some collections and page keys; admins are never limited', async (t) => {
+  const { api, as } = await setup(t, { collections }, 'admin');
+  const blogger = await as({ id: 'b', email: 'b@x.test', role: 'publisher', scope: { collections: ['posts'], pages: ['blog.'] } });
+  assert.equal((await blogger('PUT', '/entries/blog.intro', { type: 'text', value: 'a', rev: 0 })).status, 200);
+  assert.equal((await blogger('PUT', '/entries/home.title', { type: 'text', value: 'a', rev: 0 })).status, 403);
+  assert.equal((await blogger('POST', '/entries/home.title/publish', { rev: 0 })).status, 403);
+  assert.equal((await blogger('POST', '/collections/posts/items', { value: { title: 'Hi' } })).status, 201);
+  assert.equal((await blogger('POST', '/collections/products/items', { value: { name: 'Hat' } })).status, 403);
+  assert.equal((await blogger('GET', '/collections/products/items')).status, 403);
+  await api('PUT', '/entries/home.title', { type: 'text', value: 'a', rev: 0 });
+  assert.deepEqual((await blogger('GET', '/entries')).data.map((e) => e.key), ['blog.intro']);
+  assert.deepEqual((await blogger('GET', '/collections')).data.map((c) => c.name), ['posts']);
+  assert.equal((await blogger('GET', '/entries?keys=home.title')).data.length, 0);
+  assert.equal((await blogger('GET', '/me')).data.user.scope.collections[0], 'posts');
+  const admin = await as({ id: 'a2', email: 'a2@x.test', role: 'admin', scope: { collections: [], pages: false } });
+  assert.equal((await admin('PUT', '/entries/home.title2', { type: 'text', value: 'a', rev: 0 })).status, 200);
+  const nothing = await as({ id: 'n', email: 'n@x.test', role: 'editor', scope: { pages: false } });
+  assert.equal((await nothing('PUT', '/entries/anything', { type: 'text', value: 'a', rev: 0 })).status, 403);
+  // Unreadable limits from the host mean no access, not full access.
+  const broken = await as({ id: 'z', email: 'z@x.test', role: 'editor', scope: { collections: ['nope'] } });
+  assert.equal((await broken('PUT', '/entries/anything', { type: 'text', value: 'a', rev: 0 })).status, 403);
+  assert.equal((await broken('POST', '/collections/posts/items', { value: { title: 'x' } })).status, 403);
+});
+
+test('review: editors ask, publishers approve or send back; comments', async (t) => {
+  const events = [];
+  const { api, as } = await setup(t, { collections, onPublish: (e) => events.push(e.event) }, 'publisher');
+  const editor = await as('editor');
+  const draft = (await editor('PUT', '/entries/about', { type: 'text', value: 'Draft', rev: 0 })).data;
+  assert.equal((await editor('POST', '/entries/about/publish', { rev: draft.rev })).status, 403);
+  const asked = (await editor('POST', '/entries/about/review', { rev: draft.rev, note: 'Please check the dates' })).data;
+  assert.deepEqual([asked.review.state, asked.review.by, asked.review.stale], ['requested', 'editor@x.test', false]);
+  assert.equal((await editor('POST', '/entries/about/review', { rev: 99 })).status, 409);
+  assert.equal((await editor('POST', '/entries/about/review', { rev: draft.rev, note: 'x'.repeat(1001) })).status, 400);
+  let queue = (await api('GET', '/reviews')).data;
+  assert.deepEqual(queue.map((q) => [q.kind, q.key, q.note]), [['page', 'about', 'Please check the dates']]);
+  assert.equal((await editor('GET', '/reviews')).status, 403);
+  // Editing after asking makes the request stale, and the queue says so.
+  await editor('PUT', '/entries/about', { type: 'text', value: 'Draft 2', rev: draft.rev });
+  assert.equal((await api('GET', '/reviews')).data[0].stale, true);
+  assert.equal((await editor('POST', '/entries/about/review/decline', {})).status, 403);
+  const sent = (await api('POST', '/entries/about/review/decline', { note: 'Dates are wrong' })).data;
+  assert.deepEqual([sent.review.state, sent.review.response], ['changes', 'Dates are wrong']);
+  assert.equal((await api('GET', '/reviews')).data.length, 0);
+  // Ask again, then approve by publishing; the request is cleared.
+  const now = (await editor('GET', '/entries/about/versions')).status; assert.equal(now, 200);
+  const rev = (await api('GET', '/entries?keys=about')).data[0].rev;
+  await editor('POST', '/entries/about/review', { rev });
+  const pub = await api('POST', '/entries/about/publish', { rev });
+  assert.equal(pub.data.review, undefined);
+  assert.deepEqual(events, ['review_requested', 'changes_requested', 'review_requested', 'published']);
+  // Items work the same way, and comments belong to their author.
+  const post = (await editor('POST', '/collections/posts/items', { value: { title: 'Hi' } })).data;
+  await editor('POST', `/collections/posts/items/${post.id}/review`, { rev: post.rev });
+  assert.equal((await api('GET', '/reviews')).data[0].collection, 'posts');
+  const c1 = (await editor('POST', `/collections/posts/items/${post.id}/comments`, { text: 'Is the photo ok?' })).data.comments[0];
+  assert.equal((await api('POST', `/collections/posts/items/${post.id}/comments`, { text: '' })).status, 400);
+  const other = await as({ id: 'e2', email: 'e2@x.test', role: 'editor' });
+  assert.equal((await other('DELETE', `/collections/posts/items/${post.id}/comments/${c1.id}`)).status, 403);
+  assert.equal((await editor('DELETE', `/collections/posts/items/${post.id}/comments/${c1.id}`)).data.comments.length, 0);
+  // A review of something you cannot touch is refused.
+  const limited = await as({ id: 'l', email: 'l@x.test', role: 'editor', scope: { collections: [] } });
+  assert.equal((await limited('POST', `/collections/posts/items/${post.id}/comments`, { text: 'hi' })).status, 403);
+});
+
+import { mkdtempSync, rmSync, writeFileSync, createReadStream, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { createCMS } from '../src/index.js';
+import { PNG } from './fixtures.js';
+
+const ORIGIN = 'https://site.test';
+const store = (t, extra = {}) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cms-bk-'));
+  const cms = createCMS({ storage: { type: 'file', dir }, collections: { posts: { fields: { title: 'text', body: 'rich' } } }, secureCookies: false, ...extra });
+  t.after(async () => { await cms.close(); rmSync(dir, { recursive: true }); });
+  return { cms, dir };
+};
+const linesOf = (path) => () => createInterface({ input: createReadStream(path), crlfDelay: Infinity });
+async function save(cms, path, opts) { const out = []; for await (const l of cms.exportBundle(opts)) out.push(l); writeFileSync(path, out.join('\n') + '\n'); return out; }
+
+test('export and import: everything moves to a new store, checked before writing', async (t) => {
+  const a = store(t);
+  await a.cms.createUser('boss@x.test', 'correct horse battery', 'admin');
+  // Content made through the real API with a session.
+  const login = await a.cms.handle(new Request(`${ORIGIN}/cms/api/login`, { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify({ email: 'boss@x.test', password: 'correct horse battery' }) }));
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const me = await (await a.cms.handle(new Request(`${ORIGIN}/cms/api/me`, { headers: { cookie } }))).json();
+  const call = async (method, path, body, raw) => {
+    const res = await a.cms.handle(new Request(`${ORIGIN}/cms/api${path}`, { method, body: raw ?? (body && JSON.stringify(body)), headers: { cookie, origin: ORIGIN, 'x-csrf-token': me.csrf, ...(!raw && { 'content-type': 'application/json' }) } }));
+    return { status: res.status, data: await res.json().catch(() => null) };
+  };
+  const picture = (await call('POST', '/media?name=p.png', undefined, PNG)).data;
+  await call('PUT', '/entries/hello', { type: 'text', value: 'v1', rev: 0 });
+  await call('POST', '/entries/hello/publish', { rev: 1 });
+  await call('PUT', '/entries/hello', { type: 'text', value: 'v2', rev: 1 });
+  await call('POST', '/entries/hello/publish', { rev: 2 });
+  const post = (await call('POST', '/collections/posts/items', { value: { title: 'First post', body: '<p>Hi</p>' } })).data;
+  await call('POST', `/collections/posts/items/${post.id}/publish`, { rev: post.rev });
+  await call('POST', '/redirects', { from: '/old', to: '/new' });
+
+  const file = join(a.dir, 'out.ndjson');
+  const lines = await save(a.cms, file, { users: true });
+  assert.ok(!lines.some((l) => l.includes('sessions/') || l.includes('csrf.key') || l.includes('audit/')), 'runtime state is not exported');
+  assert.equal(readFileSync(file, 'utf8').split('\n').filter((l) => l.includes('"k":"media/')).length, 1);
+
+  const b = store(t);
+  const done = await b.cms.importBundle(linesOf(file));
+  assert.ok(done.records >= 8);
+  const content = await b.cms.getContent(['hello']);
+  assert.equal(content.hello.value, 'v2');
+  const imported = await b.cms.findBySlug('posts', post.slug);
+  assert.equal(imported.title, 'First post');
+  assert.equal((await b.cms.find('posts', {})).total, 1);
+  assert.equal((await b.cms.redirect('/old')).to, '/new');
+  assert.equal((await b.cms.handle(new Request(`${ORIGIN}/cms${picture.url.slice(4)}`))).status, 200);
+  assert.equal((await b.cms.handle(new Request(`${ORIGIN}/cms/api/login`, { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify({ email: 'boss@x.test', password: 'correct horse battery' }) }))).status, 200);
+  // History came along.
+  const entry = await b.cms.entries();
+  assert.equal(entry.length, 1);
+  // A store with content refuses an import unless forced.
+  await assert.rejects(b.cms.importBundle(linesOf(file)), /already has content/);
+  await b.cms.importBundle(linesOf(file), { force: true });
+
+  // Without accounts: no password hashes in the file.
+  const lean = await save(a.cms, join(a.dir, 'lean.ndjson'), { users: false });
+  assert.ok(!lean.join('\n').includes('"hash"') && !lean.join('\n').includes('scrypt'));
+  const c = store(t);
+  await c.cms.importBundle(linesOf(join(a.dir, 'lean.ndjson')));
+  assert.equal(await c.cms.userCount(), 0);
+});
+
+test('imports refuse damaged, edited or hostile files and write nothing', async (t) => {
+  const a = store(t);
+  await a.cms.createUser('boss@x.test', 'correct horse battery', 'admin');
+  const file = join(a.dir, 'good.ndjson');
+  const lines = await save(a.cms, file, { users: true });
+  const attempt = async (rows, pattern) => {
+    const b = store(t);
+    const path = join(b.dir, 'bad.ndjson');
+    writeFileSync(path, rows.join('\n') + '\n');
+    await assert.rejects(b.cms.importBundle(linesOf(path)), pattern);
+    assert.equal(await b.cms.userCount(), 0, 'nothing was written');
+    assert.deepEqual(await b.cms.entries(), []);
+  };
+  const user = lines.find((l) => l.includes('"k":"users/'));
+  await attempt(lines.slice(0, -1), /ends early/);
+  await attempt([lines[0], user.replace('boss@x.test', 'eve@x.test'), ...lines.slice(2)], /does not match its id|checksum/);
+  await attempt(lines.map((l) => (l.includes('"role":"admin"') && l.includes('users/') ? l.replace('"role":"admin"', '"role":"god"') : l)), /bad user|checksum/);
+  await attempt(['{"contentment":"export","format":99}'], /newer version/);
+  await attempt(['{"nope":1}'], /not a Contentment export/);
+  await attempt(['not json'], /not valid JSON/);
+  const forge = (row, header = lines[0]) => [header, JSON.stringify(row), JSON.stringify({ end: true, count: 1, sha256: '0' })];
+  await attempt(forge({ k: '../../etc/passwd', json: { a: 1 } }), /unacceptable key/);
+  await attempt(forge({ k: 'csrf.key', json: { a: 1 } }), /unacceptable key|not something an export holds/);
+  await attempt(forge({ k: 'sessions/' + 'a'.repeat(64) + '.json', json: { userId: 'x' } }), /not something an export holds/);
+  await attempt(forge({ k: 'media/a.png', t: 'image/png', b64: Buffer.from('<script>alert(1)</script>').toString('base64') }), /is not what it says/);
+  await attempt(forge({ k: 'items/ghost/abc.json', json: { id: 'abc', slug: 'x' } }), /unknown collection/);
+  await attempt([lines[0].replace('"users":true', '"users":false'), user, JSON.stringify({ end: true, count: 1, sha256: '0' })], /file that says it has none/);
+});

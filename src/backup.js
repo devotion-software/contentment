@@ -1,0 +1,130 @@
+/*
+ * Export and import. A bundle is a text file with one JSON object per line, so it can be streamed and
+ * checked line by line, and it moves between any two storage types.
+ *   {"contentment":"export","format":1,"version":"0.12.0","users":true,"at":...}
+ *   {"k":"entries/ab.json","json":{...}}                      records
+ *   {"k":"media/x.png","t":"image/png","b64":"..."}           uploads
+ *   {"end":true,"count":N,"sha256":"..."}                     proof the file is complete and unchanged
+ * Not exported: sessions, sign-in limits, reset links, preview links, the activity log, the signing key, resized copies.
+ * Imports are checked completely (every line, and the checksum) before anything is written.
+ */
+import { createHash } from 'node:crypto';
+
+export const FORMAT = 1;
+const MAX_JSON = 5 * 1024 * 1024;
+const MAX_FILE = 100 * 1024 * 1024;
+const HEX = /^[a-f0-9]{64}$/;
+const ID = /^[\w-]{1,64}$/;
+
+export async function* exportLines({ storage, collections, users, version, sha256 }) {
+  const hash = createHash('sha256');
+  let count = 0;
+  const line = (o) => { const text = JSON.stringify(o); hash.update(text + '\n'); return text; };
+  yield line({ contentment: 'export', format: FORMAT, version, users, at: Date.now() });
+  const get = async (key) => { const f = await storage.get(key); return f ? Buffer.from(f.body) : null; };
+  /** Writes every record under a prefix (or the listed keys) and returns [key, row] pairs. */
+  let seen = [];
+  async function* dump(keys) {
+    seen = [];
+    for (const key of keys) {
+      const body = await get(key);
+      if (!body) continue;
+      const row = JSON.parse(body.toString('utf8'));
+      count++;
+      seen.push([key, row]);
+      yield line({ k: key, json: row });
+    }
+  }
+  const keysOf = async (prefix) => (await storage.list(prefix)).map((x) => x.key);
+  const historyOf = (path) => async function* () { yield* dump(await keysOf(`history/${sha256(path)}/`)); };
+
+  if (users) { yield* dump(['admins.json']); yield* dump(await keysOf('users/')); yield* dump(await keysOf('tokens/')); }
+  yield* dump(await keysOf('redirects/'));
+  yield* dump(await keysOf('entries/'));
+  for (const [, row] of seen.slice()) if (row.key) yield* historyOf(row.key)();
+  for (const name of collections) {
+    yield* dump(await keysOf(`items/${name}/`));
+    for (const [key, row] of seen.slice()) if (!row.deleted) yield* historyOf(key)();
+  }
+  yield* dump(await keysOf('meta/'));
+  for (const [, m] of seen.slice()) {
+    const bytes = m.file && (await get(`media/${m.file}`));
+    if (bytes) { count++; yield line({ k: `media/${m.file}`, t: m.mime, b64: bytes.toString('base64') }); }
+  }
+  yield JSON.stringify({ end: true, count, sha256: hash.digest('hex') });
+}
+
+/**
+ * Checks one line and returns what to write: { key, body, type }, or null for the header and end lines.
+ * Throws a plain message that names the problem. deps: { collections: Set, storageKeyOk, sniff, sha256, checkKey, checkEmail, roles, entryPath }.
+ */
+export function checkLine(o, deps, state) {
+  const bad = (m) => { throw new Error(`Line ${state.n}: ${m}`); };
+  if (!o || typeof o !== 'object' || Array.isArray(o)) bad('not an object');
+  if (state.n === 1) {
+    if (o.contentment !== 'export') bad('this is not a Contentment export');
+    if (!Number.isInteger(o.format) || o.format < 1) bad('unknown format');
+    if (o.format > FORMAT) bad(`this export is from a newer version (format ${o.format}); update Contentment first`);
+    // Older formats would be converted here, one step at a time, to the current one.
+    state.users = !!o.users;
+    return null;
+  }
+  if (o.end) {
+    if (state.ended) bad('more than one end line');
+    state.ended = true;
+    if (o.count !== state.count) bad(`the file says ${o.count} records but holds ${state.count}: it is incomplete or edited`);
+    if (o.sha256 !== state.hash.copy().digest('hex')) bad('the checksum does not match: the file is damaged or edited');
+    return null;
+  }
+  if (state.ended) bad('data after the end');
+  const key = o.k;
+  if (typeof key !== 'string' || !deps.storageKeyOk(key)) bad('unacceptable key');
+  state.count++;
+  if (key.startsWith('media/')) {
+    if (typeof o.b64 !== 'string' || o.b64.length > MAX_FILE * 1.4) bad('bad or oversized upload');
+    const bytes = Buffer.from(o.b64, 'base64');
+    const kind = deps.sniff(bytes);
+    if (!kind || !/^media\/[\w-]+\.[a-z]+$/.test(key) || !key.endsWith(`.${kind.ext}`) || o.t !== kind.mime) bad(`upload ${key} is not what it says`);
+    return { key, body: bytes, type: kind.mime };
+  }
+  const row = o.json;
+  if (!row || typeof row !== 'object' || Array.isArray(row)) {
+    if (key === 'admins.json' && Array.isArray(row) && row.every((x) => typeof x === 'string')) return { key, body: JSON.stringify(row), type: 'application/json' };
+    bad(`${key} is not a record`);
+  }
+  const body = JSON.stringify(row);
+  if (body.length > MAX_JSON) bad(`${key} is too large`);
+  const [kind, second, third] = key.split('/');
+  const need = (cond, m) => { if (!cond) bad(`${key}: ${m}`); };
+  switch (kind) {
+    case 'entries':
+      need(typeof row.key === 'string' && (() => { try { deps.checkKey(row.key); return true; } catch { return false; } })(), 'bad content key');
+      need(deps.entryPath(row.key) === key, 'key does not match its address');
+      break;
+    case 'items':
+      need(deps.collections.has(second), `unknown collection "${second}" (add it to your configuration first)`);
+      if (!row.deleted) need(ID.test(row.id ?? '') && `${row.id}.json` === third && /^[a-z0-9-]{1,200}$/.test(row.slug ?? ''), 'bad item');
+      break;
+    case 'users':
+      need(state.users, 'users are in a file that says it has none');
+      need(HEX.test(row.id ?? '') && `${row.id}.json` === second && deps.roles.includes(row.role) && typeof row.hash === 'string', 'bad user');
+      need((() => { try { return deps.sha256(deps.checkEmail(row.email)) === row.id; } catch { return false; } })(), 'email does not match its id');
+      break;
+    case 'tokens':
+      need(state.users, 'tokens are in a file that says it has no users');
+      need(HEX.test(row.id ?? '') && HEX.test(row.userId ?? '') && `${row.id}.json` === second, 'bad token');
+      break;
+    case 'redirects':
+      need(typeof row.from === 'string' && typeof row.to === 'string' && [301, 302, 307, 308].includes(row.status) && key === `redirects/${deps.sha256(row.from)}.json`, 'bad redirect');
+      break;
+    case 'meta':
+      need(ID.test(row.id ?? '') && `${row.id}.json` === second && typeof row.file === 'string' && row.file.startsWith(`${row.id}.`), 'bad upload record');
+      break;
+    case 'history':
+      need(row.value !== undefined && ID.test(row.id ?? ''), 'bad history entry');
+      break;
+    default:
+      if (key !== 'admins.json') bad(`${key} is not something an export holds`);
+  }
+  return { key, body, type: 'application/json' };
+}

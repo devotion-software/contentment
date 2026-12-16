@@ -1,0 +1,150 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHmac } from 'node:crypto';
+import { createCMS } from '../src/index.js';
+import { setup, ORIGIN } from './helpers.js';
+
+test('webhooks are signed, filtered, retried, and never block publishing for long', async (t) => {
+  const got = [];
+  let failures = 1;
+  const server = createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      if (failures > 0 && req.url === '/flaky') { failures--; res.statusCode = 500; return res.end(); }
+      got.push({ url: req.url, headers: req.headers, body });
+      res.end('ok');
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const seen = [];
+  const secret = 'x'.repeat(24);
+  const { cms, api, page } = await setup(t, {
+    webhooks: [{ url: `${base}/all`, secret }, { url: `${base}/flaky`, secret }, { url: `${base}/gone`, secret, events: ['deleted'] }],
+    onPublish: (e) => { seen.push(e.event); },
+    collections: { posts: { fields: { title: 'text' }, seo: { url: '/blog/{slug}' } } },
+    seo: { siteUrl: 'https://example.com' },
+  });
+  await page('hello', 'text', 'Hi');
+  const made = await api('POST', '/collections/posts/items', { value: { title: 'First' } });
+  const pub = await api('POST', `/collections/posts/items/${made.data.id}/publish`, { rev: made.data.rev });
+  assert.equal(pub.status, 200);
+  await api('POST', `/collections/posts/items/${made.data.id}/unpublish`, { rev: pub.data.rev });
+  await cms.settleWebhooks();
+  const all = got.filter((g) => g.url === '/all');
+  assert.deepEqual(all.map((g) => JSON.parse(g.body).event), ['published', 'published', 'unpublished']);
+  assert.deepEqual(seen, ['published', 'published', 'unpublished']);
+  const item = JSON.parse(all[1].body);
+  assert.deepEqual([item.kind, item.collection, item.url], ['item', 'posts', `/blog/${item.slug}`]);
+  const { headers, body } = all[0];
+  assert.equal(headers['x-contentment-signature'], 'sha256=' + createHmac('sha256', secret).update(`${headers['x-contentment-timestamp']}.${body}`).digest('hex'));
+  assert.equal(got.filter((g) => g.url === '/flaky').length, 3, 'the failed one was retried');
+  assert.equal(got.filter((g) => g.url === '/gone').length, 0, 'filtered by event');
+});
+
+test('webhook settings are checked', () => {
+  for (const bad of [[{ url: 'http://example.com/x', secret: 'x'.repeat(20) }], [{ url: 'https://a.test', secret: 'short' }], [{ url: 'https://u:p@a.test', secret: 'x'.repeat(20) }],
+    [{ url: 'https://a.test', secret: 'x'.repeat(20), events: ['nope'] }], [{ url: 'not a url', secret: 'x'.repeat(20) }]]) {
+    assert.throws(() => createCMS({ storage: { type: 'file', dir: tmpdir() }, webhooks: bad }), TypeError);
+  }
+});
+
+const ld = (html) => [...html.matchAll(/<script type="application\/ld\+json">([^<]*)<\/script>/g)].map((m) => JSON.parse(m[1]));
+
+test('structured data: site and organisation on the home page, an article on item pages, nothing unsafe', async (t) => {
+  const { api, cms } = await setup(t, {
+    seo: { siteUrl: 'https://example.com', siteName: 'Bakery', organization: { name: 'Bakery Ltd', logo: '/logo.png', sameAs: ['https://social.example/bakery'] } },
+    collections: {
+      people: { fields: { name: 'text' } },
+      posts: { fields: { title: 'text', body: 'rich', author: { type: 'relation', collection: 'people' } }, seo: { url: '/blog/{slug}', schemaType: 'BlogPosting', author: 'author' } },
+    },
+  });
+  const home = ld((await cms.renderPage('<html><head><title>x</title></head><body></body></html>', { url: '/' })).html);
+  assert.equal(home[0]['@type'], 'WebSite');
+  assert.deepEqual([home[1]['@type'], home[1].name, home[1].logo, home[1].sameAs], ['Organization', 'Bakery Ltd', 'https://example.com/logo.png', ['https://social.example/bakery']]);
+
+  const person = (await api('POST', '/collections/people/items', { value: { name: 'Ann </script><b>' } })).data;
+  await api('POST', `/collections/people/items/${person.id}/publish`, { rev: person.rev });
+  const post = (await api('POST', '/collections/posts/items', { value: { title: 'Buns </script>', body: '<p>Warm.</p>', author: person.id } })).data;
+  await api('POST', `/collections/posts/items/${post.id}/publish`, { rev: post.rev });
+  const out = (await cms.renderPage('<html><head></head><body><article data-cms-item="posts"></article></body></html>', { url: `/blog/${post.slug}` })).html;
+  assert.ok(!out.includes('</script><b>'), 'closing tags in data cannot end the block');
+  const [article] = ld(out);
+  assert.equal(article['@type'], 'BlogPosting');
+  assert.equal(article.headline, 'Buns </script>');
+  assert.equal(article.author.name, 'Ann </script><b>');
+  assert.equal(article.url, `https://example.com/blog/${post.slug}`);
+  assert.match(article.datePublished, /^\d{4}-\d\d-\d\dT/);
+  assert.equal(article.publisher.name, 'Bakery Ltd');
+  // Drafts and previews are not described to search engines.
+  const draft = (await api('POST', '/collections/posts/items', { value: { title: 'Secret' } })).data;
+  const missing = (await cms.renderPage('<html><head></head><body></body></html>', { url: `/blog/${draft.slug}` }));
+  assert.deepEqual(ld(missing.html), []);
+  assert.throws(() => createCMS({ storage: { type: 'file', dir: tmpdir() }, seo: { siteUrl: 'https://a.test' }, collections: { p: { fields: { t: 'text' }, seo: { url: '/p/{slug}', schemaType: 'Evil' } } } }), /schemaType/);
+});
+
+test('redirects: managed by publishers, loop-free, applied when rendering', async (t) => {
+  const { api, cms } = await setup(t);
+  const add = (from, to, status) => api('POST', '/redirects', { from, to, status });
+  assert.equal((await add('/old', '/new')).status, 201);
+  assert.equal((await add('/old?x=1', '/other')).status, 201, 'the same address is replaced');
+  assert.equal((await add('/a', '/b', 302)).status, 201);
+  assert.equal((await add('/b', '/a')).status, 400, 'loop');
+  assert.equal((await add('/x', '/x')).status, 400);
+  for (const bad of [['/', '/y'], ['/cms/admin', '/y'], ['/y', '//evil.example'], ['/y', 'javascript:alert(1)'], ['/y', 'http://plain.example'], ['/y', '/z', 200], ['no-slash', '/z'], ['/a b', '/z']]) {
+    assert.equal((await add(...bad)).status, 400, JSON.stringify(bad));
+  }
+  assert.equal((await add('/ext', 'https://elsewhere.example/page')).status, 201);
+  const moved = await cms.renderPage('<html></html>', { url: '/old/?utm=1' });
+  assert.deepEqual([moved.status, moved.redirect.to], [301, '/other']);
+  assert.equal((await cms.renderPage('<html></html>', { url: '/a' })).status, 302);
+  assert.equal((await cms.renderPage('<html></html>', { url: '/ext' })).redirect.to, 'https://elsewhere.example/page');
+  assert.equal((await cms.renderPage('<html></html>', { url: '/fine' })).redirect, undefined);
+  const list = (await api('GET', '/redirects')).data;
+  assert.deepEqual(list.map((r) => r.from), ['/a', '/ext', '/old']);
+  assert.equal((await api('DELETE', `/redirects/${list[2].id}`)).status, 200);
+  assert.equal((await cms.renderPage('<html></html>', { url: '/old' })).redirect, undefined);
+  assert.equal((await api('DELETE', `/redirects/${'0'.repeat(64)}`)).status, 404);
+});
+
+test('redirects need a publisher', async (t) => {
+  const { api } = await setup(t, {}, 'editor');
+  assert.equal((await api('POST', '/redirects', { from: '/a', to: '/b' })).status, 403);
+  assert.equal((await api('GET', '/redirects')).status, 403);
+});
+
+test('languages: prefixes, fallbacks, hreflang, per-language SEO and sitemap', async (t) => {
+  const { page, cms, api } = await setup(t, { languages: ['en', 'fr'], seo: { siteUrl: 'https://example.com', siteName: 'Bakery', pages: ['/', '/about'] } });
+  await page('headline', 'text', 'Fresh bread');
+  await page('headline', 'text', 'Du pain frais', 'fr');
+  await page('only-en', 'text', 'English only');
+  await page('seo:about', 'seo', { title: 'About us', description: 'We bake', image: { src: '', alt: '' }, noindex: false });
+  await page('seo:about', 'seo', { title: 'À propos', description: 'Nous cuisons', image: { src: '', alt: '' }, noindex: false }, 'fr');
+  const html = '<html lang="en"><head><title>x</title></head><body><h1 data-cms="headline"></h1><p data-cms="only-en"></p></body></html>';
+  const en = (await cms.renderPage(html, { url: '/about' })).html;
+  assert.match(en, /<h1[^>]*>Fresh bread<\/h1>/);
+  assert.match(en, /<title>About us<\/title>/);
+  assert.match(en, /rel="canonical" href="https:\/\/example.com\/about"/);
+  assert.match(en, /hreflang="fr" href="https:\/\/example.com\/fr\/about"/);
+  assert.match(en, /hreflang="x-default" href="https:\/\/example.com\/about"/);
+  const fr = (await cms.renderPage(html, { url: '/fr/about' })).html;
+  assert.match(fr, /<h1[^>]*>Du pain frais<\/h1>/);
+  assert.match(fr, /<p[^>]*>English only<\/p>/, 'falls back to the default language');
+  assert.match(fr, /<title>À propos<\/title>/);
+  assert.match(fr, /rel="canonical" href="https:\/\/example.com\/fr\/about"/);
+  // A page can also say its language itself.
+  assert.match((await cms.renderPage(html.replace('lang="en"', 'lang="fr-CA"'), { url: '/about' })).html, /Du pain frais/);
+  const map = await cms.sitemap();
+  for (const u of ['https://example.com/', 'https://example.com/fr', 'https://example.com/about', 'https://example.com/fr/about']) assert.ok(map.includes(`<loc>${u}</loc>`), u);
+  // Only configured languages can be written.
+  assert.equal((await api('PUT', '/entries/x@de', { type: 'text', value: 'a', rev: 0 })).status, 400);
+  assert.equal((await api('PUT', '/entries/x@fr', { type: 'text', value: 'a', rev: 0 })).status, 200);
+  assert.throws(() => createCMS({ storage: { type: 'file', dir: tmpdir() }, languages: ['en'] }), /languages/);
+  assert.throws(() => createCMS({ storage: { type: 'file', dir: tmpdir() }, languages: ['en', 'FR'] }), /languages/);
+});

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>News</title>
+<style>body{font:17px/1.6 system-ui,sans-serif;max-width:640px;margin:0 auto;padding:24px 16px 160px}img{max-width:100%;border-radius:10px}[data-cms-missing]{display:none}</style>
+</head>
+<body>
+<p><a href="/">← Home</a></p>
+<article data-cms-item="posts" data-cms-expand="author">
+  <h1 data-field="title"></h1>
+  <p><small data-field="date" data-field-type="date"></small></p>
+  <p data-field="author.name"></p>
+  <img data-field="image" alt="">
+  <div data-field="body" data-field-type="rich"></div>
+  <div data-field="extras"><template><section><h2 data-field="heading"></h2><div data-field="text" data-field-type="rich"></div></section></template></div>
+</article>
+<script src="/cms/client.js" defer></script>
+</body>
+</html>

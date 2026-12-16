@@ -1,0 +1,64 @@
+{
+  "name": "contentment",
+  "version": "0.13.0",
+  "description": "Drop-in, self-hosted CMS for any website",
+  "main": "src/index.js",
+  "directories": {
+    "example": "example",
+    "test": "test"
+  },
+  "scripts": {
+    "test": "node --test",
+    "example": "node example/server.js"
+  },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "aws4fetch": "^1.0.20",
+    "dom-serializer": "^3.2.0",
+    "domutils": "^4.1.2",
+    "htmlparser2": "^12.0.0",
+    "jose": "^6.3.1",
+    "qrcode-generator": "^2.0.4",
+    "sanitize-html": "^2.18.2"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "bin": {
+    "contentment": "bin/cli.js",
+    "contentment-mcp": "bin/mcp.js"
+  },
+  "files": [
+    "src",
+    "bin",
+    "AGENTS.md",
+    "llms.txt",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "mariadb": "^3.5.5",
+    "pg": "^8.23.1",
+    "sharp": "^0.35.6"
+  },
+  "peerDependencies": {
+    "mariadb": "^3",
+    "pg": "^8",
+    "sharp": "^0.34 || ^0.35"
+  },
+  "peerDependenciesMeta": {
+    "mariadb": {
+      "optional": true
+    },
+    "pg": {
+      "optional": true
+    },
+    "sharp": {
+      "optional": true
+    }
+  }
+}

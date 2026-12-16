@@ -1,0 +1,132 @@
+/* Page metadata, item addresses and the sitemap. */
+import { safeUrl } from './security.js';
+
+const PATH = /^\/[a-zA-Z0-9._\/-]*$/;
+const trim = (p) => (p.length > 1 ? p.replace(/\/+$/, '') || '/' : p);
+/** The content key holding a page's SEO settings, or null for paths that cannot have one. */
+export function seoKey(path) {
+  const p = trim(path);
+  const key = `seo:${p.slice(1).replaceAll('/', ':')}`;
+  return PATH.test(p) && key.length <= 128 ? key : null;
+}
+export const pathOfKey = (key) => `/${key.slice(4).replaceAll(':', '/')}`;
+
+export const SCHEMA_TYPES = ['Article', 'BlogPosting', 'NewsArticle', 'WebPage'];
+
+/** languages: ['en', 'fr'] (the first is the default) or { default: 'en', others: ['fr'] }. */
+export function defineLanguages(option) {
+  if (!option) return null;
+  const all = Array.isArray(option) ? option : [option.default, ...(option.others ?? [])];
+  if (all.length < 2 || all.some((l) => !/^[a-z]{2,3}$/.test(l)) || new Set(all).size !== all.length) {
+    throw new TypeError('languages needs at least two different codes of 2 or 3 lower-case letters, e.g. ["en", "fr"]');
+  }
+  return { default: all[0], all, others: all.slice(1) };
+}
+/** "/fr/about" -> { lang: "fr", path: "/about" }. Only non-default languages are recognised as prefixes. */
+export function splitLang(languages, path) {
+  const lang = languages?.others.find((l) => path === `/${l}` || path.startsWith(`/${l}/`));
+  return lang ? { lang, path: trim(path.slice(lang.length + 1) || '/') } : { lang: null, path };
+}
+export const prefixPath = (languages, lang, path) => (!languages || !lang || lang === languages.default ? path : path === '/' ? `/${lang}` : `/${lang}${path}`);
+/** Content for one language: "hero@fr" takes the place of "hero" where it exists. */
+export function resolveLanguage(languages, content, lang) {
+  if (!languages || !lang || lang === languages.default) return content;
+  const out = { ...content };
+  for (const [k, v] of Object.entries(content)) if (k.endsWith(`@${lang}`)) out[k.slice(0, -(lang.length + 1))] = v;
+  return out;
+}
+
+export function defineSeo(config, collections) {
+  for (const c of collections.values()) {
+    if (!c.seo) continue;
+    if (typeof c.seo.url !== 'string' || !c.seo.url.startsWith('/') || c.seo.url.split('{slug}').length !== 2) {
+      throw new TypeError(`Collection "${c.name}": seo.url must be a path containing {slug} once`);
+    }
+    for (const part of ['title', 'description', 'image']) {
+      if (c.seo[part] && !c.fields.has(c.seo[part])) throw new TypeError(`Collection "${c.name}": seo.${part} is not one of its fields`);
+    }
+  }
+  for (const c of collections.values()) {
+    if (c.seo?.schemaType !== undefined && !SCHEMA_TYPES.includes(c.seo.schemaType)) throw new TypeError(`Collection "${c.name}": seo.schemaType must be one of ${SCHEMA_TYPES.join(', ')}`);
+    if (c.seo?.author && !c.fields.has(c.seo.author)) throw new TypeError(`Collection "${c.name}": seo.author is not one of its fields`);
+  }
+  if (!config) return null;
+  const site = new URL(config.siteUrl ?? 'missing:');
+  if (site.protocol !== 'https:' && !(site.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(site.hostname))) {
+    throw new TypeError('seo.siteUrl must be your public https address');
+  }
+  const org = config.organization;
+  if (org !== undefined) {
+    if (typeof org?.name !== 'string' || !org.name) throw new TypeError('seo.organization.name is required');
+    for (const u of [org.logo, ...(org.sameAs ?? [])]) if (u !== undefined) safeUrl(u);
+  }
+  return { ...config, siteUrl: site.origin, pages: config.pages ?? ['/'], locale: config.locale ?? 'en-GB' };
+}
+
+/** A request path or URL, reduced to a path and query. The host is never taken from it. */
+export function parseUrl(url) {
+  const u = new URL(String(url), 'http://local.invalid');
+  return { path: trim(u.pathname), query: u.searchParams };
+}
+
+/** Which collection item, if any, lives at this address. */
+export function matchItem(collections, { path, query }) {
+  const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  for (const c of collections.values()) {
+    if (!c.seo) continue;
+    const [pathPattern, queryPattern] = c.seo.url.split('?');
+    let slug;
+    if (pathPattern.includes('{slug}')) {
+      const [before, after] = pathPattern.split('{slug}');
+      slug = new RegExp(`^${escape(before)}([a-z0-9-]+)${escape(trim(after) === '/' ? '' : after)}$`).exec(path)?.[1];
+    } else if (path === trim(pathPattern)) {
+      const name = [...new URLSearchParams(queryPattern)].find(([, v]) => v === '{slug}')?.[0];
+      slug = name && query.get(name);
+    }
+    if (slug && /^[a-z0-9-]+$/.test(slug)) return { collection: c, slug };
+  }
+  return null;
+}
+
+export const itemUrl = (collection, slug) => collection.seo.url.replace('{slug}', slug);
+
+export function excerpt(text, max = 160) {
+  const s = String(text ?? '').replace(/\s+/g, ' ').trim();
+  return s.length <= max ? s : `${s.slice(0, max - 1).replace(/\s+\S*$/, '')}…`;
+}
+
+export const absolute = (seo, url) => {
+  if (!url || !seo) return undefined;
+  try { return new URL(safeUrl(url), seo.siteUrl).href; } catch { return undefined; }
+};
+
+export const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/** JSON for a <script> block: "<" is escaped so nothing in a title can close the tag. */
+export const jsonLd = (doc) => JSON.stringify(doc).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+
+/** The tags for a metadata object, as [name, attributes, text]. */
+export function metaTags(m) {
+  const meta = (attr, name, content) => content && ['meta', { [attr]: name, content }];
+  return [
+    m.title && ['title', {}, m.title],
+    meta('name', 'description', m.description),
+    meta('name', 'robots', m.noindex && 'noindex'),
+    m.canonical && ['link', { rel: 'canonical', href: m.canonical }],
+    meta('property', 'og:title', m.title),
+    meta('property', 'og:description', m.description),
+    meta('property', 'og:type', m.type),
+    meta('property', 'og:url', m.canonical),
+    meta('property', 'og:image', m.image),
+    meta('property', 'og:site_name', m.siteName),
+    meta('name', 'twitter:card', m.image ? 'summary_large_image' : 'summary'),
+    ...(m.alternates ?? []).map((a) => ['link', { rel: 'alternate', hreflang: a.lang, href: a.href }]),
+    ...(m.jsonld ?? []).map((doc) => ['script', { type: 'application/ld+json' }, jsonLd(doc)]),
+  ].filter(Boolean);
+}
+
+export function sitemapXml(urls) {
+  const body = urls.slice(0, 50000).map((u) =>
+    `<url><loc>${escapeHtml(u.loc)}</loc>${u.lastmod ? `<lastmod>${new Date(u.lastmod).toISOString()}</lastmod>` : ''}</url>`);
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body.join('\n')}\n</urlset>\n`;
+}

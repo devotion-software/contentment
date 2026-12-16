@@ -1,0 +1,153 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createCMS } from '../src/index.js';
+import { PNG } from './fixtures.js';
+
+const ORIGIN = 'https://site.test';
+const PASS = 'correct horse battery';
+
+async function boot(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'contentment-'));
+  const cms = createCMS({
+    storage: { type: 'file', dir }, collections: { posts: { fields: { title: 'text', body: 'rich', site: 'link' } } },
+    seo: { siteUrl: ORIGIN }, secureCookies: true,
+  });
+  t.after(async () => { await cms.close(); rmSync(dir, { recursive: true }); });
+  for (const r of ['admin', 'editor']) await cms.createUser(`${r}@x.test`, PASS, r);
+  const raw = (path, init = {}) => cms.handle(new Request(ORIGIN + path, init), { ip: init.ip ?? '3.3.3.3' });
+  const login = async (who) => {
+    const r = await raw('/cms/api/login', { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify({ email: `${who}@x.test`, password: PASS }) });
+    const cookie = r.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+    const me = await (await raw('/cms/api/me', { headers: { cookie } })).json();
+    return { cookie, csrf: me.csrf };
+  };
+  const as = (who, path, method = 'GET', body, extra = {}) => raw(`/cms/api${path}`, {
+    method, headers: { origin: ORIGIN, cookie: who.cookie, 'x-csrf-token': who.csrf, 'content-type': 'application/json', ...extra }, body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
+  });
+  return { cms, raw, login: login, as };
+}
+
+test('paths cannot escape: media, static files, odd URLs', async (t) => {
+  const { raw } = await boot(t);
+  for (const path of ['/cms/media/..%2fcsrf.key', '/cms/media/%2e%2e/csrf.key', '/cms/media/..%5ccsrf.key', '/cms/media/a.png/../../csrf.key', '/cms/media/x.png%00.html',
+    '/cms//admin.js/../../package.json', '/cms/api/../csrf.key', '/cms/admin.js%00', '/cms/%2e%2e/admin', '/cms/media/', '/cms/media/%00.png']) {
+    const r = await raw(path);
+    if (!r) continue; // the address resolves outside the CMS, so another handler would deal with it
+    assert.ok([400, 404].includes(r.status), `${path} -> ${r.status}`);
+    assert.doesNotMatch(await r.text(), /[A-Za-z0-9_-]{40,}/, path); // never the secret key's contents
+  }
+  assert.equal(await raw('/elsewhere'), null);
+});
+
+test('CSRF and request-shape tricks are refused', async (t) => {
+  const { raw, login, as } = await boot(t);
+  const ed = await login('editor');
+  const body = JSON.stringify({ type: 'text', value: 'x', rev: 0 });
+  const put = (headers) => raw('/cms/api/entries/k', { method: 'PUT', body, headers: { cookie: ed.cookie, ...headers } });
+  assert.equal((await put({ origin: ORIGIN, 'content-type': 'text/plain', 'x-csrf-token': ed.csrf })).status, 415); // a plain HTML form can only send this
+  assert.equal((await put({ origin: ORIGIN, 'content-type': 'application/x-www-form-urlencoded', 'x-csrf-token': ed.csrf })).status, 415);
+  assert.equal((await put({ origin: 'null', 'content-type': 'application/json', 'x-csrf-token': ed.csrf })).status, 403);
+  assert.equal((await put({ origin: `${ORIGIN}.evil.test`, 'content-type': 'application/json', 'x-csrf-token': ed.csrf })).status, 403);
+  assert.equal((await put({ origin: ORIGIN, 'content-type': 'application/json' })).status, 403);
+  assert.equal((await put({ origin: ORIGIN, 'content-type': 'application/json', 'x-csrf-token': 'x'.repeat(43) })).status, 403);
+  // Method override headers do nothing: a GET stays a GET.
+  const get = await raw('/cms/api/entries/k', { headers: { cookie: ed.cookie, 'x-http-method-override': 'DELETE', origin: ORIGIN } });
+  assert.equal(get.status, 404); // still a GET of something that does not exist, never a delete
+  assert.equal((await as(ed, '/entries')).status, 200);
+  // Forged and borrowed credentials.
+  for (const cookie of ['__Host-contentment=' + 'a'.repeat(43), '__Host-contentment=', '__Host-contentment=../x', 'contentment=' + ed.cookie.split('=')[1]]) {
+    assert.equal((await raw('/cms/api/entries', { headers: { cookie } })).status, 401, cookie);
+  }
+  for (const auth of ['Bearer cmt_' + 'a'.repeat(43), 'Bearer cmt_' + 'a'.repeat(500), 'Bearer ', 'Basic YTpi']) {
+    assert.equal((await raw('/cms/api/entries', { headers: { authorization: auth } })).status, 401, auth.slice(0, 20));
+  }
+});
+
+test('roles hold, and odd JSON cannot pollute or crash', async (t) => {
+  const { raw, login, as } = await boot(t);
+  const ed = await login('editor'), admin = await login('admin');
+  assert.equal((await as(ed, '/users')).status, 403);
+  assert.equal((await as(ed, '/users/' + 'a'.repeat(64), 'PATCH', { role: 'admin' })).status, 403);
+  assert.equal((await as(ed, '/entries/x/publish', 'POST', { rev: 1 })).status, 403);
+  // Names that exist on every object are ordinary keys, not special.
+  assert.equal((await as(ed, '/entries/constructor', 'PUT', { type: 'text', value: 'ok', rev: 0 })).status, 200);
+  assert.equal((await as(ed, '/entries/toString', 'PUT', { type: 'text', value: 'ok', rev: 0 })).status, 200);
+  assert.equal((await as(ed, '/entries/__proto__', 'PUT', { type: 'text', value: 'x', rev: 0 })).status, 400);
+  assert.equal(({}).polluted, undefined);
+  const made = await (await as(ed, '/collections/posts/items', 'POST', { value: JSON.parse('{"title":"t","__proto__":{"polluted":1},"constructor":{"prototype":{"polluted":1}}}') })).json();
+  assert.equal(({}).polluted, undefined);
+  assert.deepEqual(Object.keys(made.value).sort(), ['body', 'site', 'title']);
+  for (const bad of ['[]', '"str"', 'null', '{', '', '{"type":{},"value":{},"rev":{}}']) {
+    const r = await raw('/cms/api/entries/q', { method: 'PUT', body: bad, headers: { cookie: ed.cookie, origin: ORIGIN, 'x-csrf-token': ed.csrf, 'content-type': 'application/json' } });
+    assert.ok(r.status >= 400 && r.status < 500, `${bad} -> ${r.status}`);
+  }
+  const huge = await raw('/cms/api/entries/q', { method: 'PUT', body: '{"value":"' + 'a'.repeat(1.2e6) + '"}', headers: { cookie: ed.cookie, origin: ORIGIN, 'x-csrf-token': ed.csrf, 'content-type': 'application/json' } });
+  assert.equal(huge.status, 413);
+  for (const body of [{ email: {}, password: [] }, { email: null, password: null }, { email: 'a'.repeat(5000), password: 'b'.repeat(5000) }]) {
+    const r = await raw('/cms/api/login', { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify(body), ip: '7.7.7.' + Math.floor(Math.random() * 200) });
+    assert.equal(r.status, 401);
+  }
+  assert.ok(admin);
+  for (const q of ['?where.title[]=a', '?sort=-title&limit=0', '?search=' + 'a'.repeat(5000), '?where.title=a&where.title=b', '?limit=1e2']) {
+    const r = await raw('/cms/api/public/posts' + q);
+    assert.ok(r.status === 200 || r.status === 400, q + r.status);
+  }
+  assert.equal((await raw('/cms/api/public/posts/..%2f..%2fx')).status, 404);
+});
+
+test('script cannot get into pages through content', async (t) => {
+  const { cms, login, as } = await boot(t);
+  const ed = await login('editor');
+  const rich = [
+    '<a href="jav&#x09;ascript:alert(1)">x</a>', '<a href=" javascript:alert(1)">x</a>', '<a href="&#106;avascript:alert(1)">x</a>', '<a href="\u0001javascript:alert(1)">x</a>',
+    '<img src="x" onerror="alert(1)">', '<img src=data:image/svg+xml;base64,PHN2Zz4=>', '<svg><script>alert(1)</script></svg>', '<math><mtext><script>alert(1)</script></mtext></math>',
+    '<iframe srcdoc="<script>alert(1)</script>"></iframe>', '<object data="javascript:alert(1)"></object>', '<embed src="javascript:alert(1)">', '<form action="javascript:alert(1)"><button>x</button></form>',
+    '<style>@import "javascript:alert(1)"</style>', '<base href="//evil.test/">', '<meta http-equiv="refresh" content="0;url=javascript:alert(1)">', '<a href="//evil.test" target="_blank">x</a>',
+    '<div style="background:url(javascript:alert(1))">x</div>', '<scr<script>ipt>alert(1)</scr</script>ipt>', '<noscript><p title="</noscript><img src=x onerror=alert(1)>">', '<a href="vbscript:x">x</a>', '<details open ontoggle=alert(1)>',
+  ];
+  for (const html of rich) {
+    const r = await (await as(ed, '/entries/r' + rich.indexOf(html), 'PUT', { type: 'rich', value: html, rev: 0 })).json();
+    assert.doesNotMatch(r.value ?? '', /<script|<iframe|<object|<embed|<form|<style|<base|<meta|<svg|<math|\bon\w+\s*=|javascript:|vbscript:|data:|style=/i, html);
+    if (/target=/i.test(r.value ?? '')) assert.match(r.value, /rel="noopener noreferrer"/, html);
+  }
+  for (const href of [' javascript:x', '\tjavascript:x', 'JAVASCRIPT:x', 'vbscript:x', 'data:text/html,x', '//evil.test', '/\\evil.test', '\\\\evil.test', 'java\nscript:x', 'file:///etc/passwd', 'blob:x']) {
+    const r = await as(ed, '/entries/l', 'PUT', { type: 'link', value: { href, text: 't' }, rev: 0 });
+    assert.equal(r.status, 400, JSON.stringify(href));
+  }
+  // Text is escaped when pages are rendered on the server.
+  const nasty = '"><script>alert(1)</script><img src=x onerror=alert(1)>';
+  await as(ed, '/entries/t', 'PUT', { type: 'text', value: nasty, rev: 0 });
+  await as(await login('admin'), '/entries/t/publish', 'POST', { rev: 1 });
+  const { html } = await cms.renderPage('<head><title>T</title></head><body><h1 data-cms="t">x</h1><a data-cms="t2" href="/a">y</a></body>', { url: '/' });
+  assert.doesNotMatch(html.replace(/<script type="application\/ld\+json">[^<]*<\/script>/g, ''), /<script|<img/);
+  await as(ed, '/entries/t2', 'PUT', { type: 'link', value: { href: '/ok', text: nasty }, rev: 0 });
+  await as(await login('admin'), '/entries/t2/publish', 'POST', { rev: 1 });
+  assert.doesNotMatch((await cms.renderPage('<a data-cms="t2" href="/a">y</a>', { url: '/' })).html.replace(/<script type="application\/ld\+json">[^<]*<\/script>/g, ''), /<script|<img/);
+});
+
+test('uploads and responses carry safe headers', async (t) => {
+  const { raw, login, as } = await boot(t);
+  const ed = await login('editor');
+  const png = PNG;
+  const up = await raw('/cms/api/media?name=' + encodeURIComponent('a\r\nSet-Cookie: x=1.png'), { method: 'POST', body: png, headers: { cookie: ed.cookie, origin: ORIGIN, 'x-csrf-token': ed.csrf } });
+  const m = await up.json();
+  const file = await raw(m.url);
+  assert.equal(file.headers.get('x-content-type-options'), 'nosniff');
+  assert.match(file.headers.get('content-security-policy'), /sandbox/);
+  assert.equal(file.headers.get('set-cookie'), null);
+  // Polyglots: a file that starts like an image but carries markup is still served as an image only.
+  const poly = await (await raw('/cms/api/media', { method: 'POST', body: Buffer.concat([png, Buffer.from('<script>alert(1)</script>')]), headers: { cookie: ed.cookie, origin: ORIGIN, 'x-csrf-token': ed.csrf } })).json();
+  assert.equal((await raw(poly.url)).headers.get('content-type'), 'image/png');
+  const admin = await raw('/cms/admin');
+  assert.match(admin.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+  assert.match(admin.headers.get('content-security-policy'), /default-src 'self'/);
+  const api = await as(ed, '/entries');
+  assert.equal(api.headers.get('cache-control'), 'no-store');
+  const login2 = await raw('/cms/api/login', { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify({ email: 'editor@x.test', password: PASS }), ip: '8.8.8.8' });
+  for (const c of login2.headers.getSetCookie()) assert.match(c, /Secure/);
+  assert.match(login2.headers.getSetCookie()[0], /HttpOnly/);
+  assert.equal((await raw('/cms/api/users/anything', { method: 'OPTIONS' })).status, 404);
+});

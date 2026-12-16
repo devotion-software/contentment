@@ -1,0 +1,221 @@
+/*
+ * A storage driver has: get(key, {ifNoneMatch}) -> null | {notModified} | {body, etag},
+ * put(key, body, {type, ifMatch, onlyIfNew}) -> etag (throws Conflict), delete(key),
+ * list(prefix) -> [{key, etag?, modified}], verify().
+ */
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, readdir, readFile, writeFile, rename, unlink, open, stat } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { AwsClient } from 'aws4fetch';
+import { Conflict } from './conflict.js';
+import { databaseStorage, DATABASE_TYPES } from './database.js';
+
+export { Conflict };
+const KEY = /^(csrf\.key|admins\.json|(entries|users|sessions|tokens|resets|limits|previews|redirects|audit|sso|oauth|meta|schema)\/[\w-]+\.json|(items|slugs)\/[a-z][a-z0-9_-]*\/[\w-]+\.json|history\/[a-f0-9]+\/[\w-]+\.json|media\/[\w-]+\.[a-z]+|probe\/[\w-]+)$/;
+const PREFIX = /^(entries|users|sessions|tokens|resets|limits|previews|redirects|audit|sso|oauth|meta|items\/[a-z][a-z0-9_-]*|history\/[a-f0-9]+)\/$/;
+/** Whether a key is one the library itself would ever use. */
+export const validKey = (key) => KEY.test(key);
+const check = (key) => { if (!KEY.test(key)) throw new Error('Invalid storage key'); return key; };
+const checkPrefix = (p) => { if (!PREFIX.test(p)) throw new Error('Invalid storage prefix'); return p; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function fileStorage({ dir = './cms-data' }) {
+  const path = (key) => join(dir, check(key));
+  const hash = (b) => createHash('sha256').update(b).digest('hex');
+  const read = (p) => readFile(p).catch((e) => { if (e.code === 'ENOENT') return null; throw e; });
+
+  // A lock file makes compare-and-write safe when the CLI and server run side by side.
+  async function locked(p, fn) {
+    const lock = `${p}.lock`;
+    for (let i = 0; ; i++) {
+      try { await (await open(lock, 'wx', 0o600)).close(); break; }
+      catch (e) {
+        if (e.code !== 'EEXIST') throw e;
+        const s = await stat(lock).catch(() => null);
+        if (s && Date.now() - s.mtimeMs > 30000) await unlink(lock).catch(() => {});
+        else if (i > 500) throw new Error(`Storage is locked: ${lock}`);
+        else await sleep(10);
+      }
+    }
+    try { return await fn(); } finally { await unlink(lock).catch(() => {}); }
+  }
+
+  return {
+    async get(key, { ifNoneMatch } = {}) {
+      const body = await read(path(key));
+      if (!body) return null;
+      const etag = hash(body);
+      return etag === ifNoneMatch ? { notModified: true } : { body, etag };
+    },
+    async put(key, body, { ifMatch, onlyIfNew } = {}) {
+      const p = path(key);
+      await mkdir(dirname(p), { recursive: true, mode: 0o700 });
+      return locked(p, async () => {
+        if (ifMatch || onlyIfNew) {
+          const old = await read(p);
+          if (onlyIfNew ? old : !old || hash(old) !== ifMatch) throw new Conflict();
+        }
+        const tmp = `${p}.${randomUUID()}.tmp`;
+        await writeFile(tmp, body, { mode: 0o600 });
+        await rename(tmp, p); // readers never see a half-written file
+        return hash(Buffer.from(body));
+      });
+    },
+    async delete(key) { await unlink(path(key)).catch((e) => { if (e.code !== 'ENOENT') throw e; }); },
+    async list(prefix) {
+      checkPrefix(prefix);
+      const names = await readdir(join(dir, prefix)).catch((e) => { if (e.code === 'ENOENT') return []; throw e; });
+      const found = await Promise.all(names.filter((n) => KEY.test(prefix + n)).map(async (n) => {
+        const info = await stat(join(dir, prefix, n)).catch(() => null);
+        return info && { key: prefix + n, modified: info.mtimeMs };
+      }));
+      return found.filter(Boolean);
+    },
+    async verify() {},
+  };
+}
+
+function s3Storage({ bucket, accessKeyId, secretAccessKey, sessionToken, region = 'auto', endpoint, prefix = '' }) {
+  for (const [k, v] of Object.entries({ bucket, accessKeyId, secretAccessKey })) if (!v) throw new TypeError(`S3 storage needs ${k}`);
+  if (!endpoint) {
+    if (region === 'auto') throw new TypeError('S3 storage needs a region (AWS) or an endpoint (R2 and others)');
+    endpoint = `https://s3.${region}.amazonaws.com`;
+  }
+  const url = new URL(endpoint);
+  if (url.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(url.hostname)) throw new TypeError('S3 endpoint must use https');
+  const client = new AwsClient({ accessKeyId, secretAccessKey, sessionToken, region, service: 's3', retries: 2 });
+  const folder = prefix.replace(/^\/+|\/+$/g, '');
+  const at = (key) => [endpoint.replace(/\/+$/, ''), bucket, ...(folder ? folder.split('/') : []), ...check(key).split('/')]
+    .map((p, i) => (i ? encodeURIComponent(p) : p)).join('/');
+  const failed = async (res, what) => {
+    const code = /<Code>([^<]+)<\/Code>/.exec(await res.text())?.[1] ?? '';
+    return new Error(`S3 ${what} failed: ${res.status} ${code}`);
+  };
+  let verified;
+  const root = folder ? `${folder}/` : '';
+  const xml = (s) => s.replace(/&quot;|&#34;/g, '"').replace(/&apos;|&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+
+  const driver = {
+    async get(key, { ifNoneMatch } = {}) {
+      const res = await client.fetch(at(key), { headers: ifNoneMatch ? { 'if-none-match': ifNoneMatch } : {} });
+      if (res.status === 304) return { notModified: true };
+      // Only a missing object means "empty". Anything else must never look like a fresh install.
+      if (res.status === 404) {
+        const text = await res.text();
+        if (text.includes('NoSuchBucket')) throw new Error('S3 bucket does not exist');
+        return null;
+      }
+      if (!res.ok) throw await failed(res, 'read');
+      return { body: Buffer.from(await res.arrayBuffer()), etag: res.headers.get('etag') };
+    },
+    async put(key, body, { type = 'application/octet-stream', ifMatch, onlyIfNew } = {}) {
+      const headers = { 'content-type': type };
+      if (ifMatch) headers['if-match'] = ifMatch;
+      if (onlyIfNew) headers['if-none-match'] = '*';
+      const res = await client.fetch(at(key), { method: 'PUT', headers, body });
+      if ([409, 412].includes(res.status) || (ifMatch && res.status === 404)) throw new Conflict();
+      if (!res.ok) throw await failed(res, 'write');
+      return res.headers.get('etag');
+    },
+    /** A short-lived address the browser can PUT one object to, so the bytes never pass through the server. */
+    async presign(key, { expires = 600, type = 'application/octet-stream' } = {}) {
+      const target = new URL(at(key));
+      target.searchParams.set('X-Amz-Expires', String(Math.min(3600, Math.max(30, expires))));
+      const signed = await client.sign(target.toString(), { method: 'PUT', headers: { 'content-type': type }, aws: { signQuery: true } });
+      return signed.url;
+    },
+    async delete(key) {
+      const res = await client.fetch(at(key), { method: 'DELETE' });
+      if (!res.ok && res.status !== 404) throw await failed(res, 'delete');
+    },
+    async list(prefix) {
+      checkPrefix(prefix);
+      const found = [];
+      let next;
+      do {
+        const query = new URLSearchParams({ 'list-type': '2', prefix: root + prefix, ...(next && { 'continuation-token': next }) });
+        const res = await client.fetch(`${endpoint.replace(/\/+$/, '')}/${bucket}?${query}`);
+        if (!res.ok) throw await failed(res, 'list');
+        const body = await res.text();
+        const tag = (part, name) => { const m = new RegExp(`<${name}>([^<]*)</${name}>`).exec(part); return m && xml(m[1]); };
+        for (const [, part] of body.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
+          const key = tag(part, 'Key').slice(root.length);
+          if (KEY.test(key)) found.push({ key, etag: tag(part, 'ETag'), modified: Date.parse(tag(part, 'LastModified')) });
+        }
+        next = tag(body, 'IsTruncated') === 'true' ? tag(body, 'NextContinuationToken') : undefined;
+      } while (next);
+      return found;
+    },
+    /** Refuse providers that ignore conditional writes: edits would silently overwrite each other. */
+    verify() {
+      verified ??= (async () => {
+        const key = `probe/${randomUUID()}`;
+        const refused = (opts) => driver.put(key, 'b', opts).then(() => false, (e) => { if (e instanceof Conflict) return true; throw e; });
+        await driver.put(key, 'a', { onlyIfNew: true });
+        const ok = (await refused({ onlyIfNew: true })) && (await refused({ ifMatch: '"0000"' }));
+        await driver.delete(key);
+        if (!ok) throw new Error('This storage provider ignores conditional writes, so it cannot be used safely');
+      })().catch((e) => { verified = undefined; throw e; });
+      return verified;
+    },
+  };
+  return driver;
+}
+
+function single(config) {
+  if (config.type === 'file') return fileStorage(config);
+  if (config.type === 's3') return s3Storage(config);
+  if (DATABASE_TYPES.includes(config.type)) return databaseStorage(config, check, checkPrefix);
+  throw new TypeError(`storage.type must be one of: file, s3, ${DATABASE_TYPES.join(', ')}`);
+}
+
+/** config.media optionally keeps uploads somewhere else, such as files or a bucket. */
+export function createStorage(config = { type: 'file' }) {
+  const main = single(config);
+  if (!config.media) return main;
+  const media = single(config.media);
+  const at = (key) => (key.startsWith('media/') ? media : main);
+  return {
+    index: main.index,
+    presign: media.presign?.bind(media),
+    get: (key, options) => at(key).get(key, options),
+    put: (key, body, options) => at(key).put(key, body, options),
+    delete: (key) => at(key).delete(key),
+    list: (prefix) => main.list(prefix),
+    verify: async () => { await main.verify(); await media.verify(); },
+    close: async () => { await main.close?.(); await media.close?.(); },
+  };
+}
+
+/** Reads the storage choice from environment variables. Used by the CLI. */
+export function storageFromEnv(env = process.env) {
+  const type = env.CONTENTMENT_STORAGE || 'file';
+  const files = { type: 'file', dir: env.CONTENTMENT_DATA || './cms-data' };
+  const bucket = () => ({
+    type: 's3',
+    bucket: env.CONTENTMENT_S3_BUCKET,
+    region: env.CONTENTMENT_S3_REGION || undefined,
+    endpoint: env.CONTENTMENT_S3_ENDPOINT || undefined,
+    accessKeyId: env.CONTENTMENT_S3_ACCESS_KEY_ID,
+    secretAccessKey: env.CONTENTMENT_S3_SECRET_ACCESS_KEY,
+    prefix: env.CONTENTMENT_S3_PREFIX || '',
+  });
+  if (type === 'file') return files;
+  if (type === 's3') return bucket();
+  if (!DATABASE_TYPES.includes(type)) return { type };
+  // Unset values are left out so the database driver's own defaults apply.
+  const config = Object.fromEntries(Object.entries({
+    type,
+    url: env.CONTENTMENT_DB_URL,
+    host: env.CONTENTMENT_DB_HOST,
+    port: env.CONTENTMENT_DB_PORT && Number(env.CONTENTMENT_DB_PORT),
+    socketPath: env.CONTENTMENT_DB_SOCKET,
+    user: env.CONTENTMENT_DB_USER,
+    password: env.CONTENTMENT_DB_PASSWORD,
+    database: env.CONTENTMENT_DB_NAME,
+    file: env.CONTENTMENT_DB_FILE,
+    table: env.CONTENTMENT_DB_TABLE,
+  }).filter(([, v]) => v));
+  const media = env.CONTENTMENT_MEDIA;
+  return media ? { ...config, media: media === 's3' ? bucket() : files } : config;
+}

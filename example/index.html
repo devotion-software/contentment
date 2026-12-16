@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Example bakery</title>
+<style>body{font:17px/1.6 system-ui,sans-serif;max-width:640px;margin:0 auto;padding:24px 16px 160px}img{width:100%;height:220px;object-fit:cover;border-radius:10px;background:#e8dccb}</style>
+</head>
+<body>
+<h1 data-cms="home.title">Fresh bread every morning</h1>
+<img data-cms="home.photo" src="data:," alt="Our shop">
+<div data-cms="home.about" data-cms-type="rich"><p>We bake <strong>sourdough</strong> and pastries in small batches.</p></div>
+<a data-cms="home.cta" href="/order">Order for collection</a>
+<h2>News</h2>
+<ul data-cms-collection="posts" data-cms-limit="5">
+  <template>
+    <li><a data-cms-href="/post?slug={slug}"><span data-field="title"></span></a> <small data-field="date" data-field-type="date"></small></li>
+  </template>
+</ul>
+<script src="/cms/client.js" defer></script>
+</body>
+</html>

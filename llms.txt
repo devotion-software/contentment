@@ -1,0 +1,9 @@
+# Contentment
+> Self-hosted, drop-in CMS for Node.js sites: click-to-edit page content, dashboard, collections, SEO, media, drafts/scheduling/history, roles. Storage: files, S3/R2, MariaDB/MySQL/PostgreSQL/SQLite.
+
+- [AGENTS.md](AGENTS.md): rules, markup, workflow and security constraints for AI agents. Read first.
+- [README.md](README.md): full reference and integration examples.
+- [docs/frameworks.md](docs/frameworks.md): wiring for Express, Hono, Next.js, SvelteKit, Astro, Nuxt.
+- CLI: `contentment scan|describe|doctor|list|check-storage|create-user` (add `--json`, `--config <file>`). Run with no arguments for usage.
+- MCP server: `npx contentment-mcp` (env CONTENTMENT_URL, CONTENTMENT_TOKEN) lets agents edit content as drafts via a scoped API token. See README. Sites can also offer a hosted MCP address (`mcp: true`, OAuth sign-in): add `https://<site>/cms/mcp` as a connector.
+- Admin work through MCP (needs an admin-level token): list_users, update_user, get_activity_log; also restore_version and delete_media. Collections are changed in code, not through the API.
