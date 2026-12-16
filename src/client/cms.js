@@ -2513,7 +2513,8 @@
       ),
       signOut,
     );
-    bar.append(state, sep(), modes, sizesToggle, fieldTools, rich, sep(), group('publish', mainButton), tools, sep(), leave, msg);
+    // Screen sizes sits at the right-hand end, next to the size bar it shows.
+    bar.append(state, sep(), modes, fieldTools, rich, sep(), group('publish', mainButton), tools, sep(), leave, sep(), sizesToggle, msg);
     syncField();
     chooseSize(chosenSize); // marks the size shown, before editing starts
     const names = new Set(
