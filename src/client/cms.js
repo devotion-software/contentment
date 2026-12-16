@@ -469,17 +469,28 @@
     return /^\/[a-zA-Z0-9._/-]*$/.test(p) && key.length <= 128 ? key : null;
   }
 
+  /** Shortens text to at most max characters, ending with … when something was left out. */
+  const shorten = (text, max = 120) => {
+    const t = String(text ?? '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (t.length <= max) return t;
+    const cut = t.slice(0, max - 1);
+    const space = cut.lastIndexOf(' ');
+    return (space > max * 0.6 ? cut.slice(0, space) : cut).replace(/[\s,.;:–-]+$/, '') + '…';
+  };
   const preview = (type, v) =>
-    (type === 'seo'
-      ? `${v.title} · ${v.description}`
-      : type === 'text'
-        ? v
-        : type === 'rich'
-          ? v.replace(/<[^>]*>/g, ' ')
-          : type === 'image'
-            ? v.src
-            : `${v.text} → ${v.href}`
-    ).slice(0, 120);
+    shorten(
+      type === 'seo'
+        ? `${v.title} · ${v.description}`
+        : type === 'text'
+          ? v
+          : type === 'rich'
+            ? v.replace(/<[^>]*>/g, ' ')
+            : type === 'image'
+              ? v.src
+              : `${v.text} → ${v.href}`,
+    );
 
   /** History and scheduled versions of one document. Resolves true if something changed. */
   async function history(

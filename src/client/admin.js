@@ -106,13 +106,18 @@
       el(
         'div',
         { className: 'main' },
-        el('div', { className: 'title' }, title, ...badges.filter(Boolean)),
+        el(
+          'div',
+          { className: 'title' },
+          typeof title === 'string' ? el('span', { className: 'clamp', textContent: title, title: title.length > 80 ? title : '' }) : title,
+          ...badges.filter(Boolean),
+        ),
         text ? el('div', { className: 'text', textContent: text }) : null,
         meta.length
           ? el(
               'div',
               { className: 'meta' },
-              ...meta.filter(Boolean).map((m) => (typeof m === 'string' ? el('span', { textContent: m }) : m)),
+              ...meta.filter(Boolean).map((m) => (typeof m === 'string' ? el('span', { textContent: m, title: m }) : m)),
             )
           : null,
       ),
@@ -1245,6 +1250,7 @@
                 ? current.alt || current.src
                 : `${current.text || current.href} → ${current.href}`
               : 'None chosen';
+          summary.title = summary.textContent;
           if (thumb) {
             thumb.hidden = !current.src;
             if (current.src) thumb.src = current.src;
@@ -1458,7 +1464,7 @@
     const backLink = el('a', { className: 'back', href: `#${c.name}`, textContent: `← ${c.label}` });
     backLink.onclick = guard(back);
     const facts = el('dl', { className: 'facts' });
-    const fact = (k, v) => v && facts.append(el('dt', { textContent: k }), el('dd', { textContent: v }));
+    const fact = (k, v) => v && facts.append(el('dt', { textContent: k }), el('dd', { textContent: v, title: v }));
     fact('Status', item ? (STATUS[item.status]?.[0] ?? item.status) : 'New, not saved');
     if (item?.scheduled.length) fact('Scheduled', new Date(item.scheduled[0].at).toLocaleString());
     fact('Address', item?.slug);
