@@ -1371,15 +1371,6 @@
     // Menu links (to pages most pages link to) would join everything to everything: drawn only for the chosen page.
     const menu = new Set(site.pages.filter((p) => p.from.length >= Math.max(3, site.pages.length * 0.6)).map((p) => p.path));
     const size = (p) => (p === center ? 26 : pos.get(p.path).level === 1 ? 15 : 7) + Math.min(6, Math.sqrt(p.from.length));
-    // Arrowheads show which way a link goes. The chosen page's links are coloured: out (it links there) and in
-    // (that page links to it); a link both ways has a head at each end.
-    const arrow = (id) =>
-      svgEl(
-        'marker',
-        { id, viewBox: '0 0 10 10', refX: '9', refY: '5', markerWidth: '7', markerHeight: '7', orient: 'auto-start-reverse' },
-        svgEl('path', { d: 'M0 1 L10 5 L0 9 z', class: id }),
-      );
-    const defs = svgEl('defs', {}, arrow('arrow-plain'), arrow('arrow-out'), arrow('arrow-in'), arrow('arrow-both'));
     const lines = svgEl('g');
     const hot = svgEl('g');
     const pairs = new Map();
@@ -1392,29 +1383,49 @@
         else pair.yx = true;
         pairs.set(`${x}\n${y}`, pair);
       }
+    // Other links are plain, straight and quiet. The chosen page's links are coloured by direction (out: it links
+    // there; in: that page links to it) with a small chevron halfway along, so nothing piles up at the dots. A link
+    // both ways is two gently curved lines, one each way, bending apart.
+    const edge = (from, to, bend, cls, head) => {
+      const a = pos.get(from);
+      const b = pos.get(to);
+      const d = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      const ra = size(site.byPath.get(from)) + 3;
+      const rb = size(site.byPath.get(to)) + 3;
+      if (d <= ra + rb + 4) return null;
+      // The curve's control point sits off the middle, to one side of the direction of travel.
+      const cx = (a.x + b.x) / 2 - ((b.y - a.y) / d) * bend * d;
+      const cy = (a.y + b.y) / 2 + ((b.x - a.x) / d) * bend * d;
+      const toward = (p, r) => {
+        const l = Math.hypot(cx - p.x, cy - p.y) || 1;
+        return [p.x + ((cx - p.x) / l) * r, p.y + ((cy - p.y) / l) * r];
+      };
+      const [sx, sy] = toward(a, ra);
+      const [ex, ey] = toward(b, rb);
+      const g = svgEl('g', { class: cls });
+      g.append(svgEl('path', { d: `M${sx} ${sy} Q${cx} ${cy} ${ex} ${ey}` }));
+      if (head) {
+        // Halfway along the curve, pointing the way it goes.
+        const mx = 0.25 * sx + 0.5 * cx + 0.25 * ex;
+        const my = 0.25 * sy + 0.5 * cy + 0.25 * ey;
+        const deg = (Math.atan2(ey - sy, ex - sx) * 180) / Math.PI;
+        g.append(svgEl('path', { class: 'head', d: 'M-4 -4 L1.5 0 L-4 4', transform: `translate(${mx} ${my}) rotate(${deg})` }));
+      }
+      return g;
+    };
     for (const { x, y, xy, yx } of pairs.values()) {
       const lit = x === sel || y === sel;
       if (!lit && (menu.has(x) || menu.has(y)) && !(site.byPath.get(y)?.parent === x || site.byPath.get(x)?.parent === y)) continue;
-      const a = pos.get(x);
-      const b = pos.get(y);
-      const d = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-      const ux = (b.x - a.x) / d;
-      const uy = (b.y - a.y) / d;
-      // Lines end at the edge of each dot, so the arrowheads show.
-      const ra = size(site.byPath.get(x)) + 2;
-      const rb = size(site.byPath.get(y)) + 2;
-      if (d <= ra + rb) continue;
-      const way = !lit ? 'plain' : xy && yx ? 'both' : (x === sel ? xy : yx) ? 'out' : 'in';
-      const line = svgEl('line', {
-        x1: a.x + ux * ra,
-        y1: a.y + uy * ra,
-        x2: b.x - ux * rb,
-        y2: b.y - uy * rb,
-        class: lit ? `edge lit ${way}` : 'edge',
-      });
-      if (xy) line.setAttribute('marker-end', `url(#arrow-${way})`);
-      if (yx) line.setAttribute('marker-start', `url(#arrow-${way})`);
-      (lit ? hot : lines).append(line);
+      if (!lit) {
+        const line = edge(x, y, 0, 'edge', false);
+        if (line) lines.append(line);
+        continue;
+      }
+      const both = xy && yx;
+      for (const [from, to] of [xy && [x, y], yx && [y, x]].filter(Boolean)) {
+        const line = edge(from, to, both ? 0.12 : 0.06, `edge lit ${from === sel ? 'out' : 'in'}`, true);
+        if (line) hot.append(line);
+      }
     }
     const dots = svgEl('g');
     const words = svgEl('g');
@@ -1499,7 +1510,6 @@
     const svg = svgEl(
       'svg',
       { class: 'map', role: 'group', 'aria-label': 'Links between your pages', viewBox: pagesUi.view.join(' ') },
-      defs,
       lines,
       hot,
       dots,
@@ -1575,7 +1585,6 @@
         { className: 'pg-bar legend' },
         key('out', 'The chosen page links to'),
         key('in', 'Links to the chosen page'),
-        key('both', 'Both ways'),
         key('edge', 'Other links (menu links only for the chosen page)'),
         key('waiting', 'Unpublished changes'),
         key('orphan', 'Nothing links here'),
@@ -3018,7 +3027,11 @@
           textContent:
             'These come from the site’s Contentment configuration (contentment.config.js). Security, storage and sign-in stay in code, where changes are reviewed, so they cannot be loosened from the dashboard. Ask your developer to change them.',
         }),
-        el('dl', { className: 'facts' }, ...facts.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { textContent: v })])),
+        el(
+          'dl',
+          { className: 'facts code-facts' },
+          ...facts.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { textContent: v })]),
+        ),
       );
       const updated = saved.updatedAt
         ? `Last changed ${new Date(saved.updatedAt).toLocaleString()}${saved.by ? ` by ${saved.by}` : ''}.`
@@ -3694,6 +3707,33 @@
     return true;
   }
 
+  /** Publish now or at a set time. Resolves to undefined (now), a time, or null (cancelled). */
+  function askPublish(title) {
+    return modal(`Publish ${title}`, (done) => {
+      const later = input({ type: 'checkbox' });
+      const when = input({ type: 'datetime-local', ariaLabel: 'Publish at (your local time)', disabled: true });
+      const go = el('button', { type: 'button', className: 'primary', textContent: 'Publish now' });
+      const sync = () => {
+        when.disabled = !later.checked;
+        go.textContent = later.checked ? 'Schedule' : 'Publish now';
+        go.disabled = later.checked && !(new Date(when.value).getTime() > Date.now());
+      };
+      later.onchange = sync;
+      when.oninput = sync;
+      go.onclick = () => done(later.checked ? new Date(when.value).getTime() : undefined);
+      return [
+        el('p', { className: 'muted', textContent: 'Visitors see it as soon as it is published.' }),
+        el('div', { className: 'when' }, el('label', { className: 'choice' }, later, ' Publish later, at'), when),
+        el(
+          'div',
+          { className: 'row' },
+          button('Cancel', () => done(null)),
+          go,
+        ),
+      ];
+    });
+  }
+
   async function itemEditor(c, id) {
     const path = `/collections/${c.name}/items`;
     let item = id ? await api(`${path}/${id}`) : null;
@@ -3742,17 +3782,21 @@
     fact('Address', c.served ? shown?.path : item?.slug);
     if (item) fact('Your draft', item.mine ? 'Yes' : 'None yet');
     if (item?.updatedAt) fact('Saved', ago(item.updatedAt));
-    const publishButton = canPublish ? act('Publish', () => publish(), 'primary') : null;
-    const scheduleButton = canPublish
-      ? act('Schedule…', async () => {
-          const at = await askTime();
-          if (at) await publish(at);
-        })
+    // Publish… asks once: now, or later at a chosen time (as on the page's own editing bar).
+    const publishButton = canPublish
+      ? act(
+          'Publish…',
+          async () => {
+            const at = await askPublish(item ? titleOf(c, shown) : 'this new item');
+            if (at !== null) await publish(at);
+          },
+          'primary',
+        )
       : null;
     // Nothing to publish when the saved version is already live and nothing has been typed since.
     const syncPublish = () => {
       // Publish acts on your own draft (saving first); drafts others shared are published from Shared drafts.
-      if (publishButton) publishButton.disabled = scheduleButton.disabled = !!item && !item.mine && !unsavedChanges();
+      if (publishButton) publishButton.disabled = !!item && !item.mine && !unsavedChanges();
     };
     syncPublish();
     form.box.addEventListener('input', syncPublish);
@@ -3846,16 +3890,11 @@
               'div',
               { className: 'stack' },
               publishButton,
-              el(
-                'div',
-                { className: canPublish ? 'stack two' : 'stack' },
-                act('Save draft', async () => {
-                  await save();
-                  await redraw();
-                  toast('Draft saved.');
-                }),
-                scheduleButton,
-              ),
+              act('Save draft', async () => {
+                await save();
+                await redraw();
+                toast('Draft saved.');
+              }),
             ),
           ),
           side.length || danger.length
@@ -3978,12 +4017,7 @@
   const side = el(
     'nav',
     { className: 'side', ariaLabel: 'Dashboard' },
-    el(
-      'div',
-      { className: 'brand' },
-      logo(),
-      el('div', {}, el('strong', { textContent: siteName }), el('span', { textContent: 'Content dashboard' })),
-    ),
+    el('div', { className: 'brand' }, logo(), el('div', {}, el('strong', { textContent: siteName }))),
     el(
       'div',
       { className: 'groups' },

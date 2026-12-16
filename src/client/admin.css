@@ -1072,25 +1072,21 @@ main#app:not(.shell) h1 {
 .page-map .hint { margin: 0; padding: 8px 14px 0; font-size: 12px; }
 .legend > span { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); }
 .key { display: inline-block; }
-.key.out, .key.in, .key.both { position: relative; width: 18px; height: 3px; border-radius: 2px; background: var(--accent); }
+.key.out, .key.in { position: relative; width: 22px; height: 2px; border-radius: 2px; background: var(--accent); }
 .key.in { background: #c2410c; }
-.key.both { background: #7c3aed; }
-.key.out::after, .key.in::after { content: ''; position: absolute; right: -4px; top: -3.5px; border: 5px solid transparent; border-right: 0; border-left: 7px solid var(--accent); }
-.key.in::after { border-left-color: #c2410c; }
+/* A small chevron halfway along, as on the map. */
+.key.out::after, .key.in::after { content: ''; position: absolute; left: 7px; top: -3px; width: 5px; height: 5px; border: solid var(--accent); border-width: 2px 2px 0 0; transform: rotate(45deg); }
+.key.in::after { border-color: #c2410c; }
 .key.edge { width: 18px; height: 2px; background: #c9cfd8; }
 .key.waiting { width: 10px; height: 10px; border-radius: 50%; background: #e8892b; }
 .key.orphan { width: 12px; height: 12px; border-radius: 50%; border: 2px dashed var(--faint); box-sizing: border-box; }
 .map-box { position: relative; background-image: radial-gradient(#e6e9ee 1px, transparent 1px); background-size: 20px 20px; }
 .map { display: block; width: 100%; height: 600px; cursor: grab; touch-action: none; user-select: none; }
 .map.dragging { cursor: grabbing; }
-.map .edge { stroke: #d4d8df; stroke-width: 1.2; }
-.map .edge.lit { stroke: var(--accent); stroke-width: 2.4; }
-.map .edge.lit.in { stroke: #c2410c; }
-.map .edge.lit.both { stroke: #7c3aed; }
-.map .arrow-plain { fill: #c3c9d2; }
-.map .arrow-out { fill: var(--accent); }
-.map .arrow-in { fill: #c2410c; }
-.map .arrow-both { fill: #7c3aed; }
+.map .edge path { fill: none; stroke: #d4d8df; stroke-width: 1; stroke-linecap: round; }
+.map .edge.lit path { stroke: var(--accent); stroke-width: 1.8; }
+.map .edge.lit.in path { stroke: #c2410c; }
+.map .edge .head { stroke-width: 2; stroke-linejoin: round; }
 .map .dot { cursor: pointer; outline: none; }
 .map .dot circle:first-of-type { fill: #fff; stroke: var(--muted); stroke-width: 2; }
 .map .dot.near circle:first-of-type { stroke: var(--accent); }
@@ -1102,7 +1098,7 @@ main#app:not(.shell) h1 {
 .map .dot:focus-visible circle:first-of-type { stroke: var(--accent); stroke-width: 4; }
 .map .dot:hover circle:first-of-type { stroke-width: 3; }
 .map g { --k: 1; }
-.map line,
+.map path,
 .map circle { vector-effect: non-scaling-stroke; }
 .map .name { font: 600 calc(13px * var(--k)) Inter, system-ui, sans-serif; fill: var(--ink); paint-order: stroke; stroke: #fff; stroke-width: calc(4px * var(--k)); stroke-linejoin: round; pointer-events: none; }
 .map .name.small { font-size: calc(11.5px * var(--k)); font-weight: 500; fill: var(--ink-2); }
@@ -1272,8 +1268,8 @@ form.settings > .row { justify-content: flex-start; }
 .settings-pic { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .settings-pic img { width: 56px; height: 56px; object-fit: contain; border-radius: 10px; border: 1px solid var(--line); background: repeating-conic-gradient(#f1f3f6 0 25%, #fff 0 50%) 0 0 / 12px 12px; }
 .settings-pic > .hint { flex-basis: 100%; margin-top: 0; }
-dl.facts { display: grid; grid-template-columns: minmax(160px, 34%) 1fr; gap: 8px 16px; margin: 0; font-size: 14px; }
-dl.facts dt { color: var(--muted, #6b7280); }
-dl.facts dd { margin: 0; overflow-wrap: anywhere; }
-@media (max-width: 640px) { dl.facts { grid-template-columns: 1fr; } dl.facts dd { margin-bottom: 6px; } }
+/* Only the Settings screen's list of what the code sets: the item editor's .facts keep their own layout. */
+dl.facts.code-facts { grid-template-columns: minmax(160px, 34%) minmax(0, 1fr); gap: 8px 16px; margin: 0; font-size: 14px; }
+dl.facts.code-facts dd { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 640px) { dl.facts.code-facts { grid-template-columns: 1fr; } dl.facts.code-facts dd { margin-bottom: 6px; } }
 .settings-pic > .row { flex: 0 0 auto; margin: 0; }
