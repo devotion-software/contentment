@@ -40,12 +40,34 @@ CMS_PASSWORD sets the password for create-user; otherwise you are asked.
 Exit code 1 means a problem was found. Output never includes secrets.`;
 
 const argv = process.argv.slice(2);
-const flag = (name) => { const i = argv.indexOf(name); if (i < 0) return undefined; return argv.splice(i, i + 1 < argv.length && !argv[i + 1].startsWith('--') && !['--json', '--force', '--without-users'].includes(name) ? 2 : 1).slice(1)[0] ?? true; };
+const flag = (name) => {
+  const i = argv.indexOf(name);
+  if (i < 0) return undefined;
+  return (
+    argv
+      .splice(
+        i,
+        i + 1 < argv.length && !argv[i + 1].startsWith('-') && !['--json', '--force', '--without-users', '--help', '-h'].includes(name)
+          ? 2
+          : 1,
+      )
+      .slice(1)[0] ?? true
+  );
+};
 const asJson = !!flag('--json');
 const force = !!flag('--force');
 const withoutUsers = !!flag('--without-users');
 const configPath = flag('--config');
+const help = !!flag('--help') || !!flag('-h');
+if (configPath === true) {
+  console.error('--config needs a file, for example --config contentment.config.js');
+  process.exit(1);
+}
 const [command, ...rest] = argv;
+if (help || command === 'help') {
+  console.log(USAGE);
+  process.exit(0);
+}
 const print = (data) => console.log(JSON.stringify(data, null, 2));
 
 async function options() {
@@ -61,7 +83,10 @@ async function htmlFiles(paths) {
   const found = [];
   const walk = async (p) => {
     const entries = await readdir(p, { withFileTypes: true }).catch(() => null);
-    if (!entries) { if (['.html', '.htm'].includes(extname(p))) found.push(p); return; }
+    if (!entries) {
+      if (['.html', '.htm'].includes(extname(p))) found.push(p);
+      return;
+    }
     for (const e of entries) {
       if (['node_modules', '.git', 'cms-data'].includes(e.name)) continue;
       await walk(join(p, e.name));
@@ -71,7 +96,12 @@ async function htmlFiles(paths) {
   return found;
 }
 
-if (!['scan', 'describe', 'doctor', 'list', 'check-storage', 'create-user', 'reset-password', 'reset-2fa', 'export', 'import'].includes(command) || (['create-user', 'reset-password', 'reset-2fa', 'export', 'import'].includes(command) && !rest[0])) {
+if (
+  !['scan', 'describe', 'doctor', 'list', 'check-storage', 'create-user', 'reset-password', 'reset-2fa', 'export', 'import'].includes(
+    command,
+  ) ||
+  (['create-user', 'reset-password', 'reset-2fa', 'export', 'import'].includes(command) && !rest[0])
+) {
   console.log(USAGE);
   process.exit(command ? 1 : 0);
 }
@@ -81,57 +111,99 @@ try {
   if (command === 'scan') {
     const cfg = configPath ? await options() : {};
     const collections = configPath ? defineCollections(cfg.collections) : null;
-    const files = await Promise.all((await htmlFiles(rest.length ? rest : ['.'])).map(async (file) => ({ file, html: await readFile(file, 'utf8') })));
+    const files = await Promise.all(
+      (await htmlFiles(rest.length ? rest : ['.'])).map(async (file) => ({ file, html: await readFile(file, 'utf8') })),
+    );
     const result = scanHtml(files, collections);
     result.files = files.length;
     if (!files.length) result.problems.push({ level: 'warning', message: 'No .html files found in the given paths' });
     if (!configPath) result.note = 'No --config given, so collection and field names were not checked';
     if (asJson) print(result);
     else {
-      for (const p of result.problems) console.log(`${p.level.toUpperCase()} ${p.file ?? ''}${p.line ? ':' + p.line : ''} ${p.message}${p.fix ? `\n    fix: ${p.fix}` : ''}`);
-      console.log(`${files.length} file(s), ${result.keys.length} content key(s), ${result.problems.filter((p) => p.level === 'error').length} error(s), ${result.problems.filter((p) => p.level === 'warning').length} warning(s)`);
+      for (const p of result.problems)
+        console.log(
+          `${p.level.toUpperCase()} ${p.file ?? ''}${p.line ? ':' + p.line : ''} ${p.message}${p.fix ? `\n    fix: ${p.fix}` : ''}`,
+        );
+      console.log(
+        `${files.length} file(s), ${result.keys.length} content key(s), ${result.problems.filter((p) => p.level === 'error').length} error(s), ${result.problems.filter((p) => p.level === 'warning').length} warning(s)`,
+      );
     }
     process.exitCode = result.ok ? 0 : 1;
   } else if (command === 'describe') {
     const o = await options();
     const collections = defineCollections(o.collections);
     print({
-      storage: safeStorage(o.storage), basePath: o.basePath ?? '/cms', auth: o.auth ? 'host' : 'built-in',
+      storage: safeStorage(o.storage),
+      basePath: o.basePath ?? '/cms',
+      auth: o.auth ? 'host' : 'built-in',
       seo: o.seo ? { siteUrl: o.seo.siteUrl, siteName: o.seo.siteName, pages: o.seo.pages ?? ['/'] } : null,
-      collections: [...collections.values()].map((c) => ({ name: c.name, label: c.label, titleField: c.titleField, sort: c.sort, seo: c.seo ?? null, fields: fieldsOut(c.fields) })),
+      collections: [...collections.values()].map((c) => ({
+        name: c.name,
+        label: c.label,
+        titleField: c.titleField,
+        sort: c.sort,
+        seo: c.seo ?? null,
+        fields: fieldsOut(c.fields),
+      })),
     });
   } else {
     cms = createCMS(await options());
-    if (command === 'check-storage') { await cms.checkStorage(); console.log('Storage is working'); }
-    else if (command === 'export') {
+    if (command === 'check-storage') {
+      await cms.checkStorage();
+      console.log('Storage is working');
+    } else if (command === 'export') {
       const withUsers = !withoutUsers;
       const out = rest[0] === '-' ? process.stdout : createWriteStream(rest[0], { mode: 0o600 }); // accounts are in here: owner only
       let n = 0;
-      for await (const line of cms.exportBundle({ users: withUsers })) { if (!out.write(line + '\n')) await new Promise((r) => out.once('drain', r)); n++; }
+      for await (const line of cms.exportBundle({ users: withUsers })) {
+        if (!out.write(line + '\n')) await new Promise((r) => out.once('drain', r));
+        n++;
+      }
       if (out !== process.stdout) await new Promise((r) => out.end(r));
       console.error(`Exported ${n - 2} records${withUsers ? ' (including accounts: keep this file private)' : ''}`);
     } else if (command === 'import') {
       const lines = () => createInterface({ input: createReadStream(rest[0]), crlfDelay: Infinity });
       const result = await cms.importBundle(lines, { force });
       console.log(`Imported ${result.records} records. Checked completely before writing.`);
-    }
-    else if (command === 'list') print(await cms.entries());
+    } else if (command === 'list') print(await cms.entries());
     else if (command === 'doctor') {
       const o = await options();
       const report = { storage: safeStorage(o.storage), checks: [] };
       const check = async (name, fn) => {
-        try { report.checks.push({ name, ok: true, detail: await fn() }); }
-        catch (e) { report.checks.push({ name, ok: false, detail: e.message }); }
+        try {
+          report.checks.push({ name, ok: true, detail: await fn() });
+        } catch (e) {
+          report.checks.push({ name, ok: false, detail: e.message });
+        }
       };
-      await check('storage reachable and supports conditional writes', async () => { await cms.checkStorage(); });
+      await check('storage reachable and supports conditional writes', async () => {
+        await cms.checkStorage();
+      });
       await check('content entries', async () => `${(await cms.entries()).length} entries`);
-      if (!o.auth) await check('built-in users', async () => { const n = await cms.userCount(); if (!n) throw new Error('No users yet. Run: contentment create-user <email> admin'); return `${n} user(s)`; });
-      await check('secure cookies', async () => (o.secureCookies === false ? (() => { throw new Error('secureCookies is off: fine for local http, never for production'); })() : 'on'));
-      await check('pictures', async () => ((await cms.imagesEnabled()) ? 'sharp found: uploads checked, smaller sizes on demand' : 'sharp not installed (optional): pictures are served as uploaded. Run: npm install sharp'));
+      if (!o.auth)
+        await check('built-in users', async () => {
+          const n = await cms.userCount();
+          if (!n) throw new Error('No users yet. Run: contentment create-user <email> admin');
+          return `${n} user(s)`;
+        });
+      await check('secure cookies', async () =>
+        o.secureCookies === false
+          ? (() => {
+              throw new Error('secureCookies is off: fine for local http, never for production');
+            })()
+          : 'on',
+      );
+      await check('pictures', async () =>
+        (await cms.imagesEnabled())
+          ? 'sharp found: uploads checked, smaller sizes on demand'
+          : 'sharp not installed (optional): pictures are served as uploaded. Run: npm install sharp',
+      );
       if (o.seo) await check('seo.siteUrl is https', async () => o.seo.siteUrl);
       report.ok = report.checks.every((c) => c.ok);
       if (asJson) print(report);
-      else { for (const c of report.checks) console.log(`${c.ok ? 'ok  ' : 'FAIL'} ${c.name}${c.detail ? ': ' + c.detail : ''}`); }
+      else {
+        for (const c of report.checks) console.log(`${c.ok ? 'ok  ' : 'FAIL'} ${c.name}${c.detail ? ': ' + c.detail : ''}`);
+      }
       process.exitCode = report.ok ? 0 : 1;
     } else if (command === 'reset-2fa') {
       // No password needed: this only removes the second step, so the person can set it up again.
@@ -147,8 +219,13 @@ try {
         rl.close();
         console.log();
       }
-      if (command === 'reset-password') { await cms.setPassword(rest[0], password); console.log(`Password changed for ${rest[0]}`); }
-      else { await cms.createUser(rest[0], password, rest[1] ?? 'admin'); console.log(`Created ${rest[1] ?? 'admin'} ${rest[0]}`); }
+      if (command === 'reset-password') {
+        await cms.setPassword(rest[0], password);
+        console.log(`Password changed for ${rest[0]}`);
+      } else {
+        await cms.createUser(rest[0], password, rest[1] ?? 'admin');
+        console.log(`Created ${rest[1] ?? 'admin'} ${rest[0]}`);
+      }
     } else throw new Error(`Unknown command: ${command}`);
   }
 } catch (e) {

@@ -12,22 +12,50 @@ const OTHER = process.env.TEST_STORAGE && JSON.parse(process.env.TEST_STORAGE);
 
 function config(dir) {
   const id = dir.slice(-6);
-  return !OTHER ? { type: 'file', dir } : OTHER.type === 's3' ? { ...OTHER, prefix: `run/${id}` } : { ...OTHER, table: `a_${id}`, file: join(dir, 'cms.db') };
+  return !OTHER
+    ? { type: 'file', dir }
+    : OTHER.type === 's3'
+      ? { ...OTHER, prefix: `run/${id}` }
+      : { ...OTHER, table: `a_${id}`, file: join(dir, 'cms.db') };
 }
 async function setup(t, extra = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'contentment-'));
   const sent = [];
-  const make = () => createCMS({ storage: config(dir), origin: ORIGIN, mail: { send: async (m) => { sent.push(m); } }, ...extra });
+  const make = () =>
+    createCMS({
+      storage: config(dir),
+      origin: ORIGIN,
+      mail: {
+        send: async (m) => {
+          sent.push(m);
+        },
+      },
+      ...extra,
+    });
   const cms = make();
   const closers = [cms];
-  t.after(async () => { for (const c of closers) await c.close(); rmSync(dir, { recursive: true }); });
+  t.after(async () => {
+    for (const c of closers) await c.close();
+    rmSync(dir, { recursive: true });
+  });
   await cms.createUser('a@x.test', PASS, 'admin');
   const call = async (path, { method = 'POST', body, cookie, csrf, ip = '1.1.1.1', on = cms } = {}) => {
-    const res = await on.handle(new Request(ORIGIN + '/cms/api' + path, {
-      method, headers: { origin: ORIGIN, 'content-type': 'application/json', ...(cookie && { cookie }), ...(csrf && { 'x-csrf-token': csrf }) },
-      body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
-    }), { ip });
-    return { status: res.status, data: await res.json(), cookie: res.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ') };
+    const res = await on.handle(
+      new Request(ORIGIN + '/cms/api' + path, {
+        method,
+        headers: { origin: ORIGIN, 'content-type': 'application/json', ...(cookie && { cookie }), ...(csrf && { 'x-csrf-token': csrf }) },
+        body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
+      }),
+      { ip },
+    );
+    return {
+      status: res.status,
+      data: await res.json(),
+      cookie: res.headers
+        .getSetCookie()
+        .map((c) => c.split(';')[0])
+        .join('; '),
+    };
   };
   const signIn = async (email = 'a@x.test', password = PASS) => {
     const r = await call('/login', { body: { email, password } });
@@ -35,7 +63,17 @@ async function setup(t, extra = {}) {
     const me = await call('/me', { method: 'GET', cookie: r.cookie });
     return { ...r, csrf: me.data.csrf, me: me.data };
   };
-  return { cms, call, signIn, sent, make: () => { const c = make(); closers.push(c); return c; } };
+  return {
+    cms,
+    call,
+    signIn,
+    sent,
+    make: () => {
+      const c = make();
+      closers.push(c);
+      return c;
+    },
+  };
 }
 const step = () => Math.floor(Date.now() / 30000);
 
@@ -108,8 +146,17 @@ test('admin and command line can turn off two-step for a lost device', async (t)
 test('password reset by email', async (t) => {
   const { call, signIn, sent, cms } = await setup(t);
   const before = await signIn();
-  const same = [await call('/password/forgot', { body: { email: 'a@x.test' } }), await call('/password/forgot', { body: { email: 'nobody@x.test' }, ip: '2.2.2.2' })];
-  assert.deepEqual(same.map((r) => [r.status, r.data]), [[200, { ok: true }], [200, { ok: true }]]);
+  const same = [
+    await call('/password/forgot', { body: { email: 'a@x.test' } }),
+    await call('/password/forgot', { body: { email: 'nobody@x.test' }, ip: '2.2.2.2' }),
+  ];
+  assert.deepEqual(
+    same.map((r) => [r.status, r.data]),
+    [
+      [200, { ok: true }],
+      [200, { ok: true }],
+    ],
+  );
   assert.equal(sent.length, 1);
   assert.equal(sent[0].to, 'a@x.test');
   const token = /#reset=([\w-]+)/.exec(sent[0].text)[1];
@@ -137,6 +184,9 @@ test('attempt limits are shared between servers', async (t) => {
   const { call, make } = await setup(t);
   const other = make();
   const results = [];
-  for (let i = 0; i < 7; i++) results.push((await call('/login', { body: { email: 'a@x.test', password: 'wrong' }, ip: '9.9.9.9', on: i % 2 ? other : undefined })).status);
+  for (let i = 0; i < 7; i++)
+    results.push(
+      (await call('/login', { body: { email: 'a@x.test', password: 'wrong' }, ip: '9.9.9.9', on: i % 2 ? other : undefined })).status,
+    );
   assert.deepEqual(results, [401, 401, 401, 401, 401, 429, 429]);
 });

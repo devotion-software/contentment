@@ -2,7 +2,9 @@
 import sanitizeHtml from 'sanitize-html';
 import { HttpError, cleanValue, safeUrl } from './security.js';
 
-const fail = (m) => { throw new HttpError(400, m); };
+const fail = (m) => {
+  throw new HttpError(400, m);
+};
 const SIMPLE = ['text', 'rich', 'image', 'link', 'number', 'boolean', 'date', 'select'];
 const TYPES = [...SIMPLE, 'relation', 'list'];
 const QUERYABLE = ['text', 'number', 'boolean', 'date', 'select', 'relation'];
@@ -15,9 +17,16 @@ function parseField(field, spec, nested) {
   if (!/^[a-z]\w{0,39}$/.test(field) || RESERVED.includes(field)) throw new TypeError(`Invalid field name "${field}"`);
   if (!(nested ? SIMPLE : TYPES).includes(f.type)) throw new TypeError(`Unknown field type "${f.type}"${nested ? ' inside a list' : ''}`);
   if (f.type === 'select' && !f.options?.length) throw new TypeError(`Field "${field}" needs options`);
-  const out = { name: field, label: f.label ?? field[0].toUpperCase() + field.slice(1), type: f.type, required: !!f.required, options: f.options };
+  const out = {
+    name: field,
+    label: f.label ?? field[0].toUpperCase() + field.slice(1),
+    type: f.type,
+    required: !!f.required,
+    options: f.options,
+  };
   if (f.type === 'relation') {
-    if (!/^[a-z][a-z0-9_-]{0,39}$/.test(f.collection ?? '')) throw new TypeError(`Field "${field}" needs the name of the collection it points to`);
+    if (!/^[a-z][a-z0-9_-]{0,39}$/.test(f.collection ?? ''))
+      throw new TypeError(`Field "${field}" needs the name of the collection it points to`);
     Object.assign(out, { collection: f.collection, many: !!f.many });
   }
   if (f.type === 'list') {
@@ -39,10 +48,20 @@ export function defineCollections(config = {}) {
     if (!/^[a-z][a-z0-9_-]{0,39}$/.test(name)) throw new TypeError(`Invalid collection name "${name}"`);
     const fields = parseFields(c.fields, false, `Collection "${name}"`);
     const titleField = c.titleField ?? [...fields.values()].find((f) => f.type === 'text')?.name;
-    out.set(name, { name, label: c.label ?? name[0].toUpperCase() + name.slice(1), titleField, fields, sort: c.sort ?? '-createdAt', seo: c.seo, previewUrl: c.previewUrl });
+    out.set(name, {
+      name,
+      label: c.label ?? name[0].toUpperCase() + name.slice(1),
+      titleField,
+      fields,
+      sort: c.sort ?? '-createdAt',
+      seo: c.seo,
+      previewUrl: c.previewUrl,
+    });
   }
   for (const c of out.values()) {
-    for (const f of c.fields.values()) if (f.type === 'relation' && !out.has(f.collection)) throw new TypeError(`Field "${f.name}" points to unknown collection "${f.collection}"`);
+    for (const f of c.fields.values())
+      if (f.type === 'relation' && !out.has(f.collection))
+        throw new TypeError(`Field "${f.name}" points to unknown collection "${f.collection}"`);
   }
   return out;
 }
@@ -59,7 +78,8 @@ export function richPaths(collections, name, depth = 0) {
     for (const f of fields.values()) {
       if (f.type === 'rich') out.push(prefix + f.name);
       else if (f.type === 'list') walk(f.fields, `${prefix}${f.name}.`);
-      else if (f.type === 'relation' && depth === 0) for (const p of richPaths(collections, f.collection, 1)) out.push(`${prefix}${f.name}.${p}`);
+      else if (f.type === 'relation' && depth === 0)
+        for (const p of richPaths(collections, f.collection, 1)) out.push(`${prefix}${f.name}.${p}`);
     }
   };
   walk(c.fields, '');
@@ -78,14 +98,20 @@ function cleanField(f, v, opts) {
       const n = Number(v);
       return Number.isFinite(n) ? n : fail(`${f.label} must be a number`);
     }
-    case 'boolean': return v === true || v === 'true';
+    case 'boolean':
+      return v === true || v === 'true';
     case 'date':
       if (isEmpty(v)) return null;
       // Round-tripping rejects dates such as 31 February.
-      return typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v) && new Date(`${v}T00:00Z`).toJSON()?.startsWith(v) ? v : fail(`${f.label} must be a date`);
-    case 'select': return isEmpty(v) ? null : f.options.includes(v) ? v : fail(`${f.label} is not one of the options`);
-    case 'image': return cleanValue('image', v ?? { src: '' });
-    case 'link': return v ? cleanValue('link', v) : { href: safeUrl('', { links: true }), text: '' };
+      return typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v) && new Date(`${v}T00:00Z`).toJSON()?.startsWith(v)
+        ? v
+        : fail(`${f.label} must be a date`);
+    case 'select':
+      return isEmpty(v) ? null : f.options.includes(v) ? v : fail(`${f.label} is not one of the options`);
+    case 'image':
+      return cleanValue('image', v ?? { src: '' });
+    case 'link':
+      return v ? cleanValue('link', v) : { href: safeUrl('', { links: true }), text: '' };
     case 'relation': {
       if (f.many) {
         const list = isEmpty(v) ? [] : Array.isArray(v) ? v : fail(`${f.label} must be a list`);
@@ -102,7 +128,8 @@ function cleanField(f, v, opts) {
         return Object.fromEntries([...f.fields.values()].map((sub) => [sub.name, cleanField(sub, own(row, sub.name), opts)]));
       });
     }
-    default: return cleanValue(f.type, v ?? '', opts);
+    default:
+      return cleanValue(f.type, v ?? '', opts);
   }
 }
 
@@ -112,18 +139,29 @@ export const cleanItem = (collection, value, opts) => {
   return Object.fromEntries([...collection.fields.values()].map((f) => [f.name, cleanField(f, own(value, f.name), opts)]));
 };
 
-export const plainText = (html) => sanitizeHtml(html.replace(/<\/(p|div|li|h\d|tr)>|<br\s*\/?>/g, '$& '), { allowedTags: [], allowedAttributes: {} })
-  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+export const plainText = (html) =>
+  sanitizeHtml(html.replace(/<\/(p|div|li|h\d|tr)>|<br\s*\/?>/g, '$& '), { allowedTags: [], allowedAttributes: {} })
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, '&');
 
-const missing = (f, v) => v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length) || (f.type === 'image' && !v.src) || (f.type === 'link' && !v.href)
-  || (f.type === 'rich' && !plainText(v).trim() && !v.includes('<img'));
+const missing = (f, v) =>
+  v === null ||
+  v === undefined ||
+  v === '' ||
+  (Array.isArray(v) && !v.length) ||
+  (f.type === 'image' && !v.src) ||
+  (f.type === 'link' && !v.href) ||
+  (f.type === 'rich' && !plainText(v).trim() && !v.includes('<img'));
 
 export function checkRequired(collection, value) {
   for (const f of collection.fields.values()) {
     if (f.required && missing(f, value[f.name])) fail(`${f.label} is required before publishing`);
     if (f.type === 'list') {
       for (const row of value[f.name] ?? []) {
-        for (const sub of f.fields.values()) if (sub.required && missing(sub, row[sub.name])) fail(`${sub.label} is required in every ${f.label} entry`);
+        for (const sub of f.fields.values())
+          if (sub.required && missing(sub, row[sub.name])) fail(`${sub.label} is required in every ${f.label} entry`);
       }
     }
   }
@@ -134,14 +172,22 @@ export function relationIds(collection, value) {
   const out = [];
   for (const f of collection.fields.values()) {
     if (f.type !== 'relation') continue;
-    for (const id of f.many ? value[f.name] ?? [] : value[f.name] ? [value[f.name]] : []) out.push({ field: f, id });
+    for (const id of f.many ? (value[f.name] ?? []) : value[f.name] ? [value[f.name]] : []) out.push({ field: f, id });
   }
   return out;
 }
 
 export function slugify(text) {
-  return String(text ?? '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80).replace(/-+$/, '') || 'item';
+  return (
+    String(text ?? '')
+      .normalize('NFKD')
+      .replace(/[̀-ͯ]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 80)
+      .replace(/-+$/, '') || 'item'
+  );
 }
 
 const norm = (s) => String(s).trim().toLowerCase().slice(0, 191).trim();
@@ -155,7 +201,8 @@ const column = (type, v) => {
 /** What is searchable about an item. draft: use the draft, as for previews. Databases store this; files compute it on demand. */
 export function indexDoc(collection, row, now = Date.now(), { draft = false } = {}) {
   if (!row || row.deleted) return null;
-  const live = draft ? { value: row.draft, publishAt: row.createdAt }
+  const live = draft
+    ? { value: row.draft, publishAt: row.createdAt }
     : row.releases.filter((v) => v.publishAt <= now).sort((a, b) => b.publishAt - a.publishAt)[0];
   const future = row.releases.filter((v) => v.publishAt > now).map((v) => v.publishAt);
   const doc = { collection: collection.name, visible: !!live, nextAt: future.length ? Math.min(...future) : null, text: '', fields: {} };
@@ -187,14 +234,23 @@ export function parseQuery(collection, { where = {}, search = '', sort = collect
     const f = collection.fields.get(name);
     return f && QUERYABLE.includes(f.type) && !f.many ? f.type : fail(`Cannot filter or sort by "${name}"`);
   };
-  const int = (v, min, max) => (Number.isSafeInteger(Number(v)) && Number(v) >= min && Number(v) <= max ? Number(v) : fail('Invalid limit or offset'));
+  const int = (v, min, max) =>
+    Number.isSafeInteger(Number(v)) && Number(v) >= min && Number(v) <= max ? Number(v) : fail('Invalid limit or offset');
   const desc = String(sort).startsWith('-');
   const field = String(sort).replace(/^-/, '');
   typeOf(field);
   return {
     where: Object.entries(where).map(([name, raw]) => {
       const type = typeOf(name);
-      const v = type === 'number' ? Number(raw) : type === 'boolean' ? raw === true || raw === 'true' : raw;
+      // Number('') and Number(' ') are 0: a blank value must not quietly match zero.
+      const v =
+        type === 'number'
+          ? typeof raw === 'string' && !raw.trim()
+            ? NaN
+            : Number(raw)
+          : type === 'boolean'
+            ? raw === true || raw === 'true'
+            : raw;
       if (type === 'number' && !Number.isFinite(v)) fail(`${name} must be a number`);
       return { field: name, ...(column(type, v) ?? fail(`Empty filter for "${name}"`)) };
     }),
@@ -209,11 +265,18 @@ const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** The same rules the SQL index applies: exact filters, substring search, empty values last. */
 export function queryInMemory(docs, q) {
-  const hits = docs.filter(({ doc }) => doc?.visible
-    && q.where.every((w) => { const c = doc.fields[w.field]; return c && c.s === w.s && c.n === w.n; })
-    && (!q.search || doc.text.includes(q.search)));
+  const hits = docs.filter(
+    ({ doc }) =>
+      doc?.visible &&
+      q.where.every((w) => {
+        const c = doc.fields[w.field];
+        return c && c.s === w.s && c.n === w.n;
+      }) &&
+      (!q.search || doc.text.includes(q.search)),
+  );
   hits.sort((a, b) => {
-    const x = a.doc.fields[q.sort.field], y = b.doc.fields[q.sort.field];
+    const x = a.doc.fields[q.sort.field],
+      y = b.doc.fields[q.sort.field];
     if (!x !== !y) return x ? -1 : 1;
     const order = x ? compare(x.n ?? x.s, y.n ?? y.s) * (q.sort.desc ? -1 : 1) : 0;
     return order || compare(a.key, b.key);

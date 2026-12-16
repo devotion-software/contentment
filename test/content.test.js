@@ -12,8 +12,11 @@ const COLLECTIONS = {
   tags: { fields: { label: 'text' } },
   posts: {
     fields: {
-      title: { type: 'text', required: true }, author: { type: 'relation', collection: 'authors' }, tags: { type: 'relation', collection: 'tags', many: true },
-      steps: { type: 'list', max: 3, fields: { heading: { type: 'text', required: true }, text: 'rich', photo: 'image' } }, body: 'rich',
+      title: { type: 'text', required: true },
+      author: { type: 'relation', collection: 'authors' },
+      tags: { type: 'relation', collection: 'tags', many: true },
+      steps: { type: 'list', max: 3, fields: { heading: { type: 'text', required: true }, text: 'rich', photo: 'image' } },
+      body: 'rich',
     },
     seo: { url: '/post/{slug}' },
   },
@@ -22,13 +25,33 @@ const COLLECTIONS = {
 async function setup(t, extra = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'contentment-'));
   const id = dir.slice(-6);
-  const storage = !OTHER ? { type: 'file', dir } : OTHER.type === 's3' ? { ...OTHER, prefix: `run/${id}` } : { ...OTHER, table: `c_${id}`, file: join(dir, 'cms.db') };
+  const storage = !OTHER
+    ? { type: 'file', dir }
+    : OTHER.type === 's3'
+      ? { ...OTHER, prefix: `run/${id}` }
+      : { ...OTHER, table: `c_${id}`, file: join(dir, 'cms.db') };
   let role = 'publisher';
-  const cms = createCMS({ storage, cacheMs: 0, collections: COLLECTIONS, seo: { siteUrl: ORIGIN }, auth: { getUser: () => (role ? { id: 1, email: 'p@x.test', role } : null) }, ...extra });
-  t.after(async () => { await cms.close(); rmSync(dir, { recursive: true }); });
+  const cms = createCMS({
+    storage,
+    cacheMs: 0,
+    collections: COLLECTIONS,
+    seo: { siteUrl: ORIGIN },
+    auth: { getUser: () => (role ? { id: 1, email: 'p@x.test', role } : null) },
+    ...extra,
+  });
+  t.after(async () => {
+    await cms.close();
+    rmSync(dir, { recursive: true });
+  });
   const call = async (path, method = 'GET', body) => {
     const me = method === 'GET' ? {} : await (await cms.handle(new Request(`${ORIGIN}/cms/api/me`))).json();
-    const res = await cms.handle(new Request(`${ORIGIN}/cms/api${path}`, { method, body: body && JSON.stringify(body), headers: { origin: ORIGIN, 'content-type': 'application/json', 'x-csrf-token': me.csrf ?? '' } }));
+    const res = await cms.handle(
+      new Request(`${ORIGIN}/cms/api${path}`, {
+        method,
+        body: body && JSON.stringify(body),
+        headers: { origin: ORIGIN, 'content-type': 'application/json', 'x-csrf-token': me.csrf ?? '' },
+      }),
+    );
     return { status: res.status, data: await res.json() };
   };
   const add = async (c, value, publish = true) => {
@@ -37,20 +60,41 @@ async function setup(t, extra = {}) {
     if (publish) assert.equal((await call(`/collections/${c}/items/${made.data.id}/publish`, 'POST', { rev: made.data.rev })).status, 200);
     return made.data;
   };
-  return { cms, call, add, as: (r) => { role = r; } };
+  return {
+    cms,
+    call,
+    add,
+    as: (r) => {
+      role = r;
+    },
+  };
 }
 
 test('repeatable blocks are cleaned and checked', async (t) => {
   const { cms, call, add } = await setup(t);
-  const post = await add('posts', { title: 'Recipe', steps: [{ heading: 'Mix', text: '<p onclick=x>flour</p><script>1</script>', photo: { src: 'javascript:x' } }] }, false).catch((e) => e);
+  const post = await add(
+    'posts',
+    { title: 'Recipe', steps: [{ heading: 'Mix', text: '<p onclick=x>flour</p><script>1</script>', photo: { src: 'javascript:x' } }] },
+    false,
+  ).catch((e) => e);
   assert.ok(post instanceof Error); // unsafe image address refused
-  const ok = await add('posts', { title: 'Recipe', steps: [{ heading: 'Mix', text: '<p onclick=x>flour</p><script>1</script>', extra: 1 }, { heading: 'Bake' }] });
+  const ok = await add('posts', {
+    title: 'Recipe',
+    steps: [{ heading: 'Mix', text: '<p onclick=x>flour</p><script>1</script>', extra: 1 }, { heading: 'Bake' }],
+  });
   assert.deepEqual(Object.keys(ok.value.steps[0]).sort(), ['heading', 'photo', 'text']);
   assert.doesNotMatch(ok.value.steps[0].text, /script|onclick/);
-  assert.equal((await call('/collections/posts/items', 'POST', { value: { title: 'x', steps: [1, 2, 3, 4].map((n) => ({ heading: String(n) })) } })).status, 400);
+  assert.equal(
+    (await call('/collections/posts/items', 'POST', { value: { title: 'x', steps: [1, 2, 3, 4].map((n) => ({ heading: String(n) })) } }))
+      .status,
+    400,
+  );
   assert.equal((await call('/collections/posts/items', 'POST', { value: { title: 'x', steps: 'nope' } })).status, 400);
   const blank = await call('/collections/posts/items', 'POST', { value: { title: 'x', steps: [{ heading: '' }] } });
-  assert.match((await call(`/collections/posts/items/${blank.data.id}/publish`, 'POST', { rev: 1 })).data.error, /Heading is required in every Steps/);
+  assert.match(
+    (await call(`/collections/posts/items/${blank.data.id}/publish`, 'POST', { rev: 1 })).data.error,
+    /Heading is required in every Steps/,
+  );
   assert.equal((await cms.find('posts')).items[0].steps.length, 2);
   assert.equal((await cms.find('posts', { search: 'flour' })).total, 1);
 });
@@ -59,7 +103,8 @@ test('relations: checked, expanded, filtered', async (t) => {
   const { cms, call, add } = await setup(t);
   const ann = await add('authors', { name: 'Ann' });
   const draftAuthor = await add('authors', { name: 'Draft Dan' }, false);
-  const t1 = await add('tags', { label: 'bread' }), t2 = await add('tags', { label: 'cake' });
+  const t1 = await add('tags', { label: 'bread' }),
+    t2 = await add('tags', { label: 'cake' });
   assert.equal((await call('/collections/posts/items', 'POST', { value: { title: 'x', author: 'not-an-id' } })).status, 400);
   const ghost = await call('/collections/posts/items', 'POST', { value: { title: 'x', author: 'a'.repeat(24) } });
   assert.match((await call(`/collections/posts/items/${ghost.data.id}/publish`, 'POST', { rev: 1 })).data.error, /no longer exists/);
@@ -70,7 +115,10 @@ test('relations: checked, expanded, filtered', async (t) => {
   const plain = (await cms.find('posts', { where: { author: ann.id } })).items;
   assert.deepEqual([plain.length, plain[0].author], [1, ann.id]);
   const full = (await cms.find('posts', { expand: 'author,tags', sort: 'title' })).items;
-  assert.deepEqual(full.map((p) => p.author?.name ?? null), ['Ann', null, null]);
+  assert.deepEqual(
+    full.map((p) => p.author?.name ?? null),
+    ['Ann', null, null],
+  );
   assert.deepEqual(full[0].tags.map((x) => x.label).sort(), ['bread', 'cake']);
   assert.equal(full[0].author.createdAt > 0 && full[0].author.draft === undefined, true);
   assert.equal((await cms.findBySlug('posts', p1.slug, { expand: 'author' })).author.name, 'Ann');
@@ -80,8 +128,10 @@ test('relations: checked, expanded, filtered', async (t) => {
 });
 
 test('richer text is kept; embeds only when switched on, and only from known players', async (t) => {
-  const html = '<figure><img src="https://x.test/a.png" alt="a"><figcaption>Cap</figcaption></figure><table><tr><th colspan="2">H</th></tr><tr><td>1</td><td>2</td></tr></table><p style="text-align:center;position:fixed">c</p><hr>';
-  const embeds = '<iframe src="https://www.youtube-nocookie.com/embed/abc" width="560"></iframe><iframe src="https://evil.test/x"></iframe><iframe src="//www.youtube.com/embed/x"></iframe><iframe src="javascript:alert(1)"></iframe>';
+  const html =
+    '<figure><img src="https://x.test/a.png" alt="a"><figcaption>Cap</figcaption></figure><table><tr><th colspan="2">H</th></tr><tr><td>1</td><td>2</td></tr></table><p style="text-align:center;position:fixed">c</p><hr>';
+  const embeds =
+    '<iframe src="https://www.youtube-nocookie.com/embed/abc" width="560"></iframe><iframe src="https://evil.test/x"></iframe><iframe src="//www.youtube.com/embed/x"></iframe><iframe src="javascript:alert(1)"></iframe>';
   const off = await setup(t);
   const a = (await off.call('/entries/r', 'PUT', { type: 'rich', value: html + embeds, rev: 0 })).data.value;
   assert.match(a, /<figure><img[^>]*><figcaption>Cap<\/figcaption><\/figure>/);
@@ -101,10 +151,18 @@ test('richer text is kept; embeds only when switched on, and only from known pla
 test('preview links show drafts to people without accounts', async (t) => {
   const { cms, call, add, as } = await setup(t);
   const post = await add('posts', { title: 'Live title' });
-  await call(`/collections/posts/items/${post.id}`, 'PUT', { value: { title: 'Draft title' }, rev: post.rev + 1 }).then(async (r) => r.status === 200 || call(`/collections/posts/items/${post.id}`, 'PUT', { value: { title: 'Draft title' }, rev: (await call(`/collections/posts/items/${post.id}`)).data.rev }));
+  await call(`/collections/posts/items/${post.id}`, 'PUT', { value: { title: 'Draft title' }, rev: post.rev + 1 }).then(
+    async (r) =>
+      r.status === 200 ||
+      call(`/collections/posts/items/${post.id}`, 'PUT', {
+        value: { title: 'Draft title' },
+        rev: (await call(`/collections/posts/items/${post.id}`)).data.rev,
+      }),
+  );
   await add('posts', { title: 'Unpublished idea' }, false);
   await call('/entries/home', 'PUT', { type: 'text', value: 'Draft home', rev: 0 });
-  const PAGE = '<head><title>T</title></head><body><h1 data-cms="home">x</h1><ul data-cms-collection="posts" data-cms-sort="title"><template><li data-field="title"></li></template></ul></body>';
+  const PAGE =
+    '<head><title>T</title></head><body><h1 data-cms="home">x</h1><ul data-cms-collection="posts" data-cms-sort="title"><template><li data-field="title"></li></template></ul></body>';
 
   as('read-only-nobody');
   as(null);
@@ -138,8 +196,9 @@ test('preview links show drafts to people without accounts', async (t) => {
 test('templates reach into related items and repeatable blocks', async () => {
   const { renderHtml } = await import('../src/render.js');
   const item = { title: 'Hi', author: { name: 'Ann <b>' }, blocks: [{ heading: 'One' }, { heading: 'Two' }], __proto__: null };
-  const html = '<div data-cms-item="posts"><h1 data-field="title"></h1><p data-field="author.name"></p><i data-field="author.__proto__.x"></i>'
-    + '<ul data-field="blocks"><template><li data-field="heading"></li></template></ul></div>';
+  const html =
+    '<div data-cms-item="posts"><h1 data-field="title"></h1><p data-field="author.name"></p><i data-field="author.__proto__.x"></i>' +
+    '<ul data-field="blocks"><template><li data-field="heading"></li></template></ul></div>';
   const out = await renderHtml(html, { content: {}, item: async () => item, listItems: async () => [], locale: 'en' }, {});
   assert.match(out, /<p data-field="author.name">Ann &lt;b&gt;<\/p>/);
   assert.match(out, /<li data-field="heading">One<\/li><li data-field="heading">Two<\/li>/);
@@ -151,12 +210,18 @@ test('a text field is never shown as HTML, even when a template marks it rich', 
   const { cms, add } = await setup(t);
   const evil = '<img src=x onerror=alert(1)>';
   const author = await add('authors', { name: evil, bio: '<p><b>Real bio</b></p>' });
-  await add('posts', { title: evil, body: '<p><em>Body</em></p>', author: author.id, steps: [{ heading: evil, text: '<p><i>Step</i></p>' }] });
-  const page = '<div data-cms-collection="posts" data-cms-expand="author"><template><article>'
-    + '<h1 data-field="title" data-field-type="rich"></h1><div data-field="body" data-field-type="rich"></div>'
-    + '<p data-field="author.name" data-field-type="rich"></p><p data-field="author.bio" data-field-type="rich"></p>'
-    + '<ol data-field="steps"><template><li><b data-field="heading" data-field-type="rich"></b><span data-field="text" data-field-type="rich"></span></li></template></ol>'
-    + '</article></template></div>';
+  await add('posts', {
+    title: evil,
+    body: '<p><em>Body</em></p>',
+    author: author.id,
+    steps: [{ heading: evil, text: '<p><i>Step</i></p>' }],
+  });
+  const page =
+    '<div data-cms-collection="posts" data-cms-expand="author"><template><article>' +
+    '<h1 data-field="title" data-field-type="rich"></h1><div data-field="body" data-field-type="rich"></div>' +
+    '<p data-field="author.name" data-field-type="rich"></p><p data-field="author.bio" data-field-type="rich"></p>' +
+    '<ol data-field="steps"><template><li><b data-field="heading" data-field-type="rich"></b><span data-field="text" data-field-type="rich"></span></li></template></ol>' +
+    '</article></template></div>';
   const { html } = await cms.renderPage(page, { url: '/' });
   assert.doesNotMatch(html, /<img/);
   assert.equal((html.match(/&lt;img src=x onerror=alert\(1\)&gt;/g) ?? []).length, 3);
@@ -175,14 +240,52 @@ test('values never land unescaped in raw-text elements, and head tags go in the 
   const evil = { type: 'text', value: '</iframe><b id=x>live</b>' };
   for (const tag of ['iframe', 'xmp', 'noembed', 'noframes', 'plaintext', 'noscript']) {
     const html = `<${tag} data-cms="k">fallback</${tag}><div data-cms-item="posts"><${tag} data-field="title">f</${tag}></div>`;
-    const out = await renderHtml(html, { content: { k: evil }, item: async () => ({ title: evil.value }), listItems: async () => [], locale: 'en' }, {});
+    const out = await renderHtml(
+      html,
+      { content: { k: evil }, item: async () => ({ title: evil.value }), listItems: async () => [], locale: 'en' },
+      {},
+    );
     assert.doesNotMatch(out, /<b id=x>/, tag);
     const problems = scanHtml([{ file: 'a.html', html }], null).problems ?? scanHtml([{ file: 'a.html', html }], null);
     assert.ok(JSON.stringify(problems).includes(`data-cms on <${tag}>`), tag);
   }
   // Lower-casing İ makes it longer: the meta tags must still go just before </head>.
   const page = '<html><head><title>İİİİ</title></head><body></body></html>';
-  const out = await renderHtml(page, { content: {}, item: async () => null, listItems: async () => [], locale: 'en' }, { title: 'T', description: 'D' });
+  const out = await renderHtml(
+    page,
+    { content: {}, item: async () => null, listItems: async () => [], locale: 'en' },
+    { title: 'T', description: 'D' },
+  );
   assert.match(out, /<meta[^>]*>\n<\/head>/);
   assert.doesNotMatch(out, /<\/he<|<\/hea</);
+});
+
+test('renderPage edge cases: implicitly closed tags, <title data-cms>, structured data, odd fields', async () => {
+  const { renderHtml } = await import('../src/render.js');
+  const d = {
+    content: { a: { type: 'text', value: 'A!' }, t: { type: 'text', value: 'T!' } },
+    item: async () => ({ title: 'x', author: { id: '1', name: 'Ann' } }),
+    listItems: async () => [],
+    locale: 'en',
+  };
+  assert.equal(await renderHtml('<div><p data-cms="a">x<p>y</div>', d, {}), '<div><p data-cms="a">A!</p><p>y</div>');
+  assert.equal(await renderHtml('<ul><li data-cms="a">x<li>y</ul>', d, {}), '<ul><li data-cms="a">A!</li><li>y</ul>');
+  const titled = await renderHtml('<html><head><title data-cms="t">old</title></head><body></body></html>', d, { title: 'SEO' });
+  assert.match(titled, /<title data-cms="t">T!<\/title><meta property="og:title"/);
+  assert.equal(titled.match(/<title/g).length, 1);
+  const ld = await renderHtml(
+    '<html><head><script type="application/ld+json">{"@type":"BlogPosting"}</script><script type="application/ld+json">{"@type":"Organization"}</script></head><body></body></html>',
+    d,
+    { jsonld: [{ '@type': 'BlogPosting', headline: 'h' }] },
+  );
+  assert.equal(ld.match(/BlogPosting/g).length, 1);
+  assert.match(ld, /"headline":"h"/);
+  assert.match(ld, /Organization/, 'other structured data is kept');
+  const odd = await renderHtml(
+    '<div data-cms-item="posts"><a data-cms-href="/x/{constructor}/{title}"></a><span data-field="author"></span></div>',
+    d,
+    {},
+  );
+  assert.match(odd, /href="\/x\/\/x"/);
+  assert.match(odd, /<span data-field="author"><\/span>/);
 });

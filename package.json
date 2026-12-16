@@ -26,7 +26,10 @@
   },
   "scripts": {
     "test": "node --test",
-    "example": "node example/server.js"
+    "example": "node example/server.js",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "check": "prettier --check . && eslint ."
   },
   "license": "UNLICENSED",
   "dependencies": {
@@ -59,9 +62,13 @@
     "node": ">=22"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
     "mariadb": "^3.5.5",
     "pg": "^8.23.1",
+    "prettier": "^3.10.3",
     "sharp": "^0.35.6"
   },
   "peerDependencies": {

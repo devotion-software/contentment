@@ -126,6 +126,8 @@ web server proxy `/cms/` to it.
 <script src="/cms/client.js" defer></script>
 ```
 
+The script finds the CMS from its own address. If you load it as a module or from another script, add `data-cms-base="/cms"` to `<html>` (or the script tag) when `basePath` is not `/cms`.
+
 Types: `text`, `rich`, `image`, `link`. Images and links are detected from the tag.
 The HTML you write is the fallback until something is published. A key keeps the type it
 was first saved with. The same key on several pages shares one value.

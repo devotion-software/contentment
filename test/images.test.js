@@ -12,18 +12,30 @@ const OTHER = process.env.TEST_STORAGE && JSON.parse(process.env.TEST_STORAGE);
 async function setup(t, images) {
   const dir = mkdtempSync(join(tmpdir(), 'contentment-'));
   const id = dir.slice(-6);
-  const storage = !OTHER ? { type: 'file', dir } : OTHER.type === 's3' ? { ...OTHER, prefix: `run/${id}` } : { ...OTHER, table: `i_${id}`, file: join(dir, 'cms.db') };
+  const storage = !OTHER
+    ? { type: 'file', dir }
+    : OTHER.type === 's3'
+      ? { ...OTHER, prefix: `run/${id}` }
+      : { ...OTHER, table: `i_${id}`, file: join(dir, 'cms.db') };
   const cms = createCMS({ storage, cacheMs: 0, images, auth: { getUser: () => ({ id: 1, email: 'p@x.test', role: 'publisher' }) } });
-  t.after(async () => { await cms.close(); rmSync(dir, { recursive: true }); });
+  t.after(async () => {
+    await cms.close();
+    rmSync(dir, { recursive: true });
+  });
   const { csrf } = await (await cms.handle(new Request(`${ORIGIN}/cms/api/me`))).json();
   const upload = async (body, name = 'p.png') => {
-    const res = await cms.handle(new Request(`${ORIGIN}/cms/api/media?name=${name}`, { method: 'POST', body, headers: { origin: ORIGIN, 'x-csrf-token': csrf } }));
+    const res = await cms.handle(
+      new Request(`${ORIGIN}/cms/api/media?name=${name}`, { method: 'POST', body, headers: { origin: ORIGIN, 'x-csrf-token': csrf } }),
+    );
     return { status: res.status, data: await res.json() };
   };
   const get = async (url) => cms.handle(new Request(ORIGIN + url));
   return { cms, upload, get, csrf };
 }
-const picture = (w, h, fmt = 'png', extra = {}) => sharp({ create: { width: w, height: h, channels: 3, background: '#c33' } })[fmt]().withMetadata(extra).toBuffer();
+const picture = (w, h, fmt = 'png', extra = {}) => {
+  const image = sharp({ create: { width: w, height: h, channels: 3, background: '#c33' } });
+  return image[fmt]().withMetadata(extra).toBuffer();
+};
 
 test('uploads are checked, sized on demand and cleaned', async (t) => {
   const { cms, upload, get } = await setup(t);
@@ -35,7 +47,10 @@ test('uploads are checked, sized on demand and cleaned', async (t) => {
   const meta = await sharp(Buffer.from(await small.arrayBuffer())).metadata();
   assert.equal(meta.width, 640);
   assert.equal((await get(`${big.url}?w=640`)).headers.get('content-type'), 'image/webp'); // the saved copy
-  for (const w of ['641', '5000', '0', '-1', 'abc', '1920']) { const r = await get(`${big.url}?w=${w}`); assert.equal(r.headers.get('content-type'), 'image/png', w + ' ' + r.status + ' ' + (await r.clone().text()).slice(0, 80)); }
+  for (const w of ['641', '5000', '0', '-1', 'abc', '1920']) {
+    const r = await get(`${big.url}?w=${w}`);
+    assert.equal(r.headers.get('content-type'), 'image/png', w + ' ' + r.status + ' ' + (await r.clone().text()).slice(0, 80));
+  }
   const orig = await sharp(Buffer.from(await (await get(big.url)).arrayBuffer())).metadata();
   assert.equal(orig.width, 1200);
 
@@ -46,18 +61,34 @@ test('uploads are checked, sized on demand and cleaned', async (t) => {
 
   const broken = Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), Buffer.alloc(40)]);
   assert.match((await upload(broken)).data.error, /could not be read/);
-  const gif = await sharp({ create: { width: 10, height: 10, channels: 3, background: '#000' } }).gif().toBuffer();
+  const gif = await sharp({ create: { width: 10, height: 10, channels: 3, background: '#000' } })
+    .gif()
+    .toBuffer();
   const g = (await upload(gif, 'a.gif')).data;
   assert.equal((await get(`${g.url}?w=320`)).headers.get('content-type'), 'image/gif');
-  const bomb = await sharp({ create: { width: 8000, height: 8000, channels: 3, background: '#fff' } }).png({ compressionLevel: 9 }).toBuffer();
+  const bomb = await sharp({ create: { width: 8000, height: 8000, channels: 3, background: '#fff' } })
+    .png({ compressionLevel: 9 })
+    .toBuffer();
   assert.match((await upload(bomb)).data.error ?? '', /too large/);
 });
 
 test('pages get srcset for our own pictures', async (t) => {
   const { cms, upload, csrf } = await setup(t);
   const pic = (await upload(await picture(1200, 800))).data;
-  const put = await cms.handle(new Request(`${ORIGIN}/cms/api/entries/hero`, { method: 'PUT', body: JSON.stringify({ type: 'image', value: { src: pic.url, alt: 'x' }, rev: 0 }), headers: { origin: ORIGIN, 'x-csrf-token': csrf, 'content-type': 'application/json' } }));
-  await cms.handle(new Request(`${ORIGIN}/cms/api/entries/hero/publish`, { method: 'POST', body: '{"rev":1}', headers: { origin: ORIGIN, 'x-csrf-token': csrf, 'content-type': 'application/json' } }));
+  const put = await cms.handle(
+    new Request(`${ORIGIN}/cms/api/entries/hero`, {
+      method: 'PUT',
+      body: JSON.stringify({ type: 'image', value: { src: pic.url, alt: 'x' }, rev: 0 }),
+      headers: { origin: ORIGIN, 'x-csrf-token': csrf, 'content-type': 'application/json' },
+    }),
+  );
+  await cms.handle(
+    new Request(`${ORIGIN}/cms/api/entries/hero/publish`, {
+      method: 'POST',
+      body: '{"rev":1}',
+      headers: { origin: ORIGIN, 'x-csrf-token': csrf, 'content-type': 'application/json' },
+    }),
+  );
   assert.equal(put.status, 200);
   const { html } = await cms.renderPage('<img data-cms="hero" src="/x.png">', { url: '/' });
   assert.match(html, /srcset="[^"]*\.png\?w=320 320w, [^"]*\?w=640 640w/);

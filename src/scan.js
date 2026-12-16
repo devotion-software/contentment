@@ -24,25 +24,69 @@ export function scanHtml(files, collections = null) {
     const all = tags(doc);
     const scripts = all.filter((n) => n.name === 'script' && /(^|\/)client\.js(\?|$)/.test(attr(n, 'src') ?? ''));
     const uses = all.some((n) => ['data-cms', 'data-cms-collection', 'data-cms-item'].some((a) => has(n, a)));
-    if (uses && !scripts.length) report('warning', file, html, null, 'No <script src=".../client.js"> found, so editing and client-side filling will not work', 'Add <script src="/cms/client.js" defer></script> before </body>');
+    if (uses && !scripts.length)
+      report(
+        'warning',
+        file,
+        html,
+        null,
+        'No <script src=".../client.js"> found, so editing and client-side filling will not work',
+        'Add <script src="/cms/client.js" defer></script> before </body>',
+      );
 
     for (const n of all) {
       if (has(n, 'data-cms')) {
         const key = attr(n, 'data-cms');
         const declared = attr(n, 'data-cms-type');
-        if (!KEY.test(key)) report('error', file, html, n, `Invalid data-cms key "${key}"`, 'Use letters, digits and . _ : - only, starting with a letter or digit, max 128');
-        else if (key === 'seo-default' || key.startsWith('seo:')) report('error', file, html, n, `Key "${key}" is reserved for SEO settings`, 'Pick a key that does not start with "seo"');
-        if (declared && !TYPES.includes(declared)) report('error', file, html, n, `Unknown data-cms-type "${declared}"`, `Use one of: ${TYPES.join(', ')}`);
+        if (!KEY.test(key))
+          report(
+            'error',
+            file,
+            html,
+            n,
+            `Invalid data-cms key "${key}"`,
+            'Use letters, digits and . _ : - only, starting with a letter or digit, max 128',
+          );
+        else if (key === 'seo-default' || key.startsWith('seo:'))
+          report('error', file, html, n, `Key "${key}" is reserved for SEO settings`, 'Pick a key that does not start with "seo"');
+        if (declared && !TYPES.includes(declared))
+          report('error', file, html, n, `Unknown data-cms-type "${declared}"`, `Use one of: ${TYPES.join(', ')}`);
         const type = TYPES.includes(declared) ? declared : inferred(n);
-        if (UNSAFE.has(n.name)) report('error', file, html, n, `data-cms on <${n.name}> is ignored: text in it is not escaped`, 'Put data-cms on an ordinary element such as <p> or <span>');
+        if (UNSAFE.has(n.name))
+          report(
+            'error',
+            file,
+            html,
+            n,
+            `data-cms on <${n.name}> is ignored: text in it is not escaped`,
+            'Put data-cms on an ordinary element such as <p> or <span>',
+          );
         if (type === 'image' && n.name !== 'img') report('error', file, html, n, 'Type image needs an <img> element');
         if (type === 'link' && n.name !== 'a') report('error', file, html, n, 'Type link needs an <a> element');
-        if (type === 'text' && n.children.some((c) => c.type === 'tag')) report('warning', file, html, n, `"${key}" is plain text but contains markup, which editing would flatten`, 'Add data-cms-type="rich" or move the markup outside');
-        if (findAll((c) => c !== n && has(c, 'data-cms'), n.children).length) report('error', file, html, n, `"${key}" contains another data-cms element`, 'Keep content elements separate, not nested');
+        if (type === 'text' && n.children.some((c) => c.type === 'tag'))
+          report(
+            'warning',
+            file,
+            html,
+            n,
+            `"${key}" is plain text but contains markup, which editing would flatten`,
+            'Add data-cms-type="rich" or move the markup outside',
+          );
+        if (findAll((c) => c !== n && has(c, 'data-cms'), n.children).length)
+          report('error', file, html, n, `"${key}" contains another data-cms element`, 'Keep content elements separate, not nested');
         if (KEY.test(key)) {
           const seen = keys.get(key);
-          if (seen && seen.type !== type) report('error', file, html, n, `Key "${key}" is used as ${type} here but ${seen.type} in ${[...seen.files][0]}`, 'A key keeps one type; use different keys');
-          if (seen) seen.files.add(file); else keys.set(key, { type, files: new Set([file]) });
+          if (seen && seen.type !== type)
+            report(
+              'error',
+              file,
+              html,
+              n,
+              `Key "${key}" is used as ${type} here but ${seen.type} in ${[...seen.files][0]}`,
+              'A key keeps one type; use different keys',
+            );
+          if (seen) seen.files.add(file);
+          else keys.set(key, { type, files: new Set([file]) });
         }
       }
 
@@ -56,24 +100,61 @@ export function scanHtml(files, collections = null) {
             const [head, ...rest] = path;
             const def = fields.get(head);
             const builtIn = !owner && ['slug', 'id', 'createdAt', 'publishedAt'].includes(head);
-            if (!def && !builtIn) { report('error', file, html, f, `${owner ? `List "${owner}"` : `Collection "${c.name}"`} has no field "${head}"`, `Fields: ${[...fields.keys()].join(', ')}`); continue; }
-            if (UNSAFE.has(f.name)) report('error', file, html, f, `data-field on <${f.name}> is ignored: text in it is not escaped`, 'Use an ordinary element such as <p> or <span>');
-            if (!rest.length) {
-              if (attr(f, 'data-field-type') === 'rich' && def && def.type !== 'rich') report('warning', file, html, f, `"${head}" is a ${def.type} field, so it is shown as text even though the template says rich`, 'Make the field rich in the collection, or drop data-field-type="rich"');
+            if (!def && !builtIn) {
+              report(
+                'error',
+                file,
+                html,
+                f,
+                `${owner ? `List "${owner}"` : `Collection "${c.name}"`} has no field "${head}"`,
+                `Fields: ${[...fields.keys()].join(', ')}`,
+              );
               continue;
             }
-            if (def?.type !== 'relation') report('error', file, html, f, `"${path.join('.')}" reaches into "${head}", which is not a relation`);
-            else if (!expand.includes(head)) report('error', file, html, f, `"${path.join('.')}" needs data-cms-expand="${head}" on the list or item`);
-            else if (!collections.get(def.collection)?.fields.has(rest[0]) && !['slug', 'id'].includes(rest[0])) report('error', file, html, f, `"${def.collection}" has no field "${rest[0]}"`);
+            if (UNSAFE.has(f.name))
+              report(
+                'error',
+                file,
+                html,
+                f,
+                `data-field on <${f.name}> is ignored: text in it is not escaped`,
+                'Use an ordinary element such as <p> or <span>',
+              );
+            if (!rest.length) {
+              if (attr(f, 'data-field-type') === 'rich' && def && def.type !== 'rich')
+                report(
+                  'warning',
+                  file,
+                  html,
+                  f,
+                  `"${head}" is a ${def.type} field, so it is shown as text even though the template says rich`,
+                  'Make the field rich in the collection, or drop data-field-type="rich"',
+                );
+              continue;
+            }
+            if (def?.type !== 'relation')
+              report('error', file, html, f, `"${path.join('.')}" reaches into "${head}", which is not a relation`);
+            else if (!expand.includes(head))
+              report('error', file, html, f, `"${path.join('.')}" needs data-cms-expand="${head}" on the list or item`);
+            else if (!collections.get(def.collection)?.fields.has(rest[0]) && !['slug', 'id'].includes(rest[0]))
+              report('error', file, html, f, `"${def.collection}" has no field "${rest[0]}"`);
           }
         };
         // Fields inside a list's own <template> are checked against the list's sub-fields, not the item's.
-        const lists = findAll((x) => has(x, 'data-field') && x.children.some((k) => k.name === 'template') && c.fields.get(attr(x, 'data-field'))?.type === 'list', scopeNode.children);
+        const lists = findAll(
+          (x) =>
+            has(x, 'data-field') && x.children.some((k) => k.name === 'template') && c.fields.get(attr(x, 'data-field'))?.type === 'list',
+          scopeNode.children,
+        );
         const nested = new Set();
         for (const l of lists) {
           const tpl = l.children.find((k) => k.name === 'template');
           findAll(() => true, tpl.children).forEach((x) => nested.add(x));
-          check(findAll((x) => has(x, 'data-field'), tpl.children), c.fields.get(attr(l, 'data-field')).fields, attr(l, 'data-field'));
+          check(
+            findAll((x) => has(x, 'data-field'), tpl.children),
+            c.fields.get(attr(l, 'data-field')).fields,
+            attr(l, 'data-field'),
+          );
         }
         const outer = findAll((x) => has(x, 'data-field') && !nested.has(x), scopeNode.children);
         check(outer, c.fields, null);
@@ -83,21 +164,49 @@ export function scanHtml(files, collections = null) {
         const name = attr(n, 'data-cms-collection');
         used.collections.add(name);
         const template = n.children.find((c) => c.name === 'template');
-        if (!template) report('error', file, html, n, `Collection list "${name}" has no <template> child`, 'Put one <template> inside it holding the markup for a single item');
+        if (!template)
+          report(
+            'error',
+            file,
+            html,
+            n,
+            `Collection list "${name}" has no <template> child`,
+            'Put one <template> inside it holding the markup for a single item',
+          );
         const c = collections?.get(name);
-        if (collections && !c) report('error', file, html, n, `Unknown collection "${name}"`, `Declared: ${[...collections.keys()].join(', ') || 'none'}`);
+        if (collections && !c)
+          report('error', file, html, n, `Unknown collection "${name}"`, `Declared: ${[...collections.keys()].join(', ') || 'none'}`);
         if (c) {
           for (const [k] of new URLSearchParams(attr(n, 'data-cms-where') ?? '')) {
-            if (!['text', 'number', 'boolean', 'date', 'select'].includes(c.fields.get(k)?.type)) report('error', file, html, n, `Cannot filter "${name}" by "${k}"`, 'Only text, number, boolean, date and select fields can be filtered');
+            if (!['text', 'number', 'boolean', 'date', 'select'].includes(c.fields.get(k)?.type))
+              report(
+                'error',
+                file,
+                html,
+                n,
+                `Cannot filter "${name}" by "${k}"`,
+                'Only text, number, boolean, date and select fields can be filtered',
+              );
           }
           const sort = (attr(n, 'data-cms-sort') ?? '').replace(/^-/, '');
-          if (sort && !['createdAt', 'publishedAt'].includes(sort) && !['text', 'number', 'boolean', 'date', 'select'].includes(c.fields.get(sort)?.type)) report('error', file, html, n, `Cannot sort "${name}" by "${sort}"`);
+          if (
+            sort &&
+            !['createdAt', 'publishedAt'].includes(sort) &&
+            !['text', 'number', 'boolean', 'date', 'select'].includes(c.fields.get(sort)?.type)
+          )
+            report('error', file, html, n, `Cannot sort "${name}" by "${sort}"`);
           // Template content is parsed as children of <template> by htmlparser2.
-          if (template) { const saved = n.children; n.children = template.children; fieldsOf(c); n.children = saved; }
+          if (template) {
+            const saved = n.children;
+            n.children = template.children;
+            fieldsOf(c);
+            n.children = saved;
+          }
         }
         for (const t of findAll((x) => has(x, 'data-cms-href'), template?.children ?? [])) {
           for (const [, k] of attr(t, 'data-cms-href').matchAll(/\{(\w+)\}/g)) {
-            if (collections && c && !c.fields.has(k) && !['slug', 'id'].includes(k)) report('error', file, html, t, `data-cms-href uses {${k}}, which is not a field of "${name}"`);
+            if (collections && c && !c.fields.has(k) && !['slug', 'id'].includes(k))
+              report('error', file, html, t, `data-cms-href uses {${k}}, which is not a field of "${name}"`);
           }
         }
       }
@@ -113,6 +222,8 @@ export function scanHtml(files, collections = null) {
   return {
     ok: !problems.some((p) => p.level === 'error'),
     keys: [...keys].map(([key, v]) => ({ key, type: v.type, files: [...v.files] })).sort((a, b) => a.key.localeCompare(b.key)),
-    collections: [...used.collections], items: [...used.items], problems,
+    collections: [...used.collections],
+    items: [...used.items],
+    problems,
   };
 }

@@ -30,8 +30,13 @@ async function setup() {
     const headers = { ...extra };
     if (method !== 'GET' && origin) headers.origin = origin;
     if (body !== undefined) headers['content-type'] = 'application/json';
-    if (as) { headers.cookie = as.cookie; headers['x-csrf-token'] = csrf ?? as.csrf; }
-    const res = await cms.handle(new Request(ORIGIN + '/cms' + path, { method, headers, body: raw ?? (body && JSON.stringify(body)) }), { ip });
+    if (as) {
+      headers.cookie = as.cookie;
+      headers['x-csrf-token'] = csrf ?? as.csrf;
+    }
+    const res = await cms.handle(new Request(ORIGIN + '/cms' + path, { method, headers, body: raw ?? (body && JSON.stringify(body)) }), {
+      ip,
+    });
     const text = await res.text();
     return { status: res.status, headers: res.headers, data: res.headers.get('content-type').includes('json') ? JSON.parse(text) : text };
   };
@@ -42,12 +47,23 @@ async function setup() {
     const me = await call('/api/me', { as: { cookie } });
     return { cookie, csrf: me.data.csrf, id: me.data.user.id, setCookie: r.headers.getSetCookie()[0] };
   };
-  return { cms, config, call, login, done: async () => { await cms.close(); rmSync(dir, { recursive: true }); } };
+  return {
+    cms,
+    config,
+    call,
+    login,
+    done: async () => {
+      await cms.close();
+      rmSync(dir, { recursive: true });
+    },
+  };
 }
 
 test('draft, publish, schedule, history, restore', async (t) => {
-  const { call, login, done } = await setup(); t.after(done);
-  const ed = await login('editor'), pub = await login('publisher');
+  const { call, login, done } = await setup();
+  t.after(done);
+  const ed = await login('editor'),
+    pub = await login('publisher');
   const save = (value, rev, as = ed) => call('/api/entries/title', { method: 'PUT', as, body: { type: 'text', value, rev } });
   assert.equal((await save('One', 0)).data.status, 'unpublished');
   assert.deepEqual((await call('/api/content')).data, {});
@@ -56,19 +72,25 @@ test('draft, publish, schedule, history, restore', async (t) => {
   assert.equal((await call('/api/content')).data.title.value, 'One');
   assert.equal((await save('stale', 0)).status, 409);
   await save('Two', 1);
-  await call('/api/entries/title/publish', { method: 'POST', as: pub, body: { rev: 2, at: Date.now() + 60 } });
+  // Wide enough that a slow disk (each write is flushed) cannot reach the scheduled time before the first check.
+  const at = Date.now() + 400;
+  await call('/api/entries/title/publish', { method: 'POST', as: pub, body: { rev: 2, at } });
   assert.equal((await call('/api/content')).data.title.value, 'One');
-  await new Promise((r) => setTimeout(r, 90));
+  await new Promise((r) => setTimeout(r, at - Date.now() + 30));
   assert.equal((await call('/api/content')).data.title.value, 'Two');
   const versions = (await call('/api/entries/title/versions', { as: ed })).data;
-  assert.deepEqual(versions.map((v) => v.state), ['live', 'old']);
+  assert.deepEqual(
+    versions.map((v) => v.state),
+    ['live', 'old'],
+  );
   const restored = await call('/api/entries/title/restore', { method: 'POST', as: ed, body: { rev: 2, versionId: versions[1].id } });
   assert.equal(restored.data.value, 'One');
   assert.equal(restored.data.status, 'changed');
 });
 
 test('authentication, CSRF and rate limiting', async (t) => {
-  const { call, login, done } = await setup(); t.after(done);
+  const { call, login, done } = await setup();
+  t.after(done);
   const ed = await login('editor');
   for (const attr of ['__Host-', 'HttpOnly', 'Secure', 'SameSite=Strict']) assert.match(ed.setCookie, new RegExp(attr));
   const body = { type: 'text', value: 'x', rev: 0 };
@@ -85,12 +107,24 @@ test('authentication, CSRF and rate limiting', async (t) => {
 });
 
 test('hostile content is stripped or refused', async (t) => {
-  const { call, login, done } = await setup(); t.after(done);
+  const { call, login, done } = await setup();
+  t.after(done);
   const ed = await login('editor');
   const put = (key, type, value) => call(`/api/entries/${key}`, { method: 'PUT', as: ed, body: { type, value, rev: 0 } });
-  const rich = await put('r', 'rich', '<p onclick="x()">hi<script>alert(1)</script><img src=x onerror=alert(1)><a href="javascript:alert(1)">l</a><iframe src="//e"></iframe><svg/onload=alert(1)></p>');
+  const rich = await put(
+    'r',
+    'rich',
+    '<p onclick="x()">hi<script>alert(1)</script><img src=x onerror=alert(1)><a href="javascript:alert(1)">l</a><iframe src="//e"></iframe><svg/onload=alert(1)></p>',
+  );
   assert.doesNotMatch(rich.data.value, /script|onerror|onclick|javascript:|iframe|svg|onload/i);
-  for (const [i, href] of ['javascript:alert(1)', 'JaVaScRiPt:alert(1)', 'java\nscript:alert(1)', 'data:text/html,x', '//evil.test', '\\\\evil.test'].entries()) {
+  for (const [i, href] of [
+    'javascript:alert(1)',
+    'JaVaScRiPt:alert(1)',
+    'java\nscript:alert(1)',
+    'data:text/html,x',
+    '//evil.test',
+    '\\\\evil.test',
+  ].entries()) {
     assert.equal((await put('l' + i, 'link', { href, text: 't' })).status, 400, href);
   }
   assert.equal((await put('__proto__', 'text', 'x')).status, 400);
@@ -98,7 +132,8 @@ test('hostile content is stripped or refused', async (t) => {
 });
 
 test('uploads are checked by content and size', async (t) => {
-  const { call, login, done } = await setup(); t.after(done);
+  const { call, login, done } = await setup();
+  t.after(done);
   const ed = await login('editor');
   const up = (raw) => call('/api/media?name=../../evil.html', { method: 'POST', as: ed, raw });
   assert.equal((await up(Buffer.from('<svg onload=alert(1)>'))).status, 415);
@@ -112,8 +147,10 @@ test('uploads are checked by content and size', async (t) => {
 });
 
 test('user management', async (t) => {
-  const { call, login, done } = await setup(); t.after(done);
-  const admin = await login('admin'), ed = await login('editor');
+  const { call, login, done } = await setup();
+  t.after(done);
+  const admin = await login('admin'),
+    ed = await login('editor');
   assert.equal((await call('/api/users', { as: ed })).status, 403);
   assert.equal((await call(`/api/users/${admin.id}`, { method: 'PATCH', as: admin, body: { role: 'editor' } })).status, 400);
   await call(`/api/users/${ed.id}`, { method: 'PATCH', as: admin, body: { disabled: true } });
@@ -126,7 +163,10 @@ test('host-provided logins', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'contentment-'));
   const users = { a: { id: 7, email: 'h@x.test', role: 'publisher' }, bad: { id: 8, role: 'superuser' } };
   const cms = createCMS({ storage: store(dir), auth: { getUser: (req) => users[req.headers.get('x-test-user')] ?? null } });
-  t.after(async () => { await cms.close(); rmSync(dir, { recursive: true }); });
+  t.after(async () => {
+    await cms.close();
+    rmSync(dir, { recursive: true });
+  });
   const call = async (path, who, { method = 'GET', body, csrf } = {}) => {
     const headers = { 'x-test-user': who, origin: ORIGIN, 'content-type': 'application/json', ...(csrf && { 'x-csrf-token': csrf }) };
     const res = await cms.handle(new Request(ORIGIN + '/cms' + path, { method, headers, body: body && JSON.stringify(body) }));
@@ -147,13 +187,16 @@ test('host-provided logins', async (t) => {
 });
 
 test('two instances sharing storage lose no edits', async (t) => {
-  const { cms, config, call, login, done } = await setup(); t.after(done);
+  const { cms, config, call, login, done } = await setup();
+  t.after(done);
   const second = createCMS({ storage: config });
   t.after(() => second.close());
   await Promise.all(Array.from({ length: 12 }, (_, i) => (i % 2 ? cms : second).createUser(`p${i}@x.test`, PASS)));
   const admin = await login('admin');
   assert.equal((await call('/api/users', { as: admin })).data.length, 15);
-  const [a, b] = await Promise.all(['one', 'two'].map((value) => call('/api/entries/same', { method: 'PUT', as: admin, body: { type: 'text', value, rev: 0 } })));
+  const [a, b] = await Promise.all(
+    ['one', 'two'].map((value) => call('/api/entries/same', { method: 'PUT', as: admin, body: { type: 'text', value, rev: 0 } })),
+  );
   assert.deepEqual([a.status, b.status].sort(), [200, 409]);
 });
 
@@ -165,13 +208,15 @@ test('bad storage settings are refused', () => {
 });
 
 test('records are stored separately', async (t) => {
-  const { config, call, login, done } = await setup(); t.after(done);
+  const { config, call, login, done } = await setup();
+  t.after(done);
   const pub = await login('publisher');
   const storage = createStorage(config);
   t.after(() => storage.close?.());
   const put = (key, value, rev) => call(`/api/entries/${key}`, { method: 'PUT', as: pub, body: { type: 'text', value, rev } });
   const publish = (key, rev) => call(`/api/entries/${key}/publish`, { method: 'POST', as: pub, body: { rev } });
-  await put('Title', 'upper', 0); await put('title', 'lower', 0);
+  await put('Title', 'upper', 0);
+  await put('title', 'lower', 0);
   assert.equal((await storage.list('entries/')).length, 2);
   const before = await storage.list('entries/');
   for (let i = 1; i <= 54; i++) {
@@ -193,9 +238,11 @@ test('records are stored separately', async (t) => {
 });
 
 test('admins cannot all be removed at once', async (t) => {
-  const { cms, call, login, done } = await setup(); t.after(done);
+  const { cms, call, login, done } = await setup();
+  t.after(done);
   await cms.createUser('admin2@x.test', PASS, 'admin');
-  const a = await login('admin'), b = await login('admin2');
+  const a = await login('admin'),
+    b = await login('admin2');
   const demote = (who, as) => call(`/api/users/${who.id}`, { method: 'PATCH', as, body: { role: 'editor' } });
   const results = await Promise.all([demote(b, a), demote(a, b)]);
   const ok = results.filter((r) => r.status === 200).length;
@@ -221,8 +268,10 @@ test('large uploads, and uploads kept outside the main store', async (t) => {
 });
 
 test('API tokens: scoped, audited and revocable', async (t) => {
-  const { call, login, done, cms } = await setup(); t.after(done);
-  const pub = await login('publisher'), ed = await login('editor');
+  const { call, login, done, cms } = await setup();
+  t.after(done);
+  const pub = await login('publisher'),
+    ed = await login('editor');
   const make = (as, body) => call('/api/tokens', { method: 'POST', as, body });
   assert.equal((await make(ed, { name: 'x', cap: 'publisher' })).status, 403);
   assert.equal((await make(pub, { name: '', cap: 'editor' })).status, 400);
@@ -235,10 +284,19 @@ test('API tokens: scoped, audited and revocable', async (t) => {
   const as = async (tok) => {
     const me = await cms.handle(new Request(ORIGIN + '/cms/api/me', { headers: { authorization: `Bearer ${tok.token}` } }));
     const { csrf, user } = await me.json();
-    return { user, hdr: { authorization: `Bearer ${tok.token}`, origin: ORIGIN, 'x-csrf-token': csrf, 'content-type': 'application/json' } };
+    return {
+      user,
+      hdr: { authorization: `Bearer ${tok.token}`, origin: ORIGIN, 'x-csrf-token': csrf, 'content-type': 'application/json' },
+    };
   };
   const send = async (who, path, method = 'GET', body) => {
-    const res = await cms.handle(new Request(ORIGIN + '/cms/api' + path, { method, headers: who.hdr, body: method === 'GET' ? undefined : JSON.stringify(body ?? {}) }));
+    const res = await cms.handle(
+      new Request(ORIGIN + '/cms/api' + path, {
+        method,
+        headers: who.hdr,
+        body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
+      }),
+    );
     return { status: res.status, data: await res.json() };
   };
   const [r, d, f] = await Promise.all([as(read), as(drafts), as(full)]);
@@ -249,9 +307,16 @@ test('API tokens: scoped, audited and revocable', async (t) => {
   assert.match(saved.data.updatedBy, /publisher@x.test via drafter/);
   assert.equal((await send(d, '/entries/a/publish', 'POST', { rev: 1 })).status, 403);
   assert.equal((await send(f, '/entries/a/publish', 'POST', { rev: 1 })).status, 200);
-  for (const path of ['/tokens', '/logout', '/password']) assert.equal((await send(f, path, path === '/tokens' ? 'GET' : 'POST', {})).status, 403, path);
+  for (const path of ['/tokens', '/logout', '/password'])
+    assert.equal((await send(f, path, path === '/tokens' ? 'GET' : 'POST', {})).status, 403, path);
   // Missing the CSRF value or origin is still refused.
-  const bare = await cms.handle(new Request(ORIGIN + '/cms/api/entries/a', { method: 'PUT', headers: { authorization: `Bearer ${full.token}`, 'content-type': 'application/json' }, body: '{}' }));
+  const bare = await cms.handle(
+    new Request(ORIGIN + '/cms/api/entries/a', {
+      method: 'PUT',
+      headers: { authorization: `Bearer ${full.token}`, 'content-type': 'application/json' },
+      body: '{}',
+    }),
+  );
   assert.equal(bare.status, 403);
   assert.equal((await call('/api/entries', { headers: { authorization: 'Bearer cmt_wrong' } })).status, 401);
   const list = (await call('/api/tokens', { as: pub })).data;
@@ -266,13 +331,22 @@ test('API tokens: scoped, audited and revocable', async (t) => {
 });
 
 test('admin-level API tokens cannot add people or change admins', async (t) => {
-  const { call, login, done, cms } = await setup(); t.after(done);
+  const { call, login, done, cms } = await setup();
+  t.after(done);
   const admin = await login('admin');
   await cms.createUser('admin2@x.test', PASS, 'admin');
   const tok = (await call('/api/tokens', { method: 'POST', as: admin, body: { name: 'ops', cap: 'admin' } })).data;
-  const { csrf } = await (await cms.handle(new Request(ORIGIN + '/cms/api/me', { headers: { authorization: `Bearer ${tok.token}` } }))).json();
+  const { csrf } = await (
+    await cms.handle(new Request(ORIGIN + '/cms/api/me', { headers: { authorization: `Bearer ${tok.token}` } }))
+  ).json();
   const send = async (path, method, body) => {
-    const res = await cms.handle(new Request(ORIGIN + '/cms/api' + path, { method, headers: { authorization: `Bearer ${tok.token}`, origin: ORIGIN, 'x-csrf-token': csrf, 'content-type': 'application/json' }, body: body && JSON.stringify(body) }));
+    const res = await cms.handle(
+      new Request(ORIGIN + '/cms/api' + path, {
+        method,
+        headers: { authorization: `Bearer ${tok.token}`, origin: ORIGIN, 'x-csrf-token': csrf, 'content-type': 'application/json' },
+        body: body && JSON.stringify(body),
+      }),
+    );
     return { status: res.status, data: await res.json() };
   };
   const users = (await send('/users', 'GET')).data;
@@ -280,7 +354,10 @@ test('admin-level API tokens cannot add people or change admins', async (t) => {
   // Adding anyone (and so choosing a password or making an admin) is refused.
   assert.equal((await send('/users', 'POST', { email: 'evil@x.test', password: 'a long enough password', role: 'admin' })).status, 403);
   assert.equal((await send('/users', 'POST', { email: 'new@x.test', password: 'a long enough password', role: 'editor' })).status, 403);
-  assert.equal((await call('/api/login', { method: 'POST', body: { email: 'evil@x.test', password: 'a long enough password' } })).status, 401);
+  assert.equal(
+    (await call('/api/login', { method: 'POST', body: { email: 'evil@x.test', password: 'a long enough password' } })).status,
+    401,
+  );
   // Admins cannot be demoted, disabled or re-enabled by a token.
   assert.equal((await send(`/users/${id('admin2@x.test')}`, 'PATCH', { role: 'editor' })).status, 403);
   assert.equal((await send(`/users/${id('admin2@x.test')}`, 'PATCH', { disabled: true })).status, 403);
@@ -291,44 +368,95 @@ test('admin-level API tokens cannot add people or change admins', async (t) => {
   assert.equal((await send(`/users/${id('editor@x.test')}`, 'PATCH', { disabled: true })).status, 200);
   assert.equal((await send(`/users/${id('editor@x.test')}`, 'PATCH', { role: 'admin' })).status, 403);
   // Routes that do not open themselves to tokens stay closed, whatever the token's level.
-  for (const [path, method] of [['/export', 'GET'], ['/2fa/setup', 'POST'], ['/logout', 'POST'], ['/password', 'POST'], ['/tokens', 'GET'], ['/tokens', 'POST'], ['/oauth/approve', 'POST']]) {
+  for (const [path, method] of [
+    ['/export', 'GET'],
+    ['/2fa/setup', 'POST'],
+    ['/logout', 'POST'],
+    ['/password', 'POST'],
+    ['/tokens', 'GET'],
+    ['/tokens', 'POST'],
+    ['/oauth/approve', 'POST'],
+  ]) {
     assert.equal((await send(path, method, method === 'GET' ? undefined : {})).status, 403, `${method} ${path}`);
   }
   assert.equal((await send('/audit', 'GET')).status, 200);
   // The dashboard (a signed-in admin) can still add people.
-  assert.equal((await call('/api/users', { method: 'POST', as: admin, body: { email: 'new@x.test', password: 'a long enough password', role: 'editor' } })).status, 201);
+  assert.equal(
+    (
+      await call('/api/users', {
+        method: 'POST',
+        as: admin,
+        body: { email: 'new@x.test', password: 'a long enough password', role: 'editor' },
+      })
+    ).status,
+    201,
+  );
 });
 
-test('preview links last as long as they were made for, and expired tokens and sign-in attempts are swept', { skip: !!OTHER }, async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'contentment-'));
-  t.after(() => rmSync(dir, { recursive: true }));
-  const signIn = async (cms) => {
-    const r = await cms.handle(new Request(ORIGIN + '/cms/api/login', { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify({ email: 'a@x.test', password: PASS }) }), { ip: '1.1.1.1' });
-    const cookie = r.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
-    const { csrf } = await (await cms.handle(new Request(ORIGIN + '/cms/api/me', { headers: { cookie } }))).json();
-    return { cookie, csrf };
-  };
-  const first = createCMS({ storage: store(dir) });
-  await first.createUser('a@x.test', PASS, 'admin');
-  const a = await signIn(first);
-  const make = async (hours) => (await (await first.handle(new Request(ORIGIN + '/cms/api/previews', { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json', cookie: a.cookie, 'x-csrf-token': a.csrf }, body: JSON.stringify({ hours }) }))).json()).token;
-  const week = await make(168);
-  await first.close();
-  // Three hours later, a new process signs someone in, which sweeps old records.
-  const old = new Date(Date.now() - 3 * 3600000);
-  for (const f of readdirSync(join(dir, 'previews'))) utimesSync(join(dir, 'previews', f), old, old);
-  // Leftovers the sweep should clear: an expired token, an access token whose connection is gone, an abandoned SSO attempt.
-  const put = (key, value) => { mkdirSync(join(dir, key, '..'), { recursive: true }); writeFileSync(join(dir, key), JSON.stringify(value)); };
-  const live = { id: 'b'.repeat(64), userId: 'u', name: 'live', expires: Date.now() + 86400000 };
-  put(`tokens/${'a'.repeat(64)}.json`, { id: 'a'.repeat(64), userId: 'u', name: 'old', expires: Date.now() - 1000 });
-  put(`tokens/${live.id}.json`, live);
-  put(`tokens/${'c'.repeat(64)}.json`, { id: 'c'.repeat(64), parent: 'd'.repeat(64), userId: 'u', name: 'orphan', expires: Date.now() + 3600000 });
-  put('sso/abandoned.json', { nonce: 'n', expires: Date.now() - 1000 });
-  put('sso/fresh.json', { nonce: 'n', expires: Date.now() + 60000 });
-  const second = createCMS({ storage: store(dir) });
-  t.after(() => second.close());
-  await signIn(second);
-  assert.equal((await second.renderPage('<h1>x</h1>', { url: `/?cms-preview=${week}` })).preview, true);
-  assert.deepEqual(readdirSync(join(dir, 'tokens')), [`${live.id}.json`]);
-  assert.deepEqual(readdirSync(join(dir, 'sso')), ['fresh.json']);
-});
+test(
+  'preview links last as long as they were made for, and expired tokens and sign-in attempts are swept',
+  { skip: !!OTHER },
+  async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'contentment-'));
+    t.after(() => rmSync(dir, { recursive: true }));
+    const signIn = async (cms) => {
+      const r = await cms.handle(
+        new Request(ORIGIN + '/cms/api/login', {
+          method: 'POST',
+          headers: { origin: ORIGIN, 'content-type': 'application/json' },
+          body: JSON.stringify({ email: 'a@x.test', password: PASS }),
+        }),
+        { ip: '1.1.1.1' },
+      );
+      const cookie = r.headers
+        .getSetCookie()
+        .map((c) => c.split(';')[0])
+        .join('; ');
+      const { csrf } = await (await cms.handle(new Request(ORIGIN + '/cms/api/me', { headers: { cookie } }))).json();
+      return { cookie, csrf };
+    };
+    const first = createCMS({ storage: store(dir) });
+    await first.createUser('a@x.test', PASS, 'admin');
+    const a = await signIn(first);
+    const make = async (hours) =>
+      (
+        await (
+          await first.handle(
+            new Request(ORIGIN + '/cms/api/previews', {
+              method: 'POST',
+              headers: { origin: ORIGIN, 'content-type': 'application/json', cookie: a.cookie, 'x-csrf-token': a.csrf },
+              body: JSON.stringify({ hours }),
+            }),
+          )
+        ).json()
+      ).token;
+    const week = await make(168);
+    await first.close();
+    // Three hours later, a new process signs someone in, which sweeps old records.
+    const old = new Date(Date.now() - 3 * 3600000);
+    for (const f of readdirSync(join(dir, 'previews'))) utimesSync(join(dir, 'previews', f), old, old);
+    // Leftovers the sweep should clear: an expired token, an access token whose connection is gone, an abandoned SSO attempt.
+    const put = (key, value) => {
+      mkdirSync(join(dir, key, '..'), { recursive: true });
+      writeFileSync(join(dir, key), JSON.stringify(value));
+    };
+    const live = { id: 'b'.repeat(64), userId: 'u', name: 'live', expires: Date.now() + 86400000 };
+    put(`tokens/${'a'.repeat(64)}.json`, { id: 'a'.repeat(64), userId: 'u', name: 'old', expires: Date.now() - 1000 });
+    put(`tokens/${live.id}.json`, live);
+    put(`tokens/${'c'.repeat(64)}.json`, {
+      id: 'c'.repeat(64),
+      parent: 'd'.repeat(64),
+      userId: 'u',
+      name: 'orphan',
+      expires: Date.now() + 3600000,
+    });
+    put('sso/abandoned.json', { nonce: 'n', expires: Date.now() - 1000 });
+    put('sso/fresh.json', { nonce: 'n', expires: Date.now() + 60000 });
+    const second = createCMS({ storage: store(dir) });
+    t.after(() => second.close());
+    await signIn(second);
+    assert.equal((await second.renderPage('<h1>x</h1>', { url: `/?cms-preview=${week}` })).preview, true);
+    assert.deepEqual(readdirSync(join(dir, 'tokens')), [`${live.id}.json`]);
+    assert.deepEqual(readdirSync(join(dir, 'sso')), ['fresh.json']);
+  },
+);

@@ -19,18 +19,28 @@ export async function createImages(option) {
     /** Reads the picture (so broken files are refused) and cleans JPEGs. Returns { buffer, width, height }. */
     async inspect(buf, ext) {
       let info;
-      try { info = await open(buf).metadata(); }
-      catch { throw new Error('This image could not be read, or is too large'); }
-      if (!info.width || !info.height || info.width * info.height > MAX_PIXELS) throw new Error('This image could not be read, or is too large');
+      try {
+        info = await open(buf).metadata();
+      } catch {
+        throw new Error('This image could not be read, or is too large');
+      }
+      if (!info.width || !info.height || info.width * info.height > MAX_PIXELS)
+        throw new Error('This image could not be read, or is too large');
       let buffer = buf;
       if (ext === 'jpg') {
         // Applies the camera's rotation, then drops location and other camera data.
-        try { buffer = await open(buf).rotate().jpeg({ quality: 92, mozjpeg: true }).toBuffer(); } catch { throw new Error('This image could not be read'); }
+        try {
+          buffer = await open(buf).rotate().jpeg({ quality: 92, mozjpeg: true }).toBuffer();
+        } catch {
+          throw new Error('This image could not be read');
+        }
         const next = await sharp(buffer).metadata();
         return { buffer, width: next.width, height: next.height };
       }
       return { buffer, width: info.width, height: info.height };
     },
-    async variant(buf, width) { return open(buf).resize({ width, withoutEnlargement: true }).webp({ quality: 80 }).toBuffer(); },
+    async variant(buf, width) {
+      return open(buf).resize({ width, withoutEnlargement: true }).webp({ quality: 80 }).toBuffer();
+    },
   };
 }

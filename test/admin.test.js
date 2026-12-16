@@ -55,8 +55,14 @@ test('scopes limit people to some collections and page keys; admins are never li
   assert.equal((await blogger('POST', '/previews', { hours: 1 })).status, 403);
   assert.equal((await api('POST', '/previews', { hours: 1 })).status, 201);
   await api('PUT', '/entries/home.title', { type: 'text', value: 'a', rev: 0 });
-  assert.deepEqual((await blogger('GET', '/entries')).data.map((e) => e.key), ['blog.intro']);
-  assert.deepEqual((await blogger('GET', '/collections')).data.map((c) => c.name), ['posts']);
+  assert.deepEqual(
+    (await blogger('GET', '/entries')).data.map((e) => e.key),
+    ['blog.intro'],
+  );
+  assert.deepEqual(
+    (await blogger('GET', '/collections')).data.map((c) => c.name),
+    ['posts'],
+  );
   assert.equal((await blogger('GET', '/entries?keys=home.title')).data.length, 0);
   assert.equal((await blogger('GET', '/me')).data.user.scope.collections[0], 'posts');
   const admin = await as({ id: 'a2', email: 'a2@x.test', role: 'admin', scope: { collections: [], pages: false } });
@@ -80,7 +86,10 @@ test('review: editors ask, publishers approve or send back; comments', async (t)
   assert.equal((await editor('POST', '/entries/about/review', { rev: 99 })).status, 409);
   assert.equal((await editor('POST', '/entries/about/review', { rev: draft.rev, note: 'x'.repeat(1001) })).status, 400);
   let queue = (await api('GET', '/reviews')).data;
-  assert.deepEqual(queue.map((q) => [q.kind, q.key, q.note]), [['page', 'about', 'Please check the dates']]);
+  assert.deepEqual(
+    queue.map((q) => [q.kind, q.key, q.note]),
+    [['page', 'about', 'Please check the dates']],
+  );
   assert.equal((await editor('GET', '/reviews')).status, 403);
   // Editing after asking makes the request stale, and the queue says so.
   await editor('PUT', '/entries/about', { type: 'text', value: 'Draft 2', rev: draft.rev });
@@ -90,7 +99,8 @@ test('review: editors ask, publishers approve or send back; comments', async (t)
   assert.deepEqual([sent.review.state, sent.review.response], ['changes', 'Dates are wrong']);
   assert.equal((await api('GET', '/reviews')).data.length, 0);
   // Ask again, then approve by publishing; the request is cleared.
-  const now = (await editor('GET', '/entries/about/versions')).status; assert.equal(now, 200);
+  const now = (await editor('GET', '/entries/about/versions')).status;
+  assert.equal(now, 200);
   const rev = (await api('GET', '/entries?keys=about')).data[0].rev;
   await editor('POST', '/entries/about/review', { rev });
   const pub = await api('POST', '/entries/about/publish', { rev });
@@ -120,22 +130,47 @@ import { PNG } from './fixtures.js';
 const ORIGIN = 'https://site.test';
 const store = (t, extra = {}) => {
   const dir = mkdtempSync(join(tmpdir(), 'cms-bk-'));
-  const cms = createCMS({ storage: { type: 'file', dir }, collections: { posts: { fields: { title: 'text', body: 'rich' } } }, secureCookies: false, ...extra });
-  t.after(async () => { await cms.close(); rmSync(dir, { recursive: true }); });
+  const cms = createCMS({
+    storage: { type: 'file', dir },
+    collections: { posts: { fields: { title: 'text', body: 'rich' } } },
+    secureCookies: false,
+    ...extra,
+  });
+  t.after(async () => {
+    await cms.close();
+    rmSync(dir, { recursive: true });
+  });
   return { cms, dir };
 };
 const linesOf = (path) => () => createInterface({ input: createReadStream(path), crlfDelay: Infinity });
-async function save(cms, path, opts) { const out = []; for await (const l of cms.exportBundle(opts)) out.push(l); writeFileSync(path, out.join('\n') + '\n'); return out; }
+async function save(cms, path, opts) {
+  const out = [];
+  for await (const l of cms.exportBundle(opts)) out.push(l);
+  writeFileSync(path, out.join('\n') + '\n');
+  return out;
+}
 
 test('export and import: everything moves to a new store, checked before writing', async (t) => {
   const a = store(t);
   await a.cms.createUser('boss@x.test', 'correct horse battery', 'admin');
   // Content made through the real API with a session.
-  const login = await a.cms.handle(new Request(`${ORIGIN}/cms/api/login`, { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify({ email: 'boss@x.test', password: 'correct horse battery' }) }));
+  const login = await a.cms.handle(
+    new Request(`${ORIGIN}/cms/api/login`, {
+      method: 'POST',
+      headers: { origin: ORIGIN, 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'boss@x.test', password: 'correct horse battery' }),
+    }),
+  );
   const cookie = login.headers.get('set-cookie').split(';')[0];
   const me = await (await a.cms.handle(new Request(`${ORIGIN}/cms/api/me`, { headers: { cookie } }))).json();
   const call = async (method, path, body, raw) => {
-    const res = await a.cms.handle(new Request(`${ORIGIN}/cms/api${path}`, { method, body: raw ?? (body && JSON.stringify(body)), headers: { cookie, origin: ORIGIN, 'x-csrf-token': me.csrf, ...(!raw && { 'content-type': 'application/json' }) } }));
+    const res = await a.cms.handle(
+      new Request(`${ORIGIN}/cms/api${path}`, {
+        method,
+        body: raw ?? (body && JSON.stringify(body)),
+        headers: { cookie, origin: ORIGIN, 'x-csrf-token': me.csrf, ...(!raw && { 'content-type': 'application/json' }) },
+      }),
+    );
     return { status: res.status, data: await res.json().catch(() => null) };
   };
   const picture = (await call('POST', '/media?name=p.png', undefined, PNG)).data;
@@ -150,7 +185,12 @@ test('export and import: everything moves to a new store, checked before writing
   const file = join(a.dir, 'out.ndjson');
   const lines = await save(a.cms, file, { users: true });
   assert.ok(!lines.some((l) => l.includes('sessions/') || l.includes('csrf.key') || l.includes('audit/')), 'runtime state is not exported');
-  assert.equal(readFileSync(file, 'utf8').split('\n').filter((l) => l.includes('"k":"media/')).length, 1);
+  assert.equal(
+    readFileSync(file, 'utf8')
+      .split('\n')
+      .filter((l) => l.includes('"k":"media/')).length,
+    1,
+  );
 
   const b = store(t);
   const done = await b.cms.importBundle(linesOf(file));
@@ -162,7 +202,18 @@ test('export and import: everything moves to a new store, checked before writing
   assert.equal((await b.cms.find('posts', {})).total, 1);
   assert.equal((await b.cms.redirect('/old')).to, '/new');
   assert.equal((await b.cms.handle(new Request(`${ORIGIN}/cms${picture.url.slice(4)}`))).status, 200);
-  assert.equal((await b.cms.handle(new Request(`${ORIGIN}/cms/api/login`, { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify({ email: 'boss@x.test', password: 'correct horse battery' }) }))).status, 200);
+  assert.equal(
+    (
+      await b.cms.handle(
+        new Request(`${ORIGIN}/cms/api/login`, {
+          method: 'POST',
+          headers: { origin: ORIGIN, 'content-type': 'application/json' },
+          body: JSON.stringify({ email: 'boss@x.test', password: 'correct horse battery' }),
+        }),
+      )
+    ).status,
+    200,
+  );
   // History came along.
   const entry = await b.cms.entries();
   assert.equal(entry.length, 1);
@@ -194,7 +245,10 @@ test('imports refuse damaged, edited or hostile files and write nothing', async 
   const user = lines.find((l) => l.includes('"k":"users/'));
   await attempt(lines.slice(0, -1), /ends early/);
   await attempt([lines[0], user.replace('boss@x.test', 'eve@x.test'), ...lines.slice(2)], /does not match its id|checksum/);
-  await attempt(lines.map((l) => (l.includes('"role":"admin"') && l.includes('users/') ? l.replace('"role":"admin"', '"role":"god"') : l)), /bad user|checksum/);
+  await attempt(
+    lines.map((l) => (l.includes('"role":"admin"') && l.includes('users/') ? l.replace('"role":"admin"', '"role":"god"') : l)),
+    /bad user|checksum/,
+  );
   await attempt(['{"contentment":"export","format":99}'], /newer version/);
   await attempt(['{"nope":1}'], /not a Contentment export/);
   await attempt(['not json'], /not valid JSON/);
@@ -202,9 +256,15 @@ test('imports refuse damaged, edited or hostile files and write nothing', async 
   await attempt(forge({ k: '../../etc/passwd', json: { a: 1 } }), /unacceptable key/);
   await attempt(forge({ k: 'csrf.key', json: { a: 1 } }), /unacceptable key|not something an export holds/);
   await attempt(forge({ k: 'sessions/' + 'a'.repeat(64) + '.json', json: { userId: 'x' } }), /not something an export holds/);
-  await attempt(forge({ k: 'media/a.png', t: 'image/png', b64: Buffer.from('<script>alert(1)</script>').toString('base64') }), /is not what it says/);
+  await attempt(
+    forge({ k: 'media/a.png', t: 'image/png', b64: Buffer.from('<script>alert(1)</script>').toString('base64') }),
+    /is not what it says/,
+  );
   await attempt(forge({ k: 'items/ghost/abc.json', json: { id: 'abc', slug: 'x' } }), /unknown collection/);
-  await attempt([lines[0].replace('"users":true', '"users":false'), user, JSON.stringify({ end: true, count: 1, sha256: '0' })], /file that says it has none/);
+  await attempt(
+    [lines[0].replace('"users":true', '"users":false'), user, JSON.stringify({ end: true, count: 1, sha256: '0' })],
+    /file that says it has none/,
+  );
 });
 
 test('imports clean content like the API does, and exports leave out two-step secrets', async (t) => {
@@ -212,11 +272,23 @@ test('imports clean content like the API does, and exports leave out two-step se
   const totp = await import('../src/totp.js');
   const a = store(t);
   await a.cms.createUser('boss@x.test', 'correct horse battery', 'admin');
-  const login = await a.cms.handle(new Request(`${ORIGIN}/cms/api/login`, { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify({ email: 'boss@x.test', password: 'correct horse battery' }) }));
+  const login = await a.cms.handle(
+    new Request(`${ORIGIN}/cms/api/login`, {
+      method: 'POST',
+      headers: { origin: ORIGIN, 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'boss@x.test', password: 'correct horse battery' }),
+    }),
+  );
   const cookie = login.headers.get('set-cookie').split(';')[0];
   const me = await (await a.cms.handle(new Request(`${ORIGIN}/cms/api/me`, { headers: { cookie } }))).json();
   const call = async (method, path, body) => {
-    const res = await a.cms.handle(new Request(`${ORIGIN}/cms/api${path}`, { method, body: body && JSON.stringify(body), headers: { cookie, origin: ORIGIN, 'x-csrf-token': me.csrf, 'content-type': 'application/json' } }));
+    const res = await a.cms.handle(
+      new Request(`${ORIGIN}/cms/api${path}`, {
+        method,
+        body: body && JSON.stringify(body),
+        headers: { cookie, origin: ORIGIN, 'x-csrf-token': me.csrf, 'content-type': 'application/json' },
+      }),
+    );
     return { status: res.status, data: await res.json().catch(() => null) };
   };
   const { secret } = (await call('POST', '/2fa/setup', {})).data;
@@ -236,7 +308,9 @@ test('imports clean content like the API does, and exports leave out two-step se
     for (const r of rows) hash.update(r + '\n');
     return [...rows, JSON.stringify({ end: true, count: rows.length - 1, sha256: hash.digest('hex') })];
   };
-  const hostile = sign(lines.slice(0, -1).map((l) => l.replaceAll('<p>ok</p>', '<p>ok</p><script>alert(1)</script><a href=\\"javascript:alert(2)\\">x</a>')));
+  const hostile = sign(
+    lines.slice(0, -1).map((l) => l.replaceAll('<p>ok</p>', '<p>ok</p><script>alert(1)</script><a href=\\"javascript:alert(2)\\">x</a>')),
+  );
   const b = store(t);
   writeFileSync(join(b.dir, 'hostile.ndjson'), hostile.join('\n') + '\n');
   await b.cms.importBundle(linesOf(join(b.dir, 'hostile.ndjson')));
@@ -247,7 +321,13 @@ test('imports clean content like the API does, and exports leave out two-step se
     assert.doesNotMatch(html, /<script|javascript:/);
   }
   // The imported admin signs in without a second step, and can turn it on again.
-  const back = await b.cms.handle(new Request(`${ORIGIN}/cms/api/login`, { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify({ email: 'boss@x.test', password: 'correct horse battery' }) }));
+  const back = await b.cms.handle(
+    new Request(`${ORIGIN}/cms/api/login`, {
+      method: 'POST',
+      headers: { origin: ORIGIN, 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'boss@x.test', password: 'correct horse battery' }),
+    }),
+  );
   assert.equal(back.status, 200);
   assert.ok(!(await back.json()).needs2fa);
 

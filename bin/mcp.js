@@ -18,19 +18,31 @@ MCP client config:
 
 let handle;
 try {
-  handle = createServer(new SiteClient({ url: process.env.CONTENTMENT_URL, token: process.env.CONTENTMENT_TOKEN }), { uploadDir: process.env.CONTENTMENT_MCP_UPLOAD_DIR });
+  handle = createServer(new SiteClient({ url: process.env.CONTENTMENT_URL, token: process.env.CONTENTMENT_TOKEN }), {
+    uploadDir: process.env.CONTENTMENT_MCP_UPLOAD_DIR,
+  });
 } catch (e) {
   console.error(e.message);
   process.exit(1);
 }
 const send = (m) => process.stdout.write(`${JSON.stringify(m)}\n`);
 const pending = new Set();
-createInterface({ input: process.stdin }).on('line', (line) => {
-  if (!line.trim()) return;
-  let msg;
-  try { msg = JSON.parse(line); } catch { return send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
-  const job = handle(msg).then((r) => r && send(r))
-    .catch((e) => send({ jsonrpc: '2.0', id: msg?.id ?? null, error: { code: -32603, message: e.message } }))
-    .finally(() => pending.delete(job));
-  pending.add(job);
-}).on('close', async () => { await Promise.all(pending); process.exit(0); });
+createInterface({ input: process.stdin })
+  .on('line', (line) => {
+    if (!line.trim()) return;
+    let msg;
+    try {
+      msg = JSON.parse(line);
+    } catch {
+      return send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
+    }
+    const job = handle(msg)
+      .then((r) => r && send(r))
+      .catch((e) => send({ jsonrpc: '2.0', id: msg?.id ?? null, error: { code: -32603, message: e.message } }))
+      .finally(() => pending.delete(job));
+    pending.add(job);
+  })
+  .on('close', async () => {
+    await Promise.all(pending);
+    process.exit(0);
+  });

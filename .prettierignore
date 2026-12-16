@@ -1,0 +1,7 @@
+node_modules/
+cms-data/
+package-lock.json
+# Hand-written docs and page templates keep their own layout.
+*.md
+*.html
+*.css

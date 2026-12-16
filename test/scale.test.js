@@ -18,29 +18,50 @@ test('dashboard item list pages through many items without searching', async (t)
   assert.equal(first.data.items.length, 25);
   const third = await api('GET', '/collections/notes/items?offset=50');
   assert.equal(third.data.items.length, 10);
-  const ids = new Set([...first.data.items, ...(await api('GET', '/collections/notes/items?offset=25')).data.items, ...third.data.items].map((i) => i.id));
+  const ids = new Set(
+    [...first.data.items, ...(await api('GET', '/collections/notes/items?offset=25')).data.items, ...third.data.items].map((i) => i.id),
+  );
   assert.equal(ids.size, 60);
   const found = await api('GET', '/collections/notes/items?search=Note%2017');
   assert.equal(found.data.total, 1);
 });
 
-test('two instances sharing storage and a shared cache see each other\'s changes at once', async (t) => {
+test("two instances sharing storage and a shared cache see each other's changes at once", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'contentment-'));
   t.after(() => rmSync(dir, { recursive: true }));
   const shared = memoryCache();
   let hits = 0;
-  const counted = { get: async (k) => { hits++; return shared.get(k); }, set: async (k, v) => shared.set(k, v), delete: async (k) => shared.delete(k) };
-  const make = () => createCMS({ storage: { type: 'file', dir }, cacheMs: 0, cache: counted, auth: { getUser: () => ({ id: 'a', email: 'a@x.test', role: 'publisher' }) } });
+  const counted = {
+    get: async (k) => {
+      hits++;
+      return shared.get(k);
+    },
+    set: async (k, v) => shared.set(k, v),
+    delete: async (k) => shared.delete(k),
+  };
+  const make = () =>
+    createCMS({
+      storage: { type: 'file', dir },
+      cacheMs: 0,
+      cache: counted,
+      auth: { getUser: () => ({ id: 'a', email: 'a@x.test', role: 'publisher' }) },
+    });
   const [one, two] = [make(), make()];
   t.after(() => Promise.all([one.close(), two.close()]));
   const call = async (cms, method, path, body) => {
     const me = await (await cms.handle(new Request(`${ORIGIN}/cms/api/me`))).json();
-    const res = await cms.handle(new Request(`${ORIGIN}/cms/api${path}`, { method, body: body && JSON.stringify(body), headers: { origin: ORIGIN, 'content-type': 'application/json', 'x-csrf-token': me.csrf } }));
+    const res = await cms.handle(
+      new Request(`${ORIGIN}/cms/api${path}`, {
+        method,
+        body: body && JSON.stringify(body),
+        headers: { origin: ORIGIN, 'content-type': 'application/json', 'x-csrf-token': me.csrf },
+      }),
+    );
     return { status: res.status, data: await res.json() };
   };
   const saved = await call(one, 'PUT', '/entries/home.title', { type: 'text', value: 'First', rev: 0 });
   await call(one, 'POST', '/entries/home.title/publish', { rev: saved.data.rev });
-  assert.equal((await two.getContent(["home.title"]))["home.title"].value, 'First');
+  assert.equal((await two.getContent(['home.title']))['home.title'].value, 'First');
   const again = await call(two, 'GET', '/entries?keys=home.title');
   const second = await call(two, 'PUT', '/entries/home.title', { type: 'text', value: 'Second', rev: again.data[0].rev });
   assert.equal(second.status, 200);
@@ -89,12 +110,19 @@ test('a write by another instance sharing the cache is never lost by a concurren
   const storage = createStorage({ type: 'file', dir });
   const shared = memoryCache();
   // Instance B writes at the worst moment: the second time A looks in the shared cache during its update.
-  let calls = 0, bWrote = false;
+  let calls = 0,
+    bWrote = false;
   const B = createRecords(storage, shared);
-  const cacheA = { ...shared, get: async (k) => {
-    if (++calls === 2 && !bWrote) { bWrote = true; await B.update('entries/x.json', (o) => ({ n: [...o.n, 'B'] })); }
-    return shared.get(k);
-  } };
+  const cacheA = {
+    ...shared,
+    get: async (k) => {
+      if (++calls === 2 && !bWrote) {
+        bWrote = true;
+        await B.update('entries/x.json', (o) => ({ n: [...o.n, 'B'] }));
+      }
+      return shared.get(k);
+    },
+  };
   const A = createRecords(storage, cacheA);
   await A.create('entries/x.json', { n: [] });
   calls = 0;
@@ -108,7 +136,8 @@ test('a write by another instance sharing the cache is never lost by a concurren
 async function fakeS3(t) {
   const { createServer } = await import('node:http');
   const { createHash } = await import('node:crypto');
-  const objects = new Map(), seen = [];
+  const objects = new Map(),
+    seen = [];
   const server = createServer(async (req, res) => {
     const key = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     seen.push(`${req.method} ${key}`);
@@ -116,16 +145,27 @@ async function fakeS3(t) {
     if (req.method === 'PUT') {
       const chunks = [];
       for await (const c of req) chunks.push(c);
-      const ifMatch = req.headers['if-match'], ifNone = req.headers['if-none-match'];
-      if ((ifNone === '*' && have) || (ifMatch && have?.etag !== ifMatch)) { res.statusCode = 412; return res.end(); }
+      const ifMatch = req.headers['if-match'],
+        ifNone = req.headers['if-none-match'];
+      if ((ifNone === '*' && have) || (ifMatch && have?.etag !== ifMatch)) {
+        res.statusCode = 412;
+        return res.end();
+      }
       const body = Buffer.concat(chunks);
       const etag = `"${createHash('md5').update(body).digest('hex')}"`;
       objects.set(key, { body, etag });
       res.setHeader('etag', etag);
       return res.end();
     }
-    if (req.method === 'DELETE') { objects.delete(key); res.statusCode = 204; return res.end(); }
-    if (!have) { res.statusCode = 404; return res.end(req.method === 'HEAD' ? undefined : '<Code>NoSuchKey</Code>'); }
+    if (req.method === 'DELETE') {
+      objects.delete(key);
+      res.statusCode = 204;
+      return res.end();
+    }
+    if (!have) {
+      res.statusCode = 404;
+      return res.end(req.method === 'HEAD' ? undefined : '<Code>NoSuchKey</Code>');
+    }
     res.setHeader('etag', have.etag);
     res.setHeader('content-length', have.body.length);
     res.end(req.method === 'HEAD' ? undefined : have.body);
@@ -141,14 +181,21 @@ test('direct uploads to a bucket: the dashboard may reach it, and oversized file
   t.after(() => rmSync(dir, { recursive: true }));
   const cms = createCMS({
     storage: { type: 'file', dir, media: { type: 's3', bucket: 'b', accessKeyId: 'a', secretAccessKey: 's', endpoint: s3.endpoint } },
-    maxUploadBytes: 1024, auth: { getUser: () => ({ id: 1, email: 'e@x.test', role: 'editor' }) },
+    maxUploadBytes: 1024,
+    auth: { getUser: () => ({ id: 1, email: 'e@x.test', role: 'editor' }) },
   });
   t.after(() => cms.close());
   const admin = await cms.handle(new Request(`${ORIGIN}/cms/admin`));
   assert.match(admin.headers.get('content-security-policy'), new RegExp(`connect-src 'self' ${s3.endpoint.replaceAll('.', '\\.')};`));
   const { csrf } = await (await cms.handle(new Request(`${ORIGIN}/cms/api/me`))).json();
   const api = async (path, body) => {
-    const res = await cms.handle(new Request(`${ORIGIN}/cms/api${path}`, { method: 'POST', body: JSON.stringify(body), headers: { origin: ORIGIN, 'x-csrf-token': csrf, 'content-type': 'application/json' } }));
+    const res = await cms.handle(
+      new Request(`${ORIGIN}/cms/api${path}`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+        headers: { origin: ORIGIN, 'x-csrf-token': csrf, 'content-type': 'application/json' },
+      }),
+    );
     return { status: res.status, data: await res.json() };
   };
   // A well-behaved upload works.
@@ -172,7 +219,10 @@ test('the memory cache drops the least recently used record, not everything', ()
   c.get('a'); // a is now the most recent
   c.set('d', 'd');
   assert.equal(c.get('b'), undefined, 'oldest unused one goes');
-  assert.deepEqual(['a', 'c', 'd'].map((k) => c.get(k)), ['a', 'c', 'd']);
+  assert.deepEqual(
+    ['a', 'c', 'd'].map((k) => c.get(k)),
+    ['a', 'c', 'd'],
+  );
 });
 
 test('renderPage reads only the entries the page uses', async (t) => {
@@ -180,14 +230,37 @@ test('renderPage reads only the entries the page uses', async (t) => {
   t.after(() => rmSync(dir, { recursive: true }));
   const read = [];
   const shared = memoryCache();
-  const watched = { get: async (k) => { read.push(k); return shared.get(k); }, set: async (k, v) => shared.set(k, v), delete: async (k) => shared.delete(k) };
-  const cms = createCMS({ storage: { type: 'file', dir }, cacheMs: 0, cache: watched, languages: ['en', 'fr'], auth: { getUser: () => ({ id: 'a', email: 'a@x.test', role: 'publisher' }) } });
+  const watched = {
+    get: async (k) => {
+      read.push(k);
+      return shared.get(k);
+    },
+    set: async (k, v) => shared.set(k, v),
+    delete: async (k) => shared.delete(k),
+  };
+  const cms = createCMS({
+    storage: { type: 'file', dir },
+    cacheMs: 0,
+    cache: watched,
+    languages: ['en', 'fr'],
+    auth: { getUser: () => ({ id: 'a', email: 'a@x.test', role: 'publisher' }) },
+  });
   t.after(() => cms.close());
   const me = await (await cms.handle(new Request(`${ORIGIN}/cms/api/me`))).json();
   const put = async (key, value) => {
     const h = { origin: ORIGIN, 'content-type': 'application/json', 'x-csrf-token': me.csrf };
-    const saved = await (await cms.handle(new Request(`${ORIGIN}/cms/api/entries/${key}`, { method: 'PUT', headers: h, body: JSON.stringify({ type: 'text', value, rev: 0 }) }))).json();
-    await cms.handle(new Request(`${ORIGIN}/cms/api/entries/${key}/publish`, { method: 'POST', headers: h, body: JSON.stringify({ rev: saved.rev }) }));
+    const saved = await (
+      await cms.handle(
+        new Request(`${ORIGIN}/cms/api/entries/${key}`, {
+          method: 'PUT',
+          headers: h,
+          body: JSON.stringify({ type: 'text', value, rev: 0 }),
+        }),
+      )
+    ).json();
+    await cms.handle(
+      new Request(`${ORIGIN}/cms/api/entries/${key}/publish`, { method: 'POST', headers: h, body: JSON.stringify({ rev: saved.rev }) }),
+    );
   };
   for (let i = 0; i < 30; i++) await put(`other.${i}`, `x${i}`);
   await put('home.title', 'Hello');
@@ -197,4 +270,61 @@ test('renderPage reads only the entries the page uses', async (t) => {
   assert.match((await cms.renderPage(page, { url: '/' })).html, />Hello</);
   assert.match((await cms.renderPage(page, { url: '/fr/' })).html, />Bonjour</);
   assert.ok(!read.some((k) => k.includes('other.')), `read: ${read.filter((k) => k.startsWith('entries/')).join(', ')}`);
+});
+
+test('database index: a failed sync keeps the old rows, and racing syncs and writes do not clash', async (t) => {
+  const { createStorage } = await import('../src/storage.js');
+  const dir = mkdtempSync(join(tmpdir(), 'contentment-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const storage = createStorage({ type: 'sqlite', file: join(dir, 'cms.db') });
+  t.after(() => storage.close?.());
+  const doc = (title) => ({ collection: 'posts', visible: true, nextAt: null, text: title, fields: { title: { s: title, n: null } } });
+  const q = (title) =>
+    storage.index.query('posts', {
+      where: [{ field: 'title', s: title, n: null }],
+      search: '',
+      sort: { field: 'title', desc: false },
+      limit: 10,
+      offset: 0,
+    });
+  await storage.index.sync('items/posts/a.json', doc('one'));
+  const broken = {
+    ...doc('two'),
+    fields: {
+      get title() {
+        throw new Error('half way');
+      },
+    },
+  };
+  await assert.rejects(storage.index.sync('items/posts/a.json', broken), /half way/);
+  assert.deepEqual((await q('one')).keys, ['items/posts/a.json'], 'old rows are still there');
+  await Promise.all(Array.from({ length: 20 }, (_, i) => storage.index.sync('items/posts/a.json', doc(`v${i}`))));
+  const found = await Promise.all(Array.from({ length: 20 }, (_, i) => q(`v${i}`)));
+  assert.equal(found.filter((r) => r.total === 1).length, 1, 'exactly one version is indexed');
+  await Promise.all(Array.from({ length: 10 }, (_, i) => storage.put('entries/race.json', JSON.stringify({ i }))));
+  assert.ok(await storage.get('entries/race.json'));
+});
+
+test('file storage: a stale lock is taken over, and a lock is only removed by its owner', async (t) => {
+  const { createStorage } = await import('../src/storage.js');
+  const { writeFileSync, existsSync, utimesSync, mkdirSync, readdirSync } = await import('node:fs');
+  const dir = mkdtempSync(join(tmpdir(), 'contentment-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const storage = createStorage({ type: 'file', dir });
+  mkdirSync(join(dir, 'entries'));
+  const lock = join(dir, 'entries', 'a.json.lock');
+  writeFileSync(lock, 'someone who crashed');
+  const old = new Date(Date.now() - 60000);
+  utimesSync(lock, old, old);
+  await storage.put('entries/a.json', '{"a":1}');
+  assert.equal(existsSync(lock), false);
+  assert.deepEqual(readdirSync(join(dir, 'entries')), ['a.json'], 'no temporary or stale files are left');
+  // Concurrent compare-and-swap writes: every one lands or reports a clash, none is lost.
+  const results = await Promise.allSettled(
+    Array.from({ length: 10 }, async () => {
+      const cur = await storage.get('entries/a.json');
+      return storage.put('entries/a.json', String(Number(JSON.parse(cur.body).a ?? 0) + 1), { ifMatch: cur.etag });
+    }),
+  );
+  assert.ok(results.some((r) => r.status === 'fulfilled'));
 });

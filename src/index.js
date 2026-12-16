@@ -15,7 +15,11 @@ export function toNode(cms) {
       const headers = new Headers();
       for (const [k, v] of Object.entries(req.headers)) if (!k.startsWith(':')) headers.set(k, Array.isArray(v) ? v.join(', ') : v);
       const hasBody = !['GET', 'HEAD'].includes(req.method);
-      request = new Request(url.origin + path, { method: req.method, headers, ...(hasBody && { body: Readable.toWeb(req), duplex: 'half' }) });
+      request = new Request(url.origin + path, {
+        method: req.method,
+        headers,
+        ...(hasBody && { body: Readable.toWeb(req), duplex: 'half' }),
+      });
     } catch {
       // Only a request Node accepted but the web Request cannot express (a bad Host header, say) ends up here.
       res.statusCode = 400;
@@ -44,6 +48,8 @@ export function toNode(cms) {
     if (set.length) res.setHeader('set-cookie', set);
     if (!response.body || req.method === 'HEAD') return res.end();
     // Stream the body (pictures, exports) instead of holding it all in memory first.
-    Readable.fromWeb(response.body).on('error', (e) => res.destroy(e)).pipe(res);
+    Readable.fromWeb(response.body)
+      .on('error', (e) => res.destroy(e))
+      .pipe(res);
   };
 }

@@ -6,30 +6,51 @@ import { randomUUID } from 'node:crypto';
 import { Conflict } from './conflict.js';
 
 const load = async (name) => {
-  try { return await import(name); }
-  catch (e) {
+  try {
+    return await import(name);
+  } catch (e) {
     if (e.code !== 'ERR_MODULE_NOT_FOUND') throw e;
-    throw new Error(`Install the database driver first: npm install ${name}`);
+    throw new Error(`Install the database driver first: npm install ${name}`, { cause: e });
   }
 };
 
-/** Each dialect provides query(sql with ? marks, params) -> {rows, changed} and close(). */
+/** Each dialect provides query(sql with ? marks, params) -> {rows, changed}, transaction(fn(query)) and close(). */
 const DIALECTS = {
   async mariadb({ pool, url, ...options }) {
     const own = !pool;
     if (own) {
-      delete options.type; delete options.table; delete options.media;
+      delete options.type;
+      delete options.table;
+      delete options.media;
       const driver = await load('mariadb');
       // The connector accepts mariadb:// URLs only.
       pool = driver.createPool(url ? url.replace(/^mysql:/, 'mariadb:') : { connectionLimit: 5, ...options });
     }
+    const run = async (on, sql, params = []) => {
+      const out = await on.query(sql, params);
+      return Array.isArray(out) ? { rows: out, changed: 0 } : { rows: [], changed: Number(out.affectedRows) };
+    };
     return {
       // utf8mb4_bin so that sorting matches the other databases and file storage.
-      text: 'CHARACTER SET utf8mb4 COLLATE utf8mb4_bin', long: 'MEDIUMTEXT', float: 'DOUBLE', key: 'VARBINARY(191)',
+      text: 'CHARACTER SET utf8mb4 COLLATE utf8mb4_bin',
+      long: 'MEDIUMTEXT',
+      float: 'DOUBLE',
+      key: 'VARBINARY(191)',
       columns: 'k VARBINARY(191) PRIMARY KEY, etag CHAR(36) NOT NULL, body LONGBLOB NOT NULL, modified BIGINT NOT NULL',
-      async query(sql, params = []) {
-        const out = await pool.query(sql, params);
-        return Array.isArray(out) ? { rows: out, changed: 0 } : { rows: [], changed: Number(out.affectedRows) };
+      query: (sql, params) => run(pool, sql, params),
+      async transaction(fn) {
+        const conn = await pool.getConnection();
+        try {
+          await conn.beginTransaction();
+          const result = await fn((sql, params) => run(conn, sql, params));
+          await conn.commit();
+          return result;
+        } catch (e) {
+          await conn.rollback().catch(() => {});
+          throw e;
+        } finally {
+          conn.release();
+        }
       },
       isDuplicate: (e) => e.code === 'ER_DUP_ENTRY',
       isClash: (e) => ['ER_LOCK_DEADLOCK', 'ER_CHECKREAD', 'ER_LOCK_WAIT_TIMEOUT'].includes(e.code),
@@ -40,18 +61,41 @@ const DIALECTS = {
   async postgres({ pool, url, ...options }) {
     const own = !pool;
     if (own) {
-      delete options.type; delete options.table; delete options.media;
+      delete options.type;
+      delete options.table;
+      delete options.media;
       const { default: pg } = await load('pg');
       pool = new pg.Pool({ max: 5, ...(url ? { connectionString: url } : options) });
       pool.on('error', (e) => console.error('[contentment] database connection lost:', e.message));
     }
+    const run = async (on, sql, params = []) => {
+      let n = 0;
+      const out = await on.query(
+        sql.replace(/\?/g, () => `$${++n}`),
+        params,
+      );
+      return { rows: out.rows, changed: out.rowCount };
+    };
     return {
-      text: 'COLLATE "C"', long: 'TEXT', float: 'DOUBLE PRECISION', key: 'VARCHAR(191) COLLATE "C"',
+      text: 'COLLATE "C"',
+      long: 'TEXT',
+      float: 'DOUBLE PRECISION',
+      key: 'VARCHAR(191) COLLATE "C"',
       columns: 'k VARCHAR(191) COLLATE "C" PRIMARY KEY, etag CHAR(36) NOT NULL, body BYTEA NOT NULL, modified BIGINT NOT NULL',
-      async query(sql, params = []) {
-        let n = 0;
-        const out = await pool.query(sql.replace(/\?/g, () => `$${++n}`), params);
-        return { rows: out.rows, changed: out.rowCount };
+      query: (sql, params) => run(pool, sql, params),
+      async transaction(fn) {
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          const result = await fn((sql, params) => run(client, sql, params));
+          await client.query('COMMIT');
+          return result;
+        } catch (e) {
+          await client.query('ROLLBACK').catch(() => {});
+          throw e;
+        } finally {
+          client.release();
+        }
       },
       isDuplicate: (e) => e.code === '23505',
       isClash: (e) => ['40001', '40P01'].includes(e.code),
@@ -66,13 +110,34 @@ const DIALECTS = {
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     const db = new DatabaseSync(file);
     db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
+    const query = async (sql, params = []) => {
+      const statement = db.prepare(sql);
+      if (/^SELECT/.test(sql)) return { rows: statement.all(...params), changed: 0 };
+      return { rows: [], changed: Number(statement.run(...params).changes) };
+    };
+    let queue = Promise.resolve();
     return {
-      text: '', long: 'TEXT', float: 'REAL', key: 'TEXT',
+      text: '',
+      long: 'TEXT',
+      float: 'REAL',
+      key: 'TEXT',
       columns: 'k TEXT PRIMARY KEY, etag TEXT NOT NULL, body BLOB NOT NULL, modified INTEGER NOT NULL',
-      async query(sql, params = []) {
-        const statement = db.prepare(sql);
-        if (/^SELECT/.test(sql)) return { rows: statement.all(...params), changed: 0 };
-        return { rows: [], changed: Number(statement.run(...params).changes) };
+      query,
+      // One connection, so transactions take turns.
+      transaction(fn) {
+        const turn = queue.then(async () => {
+          db.exec('BEGIN IMMEDIATE');
+          try {
+            const result = await fn(query);
+            db.exec('COMMIT');
+            return result;
+          } catch (e) {
+            db.exec('ROLLBACK');
+            throw e;
+          }
+        });
+        queue = turn.catch(() => {});
+        return turn;
       },
       isDuplicate: (e) => /UNIQUE constraint/.test(e.message),
       isClash: () => false,
@@ -89,49 +154,87 @@ export function databaseStorage(config, check, checkPrefix) {
   if (!/^[a-zA-Z_]\w{0,62}$/.test(table)) throw new TypeError('storage.table must be letters, numbers and underscores');
   let ready;
 
-  const connect = () => (ready ??= (async () => {
-    const db = await DIALECTS[config.type](config);
-    try {
-      // Look before creating, so an account without CREATE rights can use a prepared table.
-      await db.query(`SELECT k FROM ${table} WHERE 1 = 0`).catch(() =>
-        db.query(`CREATE TABLE IF NOT EXISTS ${table} (${db.columns})`));
-    } catch (e) { await db.close(); throw e; }
-    return db;
-  })().catch((e) => { ready = undefined; throw e; }));
+  const connect = () =>
+    (ready ??= (async () => {
+      const db = await DIALECTS[config.type](config);
+      try {
+        // Look before creating, so an account without CREATE rights can use a prepared table.
+        await db.query(`SELECT k FROM ${table} WHERE 1 = 0`).catch(() => db.query(`CREATE TABLE IF NOT EXISTS ${table} (${db.columns})`));
+      } catch (e) {
+        await db.close();
+        throw e;
+      }
+      return db;
+    })().catch((e) => {
+      ready = undefined;
+      throw e;
+    }));
 
   async function write(db, sql, params) {
-    try { return (await db.query(sql, params)).changed; }
-    catch (e) { if (db.isDuplicate(e) || db.isClash(e)) throw new Conflict(); throw e; }
+    try {
+      return (await db.query(sql, params)).changed;
+    } catch (e) {
+      if (db.isDuplicate(e) || db.isClash(e)) throw new Conflict();
+      throw e;
+    }
   }
 
   // Extra tables holding one column per searchable value, built from the published version.
   const items = `${table}_items`;
   const fields = `${table}_fields`;
   let indexReady;
-  const indexed = () => (indexReady ??= (async () => {
-    const db = await connect();
-    const ensure = (name, ...statements) => db.query(`SELECT k FROM ${name} WHERE 1 = 0`)
-      .catch(async () => { for (const sql of statements) await db.query(sql); });
-    await ensure(items,
-      `CREATE TABLE IF NOT EXISTS ${items} (k ${db.key} PRIMARY KEY, coll VARCHAR(40) NOT NULL, visible SMALLINT NOT NULL, next_at BIGINT, q ${db.long} ${db.text} NOT NULL)`,
-      `CREATE INDEX ${items}_coll ON ${items} (coll, visible, next_at)`);
-    await ensure(fields,
-      `CREATE TABLE IF NOT EXISTS ${fields} (k ${db.key} NOT NULL, coll VARCHAR(40) NOT NULL, field VARCHAR(40) NOT NULL, s VARCHAR(191) ${db.text}, n ${db.float}, PRIMARY KEY (k, field))`,
-      `CREATE INDEX ${fields}_s ON ${fields} (coll, field, s)`,
-      `CREATE INDEX ${fields}_n ON ${fields} (coll, field, n)`);
-    return db;
-  })().catch((e) => { indexReady = undefined; throw e; }));
+  const indexed = () =>
+    (indexReady ??= (async () => {
+      const db = await connect();
+      const ensure = (name, ...statements) =>
+        db.query(`SELECT k FROM ${name} WHERE 1 = 0`).catch(async () => {
+          for (const sql of statements) await db.query(sql);
+        });
+      await ensure(
+        items,
+        `CREATE TABLE IF NOT EXISTS ${items} (k ${db.key} PRIMARY KEY, coll VARCHAR(40) NOT NULL, visible SMALLINT NOT NULL, next_at BIGINT, q ${db.long} ${db.text} NOT NULL)`,
+        `CREATE INDEX ${items}_coll ON ${items} (coll, visible, next_at)`,
+      );
+      await ensure(
+        fields,
+        `CREATE TABLE IF NOT EXISTS ${fields} (k ${db.key} NOT NULL, coll VARCHAR(40) NOT NULL, field VARCHAR(40) NOT NULL, s VARCHAR(191) ${db.text}, n ${db.float}, PRIMARY KEY (k, field))`,
+        `CREATE INDEX ${fields}_s ON ${fields} (coll, field, s)`,
+        `CREATE INDEX ${fields}_n ON ${fields} (coll, field, n)`,
+      );
+      return db;
+    })().catch((e) => {
+      indexReady = undefined;
+      throw e;
+    }));
 
   const index = {
     /** Replaces the rows for one item; doc null removes them. */
+    // In one transaction, so a search never sees the item half-replaced and a crash leaves the old rows. Two syncs
+    // of the same item can clash; the later one simply tries again.
     async sync(k, doc) {
       const db = await indexed();
-      await write(db, `DELETE FROM ${fields} WHERE k = ?`, [k]);
-      await write(db, `DELETE FROM ${items} WHERE k = ?`, [k]);
-      if (!doc) return;
-      await write(db, `INSERT INTO ${items} (k, coll, visible, next_at, q) VALUES (?, ?, ?, ?, ?)`, [k, doc.collection, doc.visible ? 1 : 0, doc.nextAt, doc.text]);
-      for (const [name, v] of Object.entries(doc.fields)) {
-        await write(db, `INSERT INTO ${fields} (k, coll, field, s, n) VALUES (?, ?, ?, ?, ?)`, [k, doc.collection, name, v.s, v.n]);
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await db.transaction(async (query) => {
+            const tx = { query, isDuplicate: db.isDuplicate, isClash: db.isClash };
+            await write(tx, `DELETE FROM ${fields} WHERE k = ?`, [k]);
+            await write(tx, `DELETE FROM ${items} WHERE k = ?`, [k]);
+            if (!doc) return;
+            await write(tx, `INSERT INTO ${items} (k, coll, visible, next_at, q) VALUES (?, ?, ?, ?, ?)`, [
+              k,
+              doc.collection,
+              doc.visible ? 1 : 0,
+              doc.nextAt,
+              doc.text,
+            ]);
+            for (const [name, v] of Object.entries(doc.fields)) {
+              await write(tx, `INSERT INTO ${fields} (k, coll, field, s, n) VALUES (?, ?, ?, ?, ?)`, [k, doc.collection, name, v.s, v.n]);
+            }
+          });
+        } catch (e) {
+          if (!(e instanceof Conflict) || attempt >= 4) throw e;
+          await new Promise((r) => setTimeout(r, Math.random() * 30 * (attempt + 1)));
+        }
       }
     },
     /** Items whose scheduled time has passed since they were indexed. */
@@ -159,9 +262,12 @@ export function databaseStorage(config, check, checkPrefix) {
       const [{ total }] = (await db.query(`SELECT COUNT(*) AS total FROM ${items} i WHERE ${where}`, params)).rows;
       const order = q.sort.desc ? 'DESC' : 'ASC';
       // limit and offset are checked integers.
-      const { rows } = await db.query(`SELECT i.k AS k FROM ${items} i LEFT JOIN ${fields} o ON o.k = i.k AND o.field = ?
+      const { rows } = await db.query(
+        `SELECT i.k AS k FROM ${items} i LEFT JOIN ${fields} o ON o.k = i.k AND o.field = ?
         WHERE ${where} ORDER BY CASE WHEN o.k IS NULL THEN 1 ELSE 0 END, o.n ${order}, o.s ${order}, i.k ASC
-        LIMIT ${q.limit} OFFSET ${q.offset}`, [q.sort.field, ...params]);
+        LIMIT ${q.limit} OFFSET ${q.offset}`,
+        [q.sort.field, ...params],
+      );
       return { keys: rows.map((r) => r.k.toString()), total: Number(total) };
     },
   };
@@ -180,10 +286,20 @@ export function databaseStorage(config, check, checkPrefix) {
       const etag = randomUUID();
       const values = [etag, Buffer.from(body), Date.now()];
       const insert = () => write(db, `INSERT INTO ${table} (etag, body, modified, k) VALUES (?, ?, ?, ?)`, [...values, key]);
-      const update = (extra, params) => write(db, `UPDATE ${table} SET etag = ?, body = ?, modified = ? WHERE k = ?${extra}`, [...values, key, ...params]);
+      const update = (extra, params) =>
+        write(db, `UPDATE ${table} SET etag = ?, body = ?, modified = ? WHERE k = ?${extra}`, [...values, key, ...params]);
       if (onlyIfNew) await insert();
-      else if (ifMatch) { if (!(await update(' AND etag = ?', [ifMatch]))) throw new Conflict(); }
-      else if (!(await update('', []))) await insert();
+      else if (ifMatch) {
+        if (!(await update(' AND etag = ?', [ifMatch]))) throw new Conflict();
+      } else if (!(await update('', []))) {
+        // Two writers may both find no row and both insert: the one that loses updates instead.
+        try {
+          await insert();
+        } catch (e) {
+          if (!(e instanceof Conflict)) throw e;
+          await update('', []);
+        }
+      }
       return etag;
     },
     async delete(key) {
@@ -197,7 +313,9 @@ export function databaseStorage(config, check, checkPrefix) {
       const { rows } = await db.query(`SELECT k, etag, modified FROM ${table} WHERE k >= ? AND k < ?`, [prefix, `${prefix.slice(0, -1)}0`]);
       return rows.map((r) => ({ key: r.k.toString(), etag: r.etag, modified: Number(r.modified) }));
     },
-    async verify() { await connect(); },
+    async verify() {
+      await connect();
+    },
     async close() {
       const open = ready;
       ready = undefined;

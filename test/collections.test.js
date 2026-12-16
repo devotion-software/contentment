@@ -10,8 +10,13 @@ const OTHER = process.env.TEST_STORAGE && JSON.parse(process.env.TEST_STORAGE);
 const COLLECTIONS = {
   products: {
     fields: {
-      name: { type: 'text', required: true }, price: 'number', featured: 'boolean', released: 'date',
-      category: { type: 'select', options: ['bread', 'cake'] }, description: 'rich', photo: 'image',
+      name: { type: 'text', required: true },
+      price: 'number',
+      featured: 'boolean',
+      released: 'date',
+      category: { type: 'select', options: ['bread', 'cake'] },
+      description: 'rich',
+      photo: 'image',
     },
   },
 };
@@ -19,18 +24,29 @@ const COLLECTIONS = {
 async function setup(t, collections = COLLECTIONS) {
   const dir = mkdtempSync(join(tmpdir(), 'contentment-'));
   const id = dir.slice(-6);
-  const storage = !OTHER ? { type: 'file', dir } : OTHER.type === 's3' ? { ...OTHER, prefix: `run/${id}` }
-    : { ...OTHER, table: `c_${id}`, file: join(dir, 'cms.db') };
+  const storage = !OTHER
+    ? { type: 'file', dir }
+    : OTHER.type === 's3'
+      ? { ...OTHER, prefix: `run/${id}` }
+      : { ...OTHER, table: `c_${id}`, file: join(dir, 'cms.db') };
   let role = 'publisher';
-  const make = (cols) => createCMS({ storage, cacheMs: 0, collections: cols, auth: { getUser: () => (role ? { id: 1, email: 'p@x.test', role } : null) } });
+  const make = (cols) =>
+    createCMS({ storage, cacheMs: 0, collections: cols, auth: { getUser: () => (role ? { id: 1, email: 'p@x.test', role } : null) } });
   const open = [make(collections)];
-  t.after(async () => { for (const c of open) await c.close(); rmSync(dir, { recursive: true }); });
+  t.after(async () => {
+    for (const c of open) await c.close();
+    rmSync(dir, { recursive: true });
+  });
   let cms = open[0];
   const call = async (path, method = 'GET', body) => {
     const me = method === 'GET' ? {} : await (await cms.handle(new Request(`${ORIGIN}/cms/api/me`))).json();
-    const res = await cms.handle(new Request(`${ORIGIN}/cms/api${path}`, {
-      method, body: body && JSON.stringify(body), headers: { origin: ORIGIN, 'content-type': 'application/json', 'x-csrf-token': me.csrf ?? '' },
-    }));
+    const res = await cms.handle(
+      new Request(`${ORIGIN}/cms/api${path}`, {
+        method,
+        body: body && JSON.stringify(body),
+        headers: { origin: ORIGIN, 'content-type': 'application/json', 'x-csrf-token': me.csrf ?? '' },
+      }),
+    );
     return { status: res.status, data: await res.json() };
   };
   const items = '/collections/products/items';
@@ -41,16 +57,33 @@ async function setup(t, collections = COLLECTIONS) {
     return made.data;
   };
   return {
-    call, add, items, get cms() { return cms; },
-    as: (r) => { role = r; },
-    reopen: (cols) => { cms = make(cols); open.push(cms); },
+    call,
+    add,
+    items,
+    get cms() {
+      return cms;
+    },
+    as: (r) => {
+      role = r;
+    },
+    reopen: (cols) => {
+      cms = make(cols);
+      open.push(cms);
+    },
   };
 }
 const names = (r) => r.items.map((i) => i.name);
 
 test('filtering, sorting, searching and paging', async (t) => {
   const { cms, add, call } = await setup(t);
-  await add({ name: 'Sourdough', price: 4.5, category: 'bread', featured: true, description: '<p>Slow <b>fermented</b> &amp; crusty</p>', released: '2026-02-01' });
+  await add({
+    name: 'Sourdough',
+    price: 4.5,
+    category: 'bread',
+    featured: true,
+    description: '<p>Slow <b>fermented</b> &amp; crusty</p>',
+    released: '2026-02-01',
+  });
   await add({ name: 'brownie', price: 3, category: 'cake', description: '<p>100% cocoa_rich!</p>' });
   await add({ name: 'Rye', price: 5, category: 'bread', featured: false, released: '2025-12-01' });
   await add({ name: 'Mystery' });
@@ -83,7 +116,7 @@ test('drafts, scheduling, unpublish, slugs and deleting', async (t) => {
   const first = await add({ name: 'Crème Brûlée!' });
   const second = await add({ name: 'Creme brulee' }, false);
   assert.deepEqual([first.slug, second.slug], ['creme-brulee', 'creme-brulee-2']);
-  assert.equal((await cms.findBySlug('products', 'creme-brulee-2')), null);
+  assert.equal(await cms.findBySlug('products', 'creme-brulee-2'), null);
   await call(`${items}/${first.id}`, 'PUT', { value: { name: 'Changed, not published' }, rev: 1 });
   assert.equal((await cms.findBySlug('products', 'creme-brulee')).name, 'Crème Brûlée!');
 
@@ -126,7 +159,19 @@ test('adding a field later reindexes existing items', async (t) => {
 });
 
 test('bad collection definitions are refused', () => {
-  for (const collections of [{ 'Bad Name': { fields: { a: 'text' } } }, { x: { fields: { slug: 'text' } } }, { x: { fields: { a: 'blob' } } }, { x: {} }]) {
+  for (const collections of [
+    { 'Bad Name': { fields: { a: 'text' } } },
+    { x: { fields: { slug: 'text' } } },
+    { x: { fields: { a: 'blob' } } },
+    { x: {} },
+  ]) {
     assert.throws(() => createCMS({ collections }), TypeError);
   }
+});
+
+test('a blank filter on a number field is refused instead of matching 0', async () => {
+  const { defineCollections, parseQuery } = await import('../src/collections.js');
+  const c = defineCollections({ products: { fields: { name: 'text', price: 'number' } } }).get('products');
+  for (const blank of ['', '  ']) assert.throws(() => parseQuery(c, { where: { price: blank } }), /must be a number/);
+  assert.equal(parseQuery(c, { where: { price: '0' } }).where[0].n, 0);
 });

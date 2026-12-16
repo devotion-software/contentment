@@ -11,12 +11,39 @@ const OTHER = process.env.TEST_STORAGE && JSON.parse(process.env.TEST_STORAGE);
 export async function setup(t, options = {}, who = 'publisher') {
   const dir = mkdtempSync(join(tmpdir(), 'contentment-'));
   const id = dir.slice(-6);
-  const storage = !OTHER ? { type: 'file', dir } : OTHER.type === 's3' ? { ...OTHER, prefix: `run/${id}` } : { ...OTHER, table: `s_${id}`, file: join(dir, 'cms.db') };
-  const cms = createCMS({ storage, cacheMs: 0, auth: { getUser: (req) => (req.headers.get('x-test-user') ? JSON.parse(req.headers.get('x-test-user')) : typeof who === 'function' ? who(req) : typeof who === 'string' ? { id: 1, email: 'p@x.test', role: who } : who) }, ...options });
-  t.after(async () => { await cms.close(); rmSync(dir, { recursive: true }); });
+  const storage = !OTHER
+    ? { type: 'file', dir }
+    : OTHER.type === 's3'
+      ? { ...OTHER, prefix: `run/${id}` }
+      : { ...OTHER, table: `s_${id}`, file: join(dir, 'cms.db') };
+  const cms = createCMS({
+    storage,
+    cacheMs: 0,
+    auth: {
+      getUser: (req) =>
+        req.headers.get('x-test-user')
+          ? JSON.parse(req.headers.get('x-test-user'))
+          : typeof who === 'function'
+            ? who(req)
+            : typeof who === 'string'
+              ? { id: 1, email: 'p@x.test', role: who }
+              : who,
+    },
+    ...options,
+  });
+  t.after(async () => {
+    await cms.close();
+    rmSync(dir, { recursive: true });
+  });
   const { csrf } = await (await cms.handle(new Request(`${ORIGIN}/cms/api/me`))).json();
   const api = async (method, path, body, headers = {}) => {
-    const res = await cms.handle(new Request(`${ORIGIN}/cms/api${path}`, { method, body: body === undefined ? undefined : JSON.stringify(body), headers: { origin: ORIGIN, 'x-csrf-token': csrf, 'content-type': 'application/json', ...headers } }));
+    const res = await cms.handle(
+      new Request(`${ORIGIN}/cms/api${path}`, {
+        method,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        headers: { origin: ORIGIN, 'x-csrf-token': csrf, 'content-type': 'application/json', ...headers },
+      }),
+    );
     return { status: res.status, data: await res.json().catch(() => null) };
   };
   const page = async (key, type, value, lang) => {
@@ -35,4 +62,3 @@ export async function setup(t, options = {}, who = 'publisher') {
   };
   return { cms, api, page, as };
 }
-

@@ -24,8 +24,13 @@ export class SiteClient {
   constructor({ url, token, fetch: fetcher }) {
     this.fetcher = fetcher ?? globalThis.fetch;
     let u;
-    try { u = new URL(url); } catch { throw new Error('CONTENTMENT_URL must be the address of the CMS, such as https://example.com/cms'); }
-    if (u.protocol !== 'https:' && !(u.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(u.hostname))) throw new Error('CONTENTMENT_URL must use https');
+    try {
+      u = new URL(url);
+    } catch {
+      throw new Error('CONTENTMENT_URL must be the address of the CMS, such as https://example.com/cms');
+    }
+    if (u.protocol !== 'https:' && !(u.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(u.hostname)))
+      throw new Error('CONTENTMENT_URL must use https');
     if (!/^cmt_[\w-]+$/.test(token ?? '')) throw new Error('CONTENTMENT_TOKEN must be a token made in the dashboard (starts with cmt_)');
     this.base = u.href.replace(/\/+$/, '');
     this.origin = u.origin;
@@ -41,8 +46,11 @@ export class SiteClient {
     }
     if (body !== undefined) headers['content-type'] = raw ? 'application/octet-stream' : 'application/json';
     const res = await this.fetcher(`${this.base}/api${path}`, {
-      method, headers, body: raw ? body : body === undefined ? undefined : JSON.stringify(body),
-      redirect: 'error', signal: AbortSignal.timeout(30000),
+      method,
+      headers,
+      body: raw ? body : body === undefined ? undefined : JSON.stringify(body),
+      redirect: 'error',
+      signal: AbortSignal.timeout(30000),
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok) return data;
@@ -50,14 +58,37 @@ export class SiteClient {
       this.csrf = null;
       return this.call(method, path, body, { raw, retried: true });
     }
-    throw new Error(res.status === 401 ? 'The token was refused: it may be wrong, revoked or expired' : data.error || `Request failed (${res.status})`);
+    throw new Error(
+      res.status === 401 ? 'The token was refused: it may be wrong, revoked or expired' : data.error || `Request failed (${res.status})`,
+    );
   }
 }
 
-const short = (v, n = 300) => (typeof v === 'string' ? (v.length > n ? `${v.slice(0, n)}… [${v.length} characters; use the get_ tool for all of it]` : v)
-  : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, short(x, n)])) : v);
-const entryOut = (e, full) => ({ key: e.key, type: e.type, status: e.status, scheduled: e.scheduled.map((x) => new Date(x.at).toISOString()), updatedBy: e.updatedBy, rev: e.rev, value: full ? e.value : short(e.value) });
-const itemOut = (i, full) => ({ id: i.id, slug: i.slug, status: i.status, scheduled: i.scheduled.map((x) => new Date(x.at).toISOString()), updatedBy: i.updatedBy, value: full ? i.value : short(i.value) });
+const short = (v, n = 300) =>
+  typeof v === 'string'
+    ? v.length > n
+      ? `${v.slice(0, n)}… [${v.length} characters; use the get_ tool for all of it]`
+      : v
+    : v && typeof v === 'object'
+      ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, short(x, n)]))
+      : v;
+const entryOut = (e, full) => ({
+  key: e.key,
+  type: e.type,
+  status: e.status,
+  scheduled: e.scheduled.map((x) => new Date(x.at).toISOString()),
+  updatedBy: e.updatedBy,
+  rev: e.rev,
+  value: full ? e.value : short(e.value),
+});
+const itemOut = (i, full) => ({
+  id: i.id,
+  slug: i.slug,
+  status: i.status,
+  scheduled: i.scheduled.map((x) => new Date(x.at).toISOString()),
+  updatedBy: i.updatedBy,
+  value: full ? i.value : short(i.value),
+});
 const when = (at) => {
   if (at === undefined) return undefined;
   const t = Date.parse(at);
@@ -75,40 +106,103 @@ export function createTools(site, { uploadDir } = {}) {
   const item = (c, id) => site.call('GET', `${itemsPath(c)}/${encodeURIComponent(id)}`);
   const tools = [];
   const tool = (level, name, description, properties, required, fn, readOnly = level === 'read') =>
-    tools.push({ level, name, fn, def: { name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false }, annotations: { readOnlyHint: readOnly, destructiveHint: name.startsWith('delete') || name === 'unpublish_item', openWorldHint: false } } });
-
-  tool('read', 'site_info', 'Start here. Shows who you are acting as, your access level, and the collections and their fields.', {}, [], async () => {
-    const [me, collections] = await Promise.all([site.call('GET', '/me'), site.call('GET', '/collections')]);
-    return { actingAs: me.user?.email, role: me.user?.role, access: me.cap, collections };
-  });
-
-  tool('read', 'list_content', 'Lists page content entries (not collection items) with status and a short preview of each value.',
-    { search: { type: 'string', description: 'Only entries whose key or text contains this' }, include_seo: { type: 'boolean' } }, [], async ({ search = '', include_seo }) => {
-      const term = search.toLowerCase();
-      return (await site.call('GET', '/entries')).filter((e) => (include_seo || e.type !== 'seo') && (!term || `${e.key} ${JSON.stringify(e.value)}`.toLowerCase().includes(term))).slice(0, 200).map((e) => entryOut(e));
+    tools.push({
+      level,
+      name,
+      fn,
+      def: {
+        name,
+        description,
+        inputSchema: { type: 'object', properties, required, additionalProperties: false },
+        annotations: {
+          readOnlyHint: readOnly,
+          destructiveHint: name.startsWith('delete') || name === 'unpublish_item',
+          openWorldHint: false,
+        },
+      },
     });
+
+  tool(
+    'read',
+    'site_info',
+    'Start here. Shows who you are acting as, your access level, and the collections and their fields.',
+    {},
+    [],
+    async () => {
+      const [me, collections] = await Promise.all([site.call('GET', '/me'), site.call('GET', '/collections')]);
+      return { actingAs: me.user?.email, role: me.user?.role, access: me.cap, collections };
+    },
+  );
+
+  tool(
+    'read',
+    'list_content',
+    'Lists page content entries (not collection items) with status and a short preview of each value.',
+    { search: { type: 'string', description: 'Only entries whose key or text contains this' }, include_seo: { type: 'boolean' } },
+    [],
+    async ({ search = '', include_seo }) => {
+      const term = search.toLowerCase();
+      return (await site.call('GET', '/entries'))
+        .filter((e) => (include_seo || e.type !== 'seo') && (!term || `${e.key} ${JSON.stringify(e.value)}`.toLowerCase().includes(term)))
+        .slice(0, 200)
+        .map((e) => entryOut(e));
+    },
+  );
   tool('read', 'get_content', 'Gets the full draft value of one content entry.', { key: S.key }, ['key'], async ({ key }) => {
     const e = await entry(key);
     if (!e) throw new Error(`No content with key "${key}" yet`);
     return entryOut(e, true);
   });
-  tool('read', 'list_items', 'Lists items of a collection, most recently changed first (newest first when searching), 25 at a time.', { collection: COLLECTION, search: S.string, offset: { type: 'integer', minimum: 0 } }, ['collection'], async ({ collection, search = '', offset = 0 }) => {
-    offset = whole(offset, 'offset', 0, 1e6);
-    const r = await site.call('GET', `${itemsPath(collection)}?search=${encodeURIComponent(search)}&offset=${offset}`);
-    return { total: r.total, offset, items: r.items.map((i) => itemOut(i)) };
-  });
-  tool('read', 'get_item', 'Gets the full draft of one collection item.', { collection: COLLECTION, id: ID }, ['collection', 'id'], async ({ collection, id }) => itemOut(await item(collection, id), true));
-  tool('read', 'list_versions', 'Shows the publishing history of a content entry (give key) or collection item (give collection and id).',
-    { key: S.key, collection: COLLECTION, id: ID }, [], async ({ key, collection, id }) => {
+  tool(
+    'read',
+    'list_items',
+    'Lists items of a collection, most recently changed first (newest first when searching), 25 at a time.',
+    { collection: COLLECTION, search: S.string, offset: { type: 'integer', minimum: 0 } },
+    ['collection'],
+    async ({ collection, search = '', offset = 0 }) => {
+      offset = whole(offset, 'offset', 0, 1e6);
+      const r = await site.call('GET', `${itemsPath(collection)}?search=${encodeURIComponent(search)}&offset=${offset}`);
+      return { total: r.total, offset, items: r.items.map((i) => itemOut(i)) };
+    },
+  );
+  tool(
+    'read',
+    'get_item',
+    'Gets the full draft of one collection item.',
+    { collection: COLLECTION, id: ID },
+    ['collection', 'id'],
+    async ({ collection, id }) => itemOut(await item(collection, id), true),
+  );
+  tool(
+    'read',
+    'list_versions',
+    'Shows the publishing history of a content entry (give key) or collection item (give collection and id).',
+    { key: S.key, collection: COLLECTION, id: ID },
+    [],
+    async ({ key, collection, id }) => {
       const path = key ? `/entries/${encodeURIComponent(key)}` : `${itemsPath(collection)}/${encodeURIComponent(id)}`;
-      return (await site.call('GET', `${path}/versions`)).map((v) => ({ state: v.state, at: new Date(v.at).toISOString(), by: v.by, value: short(v.value) }));
-    });
+      return (await site.call('GET', `${path}/versions`)).map((v) => ({
+        state: v.state,
+        at: new Date(v.at).toISOString(),
+        by: v.by,
+        value: short(v.value),
+      }));
+    },
+  );
   tool('read', 'list_media', 'Lists uploaded files with their addresses (use the url as an image src).', {}, [], async () =>
-    (await site.call('GET', '/media')).slice(0, 100).map(({ id, name, mime, size, alt, url }) => ({ id, name, mime, size, alt, url })));
-  tool('read', 'get_page_seo', 'Gets the SEO settings (title, description, social image, noindex) of a page address like /about, or "default" for site defaults.', { path: S.string }, ['path'], async ({ path }) => {
-    const e = await entry(seoOf(path));
-    return e ? entryOut(e, true) : { note: 'No SEO settings saved for this page yet' };
-  });
+    (await site.call('GET', '/media')).slice(0, 100).map(({ id, name, mime, size, alt, url }) => ({ id, name, mime, size, alt, url })),
+  );
+  tool(
+    'read',
+    'get_page_seo',
+    'Gets the SEO settings (title, description, social image, noindex) of a page address like /about, or "default" for site defaults.',
+    { path: S.string },
+    ['path'],
+    async ({ path }) => {
+      const e = await entry(seoOf(path));
+      return e ? entryOut(e, true) : { note: 'No SEO settings saved for this page yet' };
+    },
+  );
 
   const seoOf = (path) => {
     const key = path === 'default' ? 'seo-default' : path.startsWith('/') && seoKey(path);
@@ -116,39 +210,96 @@ export function createTools(site, { uploadDir } = {}) {
     return key;
   };
 
-  tool('editor', 'set_content', `Saves a DRAFT for a content entry (does not publish). ${VALUE_HELP} Give type only when creating a new key; existing keys keep their type.`,
-    { key: S.key, value: {}, type: { enum: ['text', 'rich', 'image', 'link'] } }, ['key', 'value'], async ({ key, value, type }) => {
+  tool(
+    'editor',
+    'set_content',
+    `Saves a DRAFT for a content entry (does not publish). ${VALUE_HELP} Give type only when creating a new key; existing keys keep their type.`,
+    { key: S.key, value: {}, type: { enum: ['text', 'rich', 'image', 'link'] } },
+    ['key', 'value'],
+    async ({ key, value, type }) => {
       const e = await entry(key);
       if (!e && !type) throw new Error(`"${key}" does not exist yet, so say which type to create: text, rich, image or link`);
-      return entryOut(await site.call('PUT', `/entries/${encodeURIComponent(key)}`, { type: e?.type ?? type, value, rev: e?.rev ?? 0 }), true);
-    }, false);
-  tool('editor', 'set_page_seo', 'Saves a DRAFT of SEO settings for a page address (or "default"). Only the fields you give are changed. Keep titles under about 60 characters and descriptions under about 160.',
-    { path: S.string, title: S.string, description: S.string, image_src: S.string, image_alt: S.string, noindex: { type: 'boolean' } }, ['path'], async (a) => {
+      return entryOut(
+        await site.call('PUT', `/entries/${encodeURIComponent(key)}`, { type: e?.type ?? type, value, rev: e?.rev ?? 0 }),
+        true,
+      );
+    },
+    false,
+  );
+  tool(
+    'editor',
+    'set_page_seo',
+    'Saves a DRAFT of SEO settings for a page address (or "default"). Only the fields you give are changed. Keep titles under about 60 characters and descriptions under about 160.',
+    { path: S.string, title: S.string, description: S.string, image_src: S.string, image_alt: S.string, noindex: { type: 'boolean' } },
+    ['path'],
+    async (a) => {
       const key = seoOf(a.path);
       const e = await entry(key);
       const value = { title: '', description: '', image: { src: '', alt: '' }, noindex: false, ...e?.value };
       for (const f of ['title', 'description', 'noindex']) if (a[f] !== undefined) value[f] = a[f];
       if (a.image_src !== undefined) value.image = { src: a.image_src, alt: a.image_alt ?? value.image.alt };
       return entryOut(await site.call('PUT', `/entries/${encodeURIComponent(key)}`, { type: 'seo', value, rev: e?.rev ?? 0 }), true);
-    }, false);
-  tool('editor', 'create_item', `Creates a collection item as a DRAFT. value is an object of the collection's fields. ${VALUE_HELP} number: a number. boolean: true/false. date: "YYYY-MM-DD". select: one of its options.`,
-    { collection: COLLECTION, value: { type: 'object' }, slug: { type: 'string', description: 'Optional web address; defaults to the title. Cannot be changed later.' } }, ['collection', 'value'],
-    async ({ collection, value, slug }) => itemOut(await site.call('POST', itemsPath(collection), { value, slug }), true), false);
-  tool('editor', 'update_item', 'Changes a draft collection item. Only the fields you give are changed. Does not publish.', { collection: COLLECTION, id: ID, value: { type: 'object' } }, ['collection', 'id', 'value'], async ({ collection, id, value }) => {
-    const current = await item(collection, id);
-    return itemOut(await site.call('PUT', `${itemsPath(collection)}/${encodeURIComponent(id)}`, { value: { ...current.value, ...value }, rev: current.rev }), true);
-  }, false);
-  tool('editor', 'delete_item', 'Permanently deletes a collection item and its history. Editors can only delete items that were never published. Ask the user first.', { collection: COLLECTION, id: ID }, ['collection', 'id'], async ({ collection, id }) => {
-    const current = await item(collection, id);
-    return site.call('DELETE', `${itemsPath(collection)}/${encodeURIComponent(id)}`, { rev: current.rev });
-  }, false);
-  tool('editor', 'upload_media', 'Uploads an image (PNG, JPEG, GIF, WebP) or PDF. Give data_base64, or a path to a file inside the allowed upload folder (if one is configured). Returns the address to use.',
-    { filename: S.string, data_base64: S.string, path: S.string, alt: { type: 'string', description: 'Alt text for images' } }, [], async ({ filename, data_base64, path, alt = '' }) => {
+    },
+    false,
+  );
+  tool(
+    'editor',
+    'create_item',
+    `Creates a collection item as a DRAFT. value is an object of the collection's fields. ${VALUE_HELP} number: a number. boolean: true/false. date: "YYYY-MM-DD". select: one of its options.`,
+    {
+      collection: COLLECTION,
+      value: { type: 'object' },
+      slug: { type: 'string', description: 'Optional web address; defaults to the title. Cannot be changed later.' },
+    },
+    ['collection', 'value'],
+    async ({ collection, value, slug }) => itemOut(await site.call('POST', itemsPath(collection), { value, slug }), true),
+    false,
+  );
+  tool(
+    'editor',
+    'update_item',
+    'Changes a draft collection item. Only the fields you give are changed. Does not publish.',
+    { collection: COLLECTION, id: ID, value: { type: 'object' } },
+    ['collection', 'id', 'value'],
+    async ({ collection, id, value }) => {
+      const current = await item(collection, id);
+      return itemOut(
+        await site.call('PUT', `${itemsPath(collection)}/${encodeURIComponent(id)}`, {
+          value: { ...current.value, ...value },
+          rev: current.rev,
+        }),
+        true,
+      );
+    },
+    false,
+  );
+  tool(
+    'editor',
+    'delete_item',
+    'Permanently deletes a collection item and its history. Editors can only delete items that were never published. Ask the user first.',
+    { collection: COLLECTION, id: ID },
+    ['collection', 'id'],
+    async ({ collection, id }) => {
+      const current = await item(collection, id);
+      return site.call('DELETE', `${itemsPath(collection)}/${encodeURIComponent(id)}`, { rev: current.rev });
+    },
+    false,
+  );
+  tool(
+    'editor',
+    'upload_media',
+    'Uploads an image (PNG, JPEG, GIF, WebP) or PDF. Give data_base64, or a path to a file inside the allowed upload folder (if one is configured). Returns the address to use.',
+    { filename: S.string, data_base64: S.string, path: S.string, alt: { type: 'string', description: 'Alt text for images' } },
+    [],
+    async ({ filename, data_base64, path, alt = '' }) => {
       let bytes;
       if (path) {
-        if (!uploadDir) throw new Error('Uploading from a path is off. Send data_base64, or ask the user to set CONTENTMENT_MCP_UPLOAD_DIR');
+        if (!uploadDir)
+          throw new Error('Uploading from a path is off. Send data_base64, or ask the user to set CONTENTMENT_MCP_UPLOAD_DIR');
         const root = await realpath(uploadDir);
-        const file = await realpath(resolve(root, path)).catch(() => { throw new Error('File not found in the upload folder'); });
+        const file = await realpath(resolve(root, path)).catch(() => {
+          throw new Error('File not found in the upload folder');
+        });
         if (file !== root && !file.startsWith(root + sep)) throw new Error('That file is outside the allowed upload folder');
         if ((await stat(file)).size > MAX_UPLOAD) throw new Error('File is larger than 10 MB');
         bytes = await readFile(file);
@@ -157,45 +308,109 @@ export function createTools(site, { uploadDir } = {}) {
         if (data_base64.length > MAX_UPLOAD * 1.4) throw new Error('File is larger than 10 MB');
         bytes = Buffer.from(data_base64, 'base64');
       } else throw new Error('Give data_base64 or path');
-      const m = await site.call('POST', `/media?name=${encodeURIComponent(filename ?? 'upload')}&alt=${encodeURIComponent(alt)}`, bytes, { raw: true });
+      const m = await site.call('POST', `/media?name=${encodeURIComponent(filename ?? 'upload')}&alt=${encodeURIComponent(alt)}`, bytes, {
+        raw: true,
+      });
       return { name: m.name, mime: m.mime, size: m.size, url: m.url };
-    }, false);
+    },
+    false,
+  );
 
-  tool('editor', 'restore_version', 'Puts an older version of a content entry (give key) or collection item (give collection and id) back as the DRAFT. Does not publish. Get version_id from list_versions.',
-    { key: S.key, collection: COLLECTION, id: ID, version_id: S.string }, ['version_id'], async ({ key, collection, id, version_id }) => {
+  tool(
+    'editor',
+    'restore_version',
+    'Puts an older version of a content entry (give key) or collection item (give collection and id) back as the DRAFT. Does not publish. Get version_id from list_versions.',
+    { key: S.key, collection: COLLECTION, id: ID, version_id: S.string },
+    ['version_id'],
+    async ({ key, collection, id, version_id }) => {
       if (!key && !(collection && id)) throw new Error('Give key, or collection and id');
       const path = key ? `/entries/${encodeURIComponent(key)}` : `${itemsPath(collection)}/${encodeURIComponent(id)}`;
       const current = key ? await entry(key) : await item(collection, id);
       if (!current) throw new Error('Not found');
       return (key ? entryOut : itemOut)(await site.call('POST', `${path}/restore`, { rev: current.rev, versionId: version_id }), true);
-    }, false);
+    },
+    false,
+  );
 
-  tool('publisher', 'publish_content', 'PUBLISHES a content entry so visitors see it, now or at a future time. Only when the user explicitly asked to publish.', { key: S.key, at: { type: 'string', description: 'Optional future time, ISO 8601' } }, ['key'], async ({ key, at }) => {
-    const e = await entry(key);
-    if (!e) throw new Error(`No content with key "${key}"`);
-    return entryOut(await site.call('POST', `/entries/${encodeURIComponent(key)}/publish`, { rev: e.rev, at: when(at) }), true);
-  }, false);
-  tool('publisher', 'publish_item', 'PUBLISHES a collection item so visitors see it, now or at a future time. Only when the user explicitly asked to publish.', { collection: COLLECTION, id: ID, at: S.string }, ['collection', 'id'], async ({ collection, id, at }) => {
-    const current = await item(collection, id);
-    return itemOut(await site.call('POST', `${itemsPath(collection)}/${encodeURIComponent(id)}/publish`, { rev: current.rev, at: when(at) }), true);
-  }, false);
-  tool('publisher', 'unpublish_item', 'Takes a collection item off the website (the draft is kept). Only when the user asked.', { collection: COLLECTION, id: ID }, ['collection', 'id'], async ({ collection, id }) => {
-    const current = await item(collection, id);
-    return itemOut(await site.call('POST', `${itemsPath(collection)}/${encodeURIComponent(id)}/unpublish`, { rev: current.rev }), true);
-  }, false);
-  tool('publisher', 'delete_media', 'Permanently deletes an uploaded file. Pages that use it will show a broken file. Ask the user first, and check with list_media that it is the right one.', { id: { type: 'string', description: 'Media id from list_media' } }, ['id'],
-    async ({ id }) => site.call('DELETE', `/media/${encodeURIComponent(id)}`), false);
+  tool(
+    'publisher',
+    'publish_content',
+    'PUBLISHES a content entry so visitors see it, now or at a future time. Only when the user explicitly asked to publish.',
+    { key: S.key, at: { type: 'string', description: 'Optional future time, ISO 8601' } },
+    ['key'],
+    async ({ key, at }) => {
+      const e = await entry(key);
+      if (!e) throw new Error(`No content with key "${key}"`);
+      return entryOut(await site.call('POST', `/entries/${encodeURIComponent(key)}/publish`, { rev: e.rev, at: when(at) }), true);
+    },
+    false,
+  );
+  tool(
+    'publisher',
+    'publish_item',
+    'PUBLISHES a collection item so visitors see it, now or at a future time. Only when the user explicitly asked to publish.',
+    { collection: COLLECTION, id: ID, at: S.string },
+    ['collection', 'id'],
+    async ({ collection, id, at }) => {
+      const current = await item(collection, id);
+      return itemOut(
+        await site.call('POST', `${itemsPath(collection)}/${encodeURIComponent(id)}/publish`, { rev: current.rev, at: when(at) }),
+        true,
+      );
+    },
+    false,
+  );
+  tool(
+    'publisher',
+    'unpublish_item',
+    'Takes a collection item off the website (the draft is kept). Only when the user asked.',
+    { collection: COLLECTION, id: ID },
+    ['collection', 'id'],
+    async ({ collection, id }) => {
+      const current = await item(collection, id);
+      return itemOut(await site.call('POST', `${itemsPath(collection)}/${encodeURIComponent(id)}/unpublish`, { rev: current.rev }), true);
+    },
+    false,
+  );
+  tool(
+    'publisher',
+    'delete_media',
+    'Permanently deletes an uploaded file. Pages that use it will show a broken file. Ask the user first, and check with list_media that it is the right one.',
+    { id: { type: 'string', description: 'Media id from list_media' } },
+    ['id'],
+    async ({ id }) => site.call('DELETE', `/media/${encodeURIComponent(id)}`),
+    false,
+  );
 
-  tool('admin', 'list_users', 'Lists the people who can sign in, with role, whether disabled, and any limits.', {}, [], async () => site.call('GET', '/users'));
-  tool('admin', 'update_user', 'Changes a person\'s role (editor or publisher), disables or re-enables them, or sets what they may edit. Cannot make admins, set passwords or change two-step sign-in: do those in the dashboard. Ask the user first.',
-    { id: { type: 'string', description: 'User id from list_users' }, role: { enum: ['editor', 'publisher'] }, disabled: { type: 'boolean' }, scope: { type: 'object', description: 'Limits, e.g. {"collections":["posts"],"pages":false}' } }, ['id'],
+  tool('admin', 'list_users', 'Lists the people who can sign in, with role, whether disabled, and any limits.', {}, [], async () =>
+    site.call('GET', '/users'),
+  );
+  tool(
+    'admin',
+    'update_user',
+    "Changes a person's role (editor or publisher), disables or re-enables them, or sets what they may edit. Cannot make admins, set passwords or change two-step sign-in: do those in the dashboard. Ask the user first.",
+    {
+      id: { type: 'string', description: 'User id from list_users' },
+      role: { enum: ['editor', 'publisher'] },
+      disabled: { type: 'boolean' },
+      scope: { type: 'object', description: 'Limits, e.g. {"collections":["posts"],"pages":false}' },
+    },
+    ['id'],
     async ({ id, role, disabled, scope }) => {
       const changes = Object.fromEntries(Object.entries({ role, disabled, scope }).filter(([, v]) => v !== undefined));
       if (!Object.keys(changes).length) throw new Error('Give role, disabled or scope');
       return site.call('PATCH', `/users/${encodeURIComponent(id)}`, changes);
-    }, false);
-  tool('admin', 'get_activity_log', 'Shows recent changes made on the site: who, what and when. Content itself is not recorded.', { limit: { type: 'integer', minimum: 1, maximum: 200 } }, [],
-    async ({ limit = 50 }) => site.call('GET', `/audit?limit=${whole(limit, 'limit', 1, 200)}`));
+    },
+    false,
+  );
+  tool(
+    'admin',
+    'get_activity_log',
+    'Shows recent changes made on the site: who, what and when. Content itself is not recorded.',
+    { limit: { type: 'integer', minimum: 1, maximum: 200 } },
+    [],
+    async ({ limit = 50 }) => site.call('GET', `/audit?limit=${whole(limit, 'limit', 1, 200)}`),
+  );
   return tools;
 }
 
@@ -212,19 +427,27 @@ function whole(value, name, min, max) {
 export function createServer(site, options = {}) {
   const tools = createTools(site, options);
   // Tools follow the owner's role as it is now (never above the token's level), checked again every minute.
-  let allowed, checkedAt = 0;
+  let allowed,
+    checkedAt = 0;
   const visible = async () => {
-    if (Date.now() - checkedAt > 60000) { allowed = undefined; checkedAt = Date.now(); }
+    if (Date.now() - checkedAt > 60000) {
+      allowed = undefined;
+      checkedAt = Date.now();
+    }
     return (allowed ??= (async () => {
       const me = await site.call('GET', '/me');
       if (!me.user) throw new Error('The token was refused: it may be wrong, revoked or expired');
       const level = Math.min(RANKS[me.cap ?? 'read'] ?? 0, RANKS[me.user.role] ?? 0);
       return tools.filter((t) => RANKS[t.level] <= level);
-    })().catch((e) => { allowed = undefined; throw e; }));
+    })().catch((e) => {
+      allowed = undefined;
+      throw e;
+    }));
   };
 
   return async function handle(msg) {
-    if (msg === null || typeof msg !== 'object' || Array.isArray(msg)) return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid request: send a JSON object' } };
+    if (msg === null || typeof msg !== 'object' || Array.isArray(msg))
+      return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid request: send a JSON object' } };
     const { id = null, method } = msg;
     const params = msg.params !== null && typeof msg.params === 'object' ? msg.params : {};
     const ok = (result) => ({ jsonrpc: '2.0', id, result });
@@ -232,23 +455,44 @@ export function createServer(site, options = {}) {
     if (!('id' in msg)) return null; // notifications need no reply
     try {
       switch (method) {
-        case 'initialize': return ok({
-          protocolVersion: PROTOCOLS.includes(params.protocolVersion) ? params.protocolVersion : PROTOCOLS[0],
-          capabilities: { tools: {} }, serverInfo: { name: 'contentment', version: VERSION }, instructions: INSTRUCTIONS,
-        });
-        case 'ping': return ok({});
-        case 'tools/list': return ok({ tools: (await visible()).map((t) => t.def) });
+        case 'initialize':
+          return ok({
+            protocolVersion: PROTOCOLS.includes(params.protocolVersion) ? params.protocolVersion : PROTOCOLS[0],
+            capabilities: { tools: {} },
+            serverInfo: { name: 'contentment', version: VERSION },
+            instructions: INSTRUCTIONS,
+          });
+        case 'ping':
+          return ok({});
+        case 'tools/list':
+          return ok({ tools: (await visible()).map((t) => t.def) });
         case 'tools/call': {
           const tool = (await visible()).find((t) => t.name === params.name);
           if (!tool) return err(-32602, `Unknown tool: ${params.name}`);
           try {
-            const args = params.arguments !== null && typeof params.arguments === 'object' && !Array.isArray(params.arguments) ? params.arguments : {};
+            const args =
+              params.arguments !== null && typeof params.arguments === 'object' && !Array.isArray(params.arguments) ? params.arguments : {};
             const text = JSON.stringify(await tool.fn(args), null, 2) ?? 'null';
-            return ok({ content: [{ type: 'text', text: text.length > MAX_OUTPUT ? `${text.slice(0, MAX_OUTPUT)}\n… output cut at ${MAX_OUTPUT} characters. Narrow the request.` : text }] });
-          } catch (e) { return ok({ isError: true, content: [{ type: 'text', text: e.message }] }); }
+            return ok({
+              content: [
+                {
+                  type: 'text',
+                  text:
+                    text.length > MAX_OUTPUT
+                      ? `${text.slice(0, MAX_OUTPUT)}\n… output cut at ${MAX_OUTPUT} characters. Narrow the request.`
+                      : text,
+                },
+              ],
+            });
+          } catch (e) {
+            return ok({ isError: true, content: [{ type: 'text', text: e.message }] });
+          }
         }
-        default: return err(-32601, `Method not found: ${method}`);
+        default:
+          return err(-32601, `Method not found: ${method}`);
       }
-    } catch (e) { return err(-32603, e.message); }
+    } catch (e) {
+      return err(-32603, e.message);
+    }
   };
 }

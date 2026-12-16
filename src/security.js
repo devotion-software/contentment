@@ -14,7 +14,10 @@ const COST = { N: 2 ** 15, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
 export function clientAddress(headers, socketIp, hops = 0) {
   let ip = socketIp;
   if (hops > 0) {
-    const chain = (headers.get('x-forwarded-for') ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+    const chain = (headers.get('x-forwarded-for') ?? '')
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean);
     if (socketIp) chain.push(socketIp);
     // The last `hops` addresses are your proxies; the one before them is the visitor as your outermost proxy saw it.
     ip = chain[chain.length - 1 - hops] ?? chain[0];
@@ -26,15 +29,21 @@ export function clientAddress(headers, socketIp, hops = 0) {
 }
 function expand6(ip) {
   const [head, tail = ''] = ip.split('%')[0].toLowerCase().split('::');
-  const a = head ? head.split(':') : [], b = tail ? tail.split(':') : [];
+  const a = head ? head.split(':') : [],
+    b = tail ? tail.split(':') : [];
   const groups = ip.includes('::') ? [...a, ...Array(8 - a.length - b.length).fill('0'), ...b] : a;
   return groups.map((g) => g.replace(/^0+(?=.)/, ''));
 }
 
 export class HttpError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
 }
-const fail = (m, s = 400) => { throw new HttpError(s, m); };
+const fail = (m, s = 400) => {
+  throw new HttpError(s, m);
+};
 
 export async function hashPassword(password) {
   const salt = randomBytes(16);
@@ -42,7 +51,11 @@ export async function hashPassword(password) {
   return `${salt.toString('base64')}:${key.toString('base64')}`;
 }
 export async function verifyPassword(password, stored) {
-  const [salt, key] = stored.split(':').map((s) => Buffer.from(s, 'base64'));
+  // A damaged stored hash is a wrong password, not a server error.
+  const [salt, key, extra] = String(stored ?? '')
+    .split(':')
+    .map((s) => Buffer.from(s, 'base64'));
+  if (!salt?.length || key?.length !== 32 || extra) return false;
   return timingSafeEqual(await kdf(password, salt, 32, COST), key);
 }
 export const token = () => randomBytes(32).toString('base64url');
@@ -69,22 +82,62 @@ export function safeUrl(u, { links = false } = {}) {
   if (typeof u !== 'string' || u.length > 2000) fail('Invalid URL');
   const s = u.trim();
   // Control characters and backslashes are normalised by browsers into other URLs.
+  // eslint-disable-next-line no-control-regex -- matching control characters is the point
   if (/[\u0000-\u001f\u007f\\]/.test(s)) fail('Invalid URL');
-  if (s === '' || s.startsWith('//')) { if (s === '') return s; fail('Protocol-relative URLs are not allowed'); }
+  if (s === '' || s.startsWith('//')) {
+    if (s === '') return s;
+    fail('Protocol-relative URLs are not allowed');
+  }
   const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(s)?.[1].toLowerCase();
   const allowed = links ? ['http', 'https', 'mailto', 'tel'] : ['http', 'https'];
   if (scheme && !allowed.includes(scheme)) fail(`URL scheme "${scheme}" is not allowed`);
   return s;
 }
 
-const COMMON_TAGS = ['p', 'br', 'div', 'strong', 'b', 'em', 'i', 'u', 's', 'a', 'ul', 'ol', 'li', 'h2', 'h3', 'h4', 'blockquote', 'code', 'pre', 'img', 'hr', 'sup', 'sub',
-  'table', 'thead', 'tbody', 'tr', 'th', 'td', 'caption', 'figure', 'figcaption'];
+const COMMON_TAGS = [
+  'p',
+  'br',
+  'div',
+  'strong',
+  'b',
+  'em',
+  'i',
+  'u',
+  's',
+  'a',
+  'ul',
+  'ol',
+  'li',
+  'h2',
+  'h3',
+  'h4',
+  'blockquote',
+  'code',
+  'pre',
+  'img',
+  'hr',
+  'sup',
+  'sub',
+  'table',
+  'thead',
+  'tbody',
+  'tr',
+  'th',
+  'td',
+  'caption',
+  'figure',
+  'figcaption',
+];
 const EMBED_HOSTS = ['www.youtube-nocookie.com', 'www.youtube.com', 'player.vimeo.com'];
 const cleaner = (embeds) => ({
   allowedTags: embeds ? [...COMMON_TAGS, 'iframe'] : COMMON_TAGS,
   allowedAttributes: {
-    a: ['href', 'title', 'target', 'rel'], img: ['src', 'alt', 'width', 'height', 'srcset', 'sizes'], th: ['colspan', 'rowspan', 'scope'], td: ['colspan', 'rowspan'],
-    '*': ['style'], ...(embeds && { iframe: ['src', 'width', 'height', 'title', 'allowfullscreen', 'loading', 'referrerpolicy', 'sandbox'] }),
+    a: ['href', 'title', 'target', 'rel'],
+    img: ['src', 'alt', 'width', 'height', 'srcset', 'sizes'],
+    th: ['colspan', 'rowspan', 'scope'],
+    td: ['colspan', 'rowspan'],
+    '*': ['style'],
+    ...(embeds && { iframe: ['src', 'width', 'height', 'title', 'allowfullscreen', 'loading', 'referrerpolicy', 'sandbox'] }),
   },
   // Only text alignment can be set with style.
   allowedStyles: { '*': { 'text-align': [/^(left|center|right|justify)$/] } },
@@ -96,7 +149,17 @@ const cleaner = (embeds) => ({
   ...(embeds && { exclusiveFilter: (frame) => frame.tag === 'iframe' && !frame.attribs.src }),
   transformTags: {
     a: (tagName, attribs) => ({ tagName, attribs: { ...attribs, rel: 'noopener noreferrer' } }),
-    ...(embeds && { iframe: (tagName, attribs) => ({ tagName, attribs: { ...attribs, sandbox: 'allow-scripts allow-same-origin allow-presentation allow-popups', referrerpolicy: 'strict-origin-when-cross-origin', loading: 'lazy' } }) }),
+    ...(embeds && {
+      iframe: (tagName, attribs) => ({
+        tagName,
+        attribs: {
+          ...attribs,
+          sandbox: 'allow-scripts allow-same-origin allow-presentation allow-popups',
+          referrerpolicy: 'strict-origin-when-cross-origin',
+          loading: 'lazy',
+        },
+      }),
+    }),
   },
 });
 const CLEANERS = [cleaner(false), cleaner(true)];
@@ -107,15 +170,23 @@ const str = (v, max) => (typeof v === 'string' && v.length <= max ? v : fail('Va
 
 export function cleanValue(type, value, opts) {
   switch (type) {
-    case 'text': return str(value, 20000);
-    case 'rich': return cleanHtml(str(value, 200000), opts);
-    case 'image': return { src: safeUrl(value?.src), alt: str(value?.alt ?? '', 500) };
-    case 'link': return { href: safeUrl(value?.href, { links: true }), text: str(value?.text ?? '', 500) };
-    case 'seo': return {
-      title: str(value?.title ?? '', 200), description: str(value?.description ?? '', 500),
-      image: { src: safeUrl(value?.image?.src ?? ''), alt: str(value?.image?.alt ?? '', 500) }, noindex: value?.noindex === true,
-    };
-    default: return fail('Unknown content type');
+    case 'text':
+      return str(value, 20000);
+    case 'rich':
+      return cleanHtml(str(value, 200000), opts);
+    case 'image':
+      return { src: safeUrl(value?.src), alt: str(value?.alt ?? '', 500) };
+    case 'link':
+      return { href: safeUrl(value?.href, { links: true }), text: str(value?.text ?? '', 500) };
+    case 'seo':
+      return {
+        title: str(value?.title ?? '', 200),
+        description: str(value?.description ?? '', 500),
+        image: { src: safeUrl(value?.image?.src ?? ''), alt: str(value?.image?.alt ?? '', 500) },
+        noindex: value?.noindex === true,
+      };
+    default:
+      return fail('Unknown content type');
   }
 }
 
@@ -141,6 +212,8 @@ export function rateLimiter(windowMs = 15 * 60 * 1000) {
       if (!h || h.reset < now) hits.set(key, (h = { n: 0, reset: now + windowMs }));
       if (++h.n > max) fail('Too many attempts. Try again later.', 429);
     },
-    clear(key) { hits.delete(key); },
+    clear(key) {
+      hits.delete(key);
+    },
   };
 }

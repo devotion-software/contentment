@@ -1,7 +1,14 @@
 /* Contentment browser client: shows published content to visitors, adds click-to-edit for editors. */
 (() => {
   'use strict';
-  const BASE = new URL('.', document.currentScript.src).pathname.replace(/\/$/, '');
+  // Where the CMS lives. currentScript is missing when loaded as a module or added by another script: then a
+  // data-cms-base attribute on <html> or the script tag says it, else the default /cms.
+  const BASE = (() => {
+    const tag = document.currentScript ?? document.querySelector('script[src$="/client.js"], script[src*="/client.js?"]');
+    const given = document.documentElement.dataset.cmsBase ?? tag?.dataset.cmsBase;
+    if (given) return given.replace(/\/$/, '');
+    return tag?.src ? new URL('.', tag.src).pathname.replace(/\/$/, '') : '/cms';
+  })();
   const isAdmin = document.documentElement.hasAttribute('data-cms-admin');
   let csrf = null;
   // A preview link (?cms-preview=TOKEN) shows unpublished drafts to whoever holds it.
@@ -20,25 +27,42 @@
       }
       const kept = JSON.parse(sessionStorage.getItem(KEY) || 'null');
       return kept?.page === page ? String(kept.token).replace(/[^\w-]/g, '') : '';
-    } catch { return (from || '').replace(/[^\w-]/g, ''); }
+    } catch {
+      return (from || '').replace(/[^\w-]/g, '');
+    }
   })();
   const LANGUAGES = null; // { default, all } when the site has several languages; filled in by the server
   const WIDTHS = []; // picture sizes the server can make; filled in by the server
   const ALWAYS_CHECK = false; // the server flips this when the host site handles logins
+
+  /** Same as the server: a plain YYYY-MM-DD is that calendar day anywhere; an unreadable value is shown as stored. */
+  function showDate(v) {
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(String(v));
+    const d = new Date(day ? `${v}T12:00Z` : v);
+    return Number.isFinite(d.getTime()) ? d.toLocaleDateString(undefined, { timeZone: day ? 'UTC' : undefined }) : String(v);
+  }
 
   /** Smaller copies for our own uploads, if the server can make them. */
   function picture(img, value) {
     if (!value.src) return;
     const ours = WIDTHS.length && /\/media\/[\w-]+\.(png|jpg|webp)$/.test(value.src);
     img.src = value.src;
-    if (ours) { img.srcset = WIDTHS.map((w) => `${value.src}?w=${w} ${w}w`).join(', '); img.sizes ||= '100vw'; } else img.removeAttribute('srcset');
+    if (ours) {
+      img.srcset = WIDTHS.map((w) => `${value.src}?w=${w} ${w}w`).join(', ');
+      img.sizes ||= '100vw';
+    } else img.removeAttribute('srcset');
   }
 
   async function api(path, { method = 'GET', body, raw, withHeaders } = {}) {
     const headers = {};
     if (csrf) headers['x-csrf-token'] = csrf;
     if (body !== undefined && !raw) headers['content-type'] = 'application/json';
-    const res = await fetch(BASE + '/api' + path, { method, headers, body: raw ? body : body && JSON.stringify(body), credentials: 'same-origin' });
+    const res = await fetch(BASE + '/api' + path, {
+      method,
+      headers,
+      body: raw ? body : body && JSON.stringify(body),
+      credentials: 'same-origin',
+    });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw Object.assign(new Error(data.error || 'Request failed'), { status: res.status });
     return withHeaders ? { data, headers: res.headers } : data;
@@ -88,15 +112,30 @@
   function modal(title, build) {
     return new Promise((resolve) => {
       const d = el('dialog');
-      const done = (value) => { d.close(); d.remove(); resolve(value); };
-      d.addEventListener('cancel', (e) => { e.preventDefault(); done(null); });
+      const done = (value) => {
+        d.close();
+        d.remove();
+        resolve(value);
+      };
+      d.addEventListener('cancel', (e) => {
+        e.preventDefault();
+        done(null);
+      });
       d.append(el('h2', { textContent: title }), ...build(done));
       root().append(d);
       d.showModal();
     });
   }
   const field = (label, input) => el('label', {}, label, input);
-  const confirmBox = (title, ok) => modal(title, (done) => [el('div', { className: 'row' }, button('Cancel', () => done(null)), button(ok, () => done(true), 'primary'))]);
+  const confirmBox = (title, ok) =>
+    modal(title, (done) => [
+      el(
+        'div',
+        { className: 'row' },
+        button('Cancel', () => done(null)),
+        button(ok, () => done(true), 'primary'),
+      ),
+    ]);
 
   let direct;
   async function upload(file) {
@@ -116,11 +155,16 @@
   /** A YouTube or Vimeo address as the address of its player, or null. The server checks again. */
   function embedUrl(text) {
     let u;
-    try { u = new URL(text.trim()); } catch { return null; }
+    try {
+      u = new URL(text.trim());
+    } catch {
+      return null;
+    }
     if (u.protocol !== 'https:') return null;
     const host = u.hostname.replace(/^www\./, '');
     if (host === 'youtu.be' && /^\/[\w-]{11}$/.test(u.pathname)) return `https://www.youtube-nocookie.com/embed${u.pathname}`;
-    if ((host === 'youtube.com' || host === 'm.youtube.com') && /^[\w-]{11}$/.test(u.searchParams.get('v') || '')) return `https://www.youtube-nocookie.com/embed/${u.searchParams.get('v')}`;
+    if ((host === 'youtube.com' || host === 'm.youtube.com') && /^[\w-]{11}$/.test(u.searchParams.get('v') || ''))
+      return `https://www.youtube-nocookie.com/embed/${u.searchParams.get('v')}`;
     const vimeo = host === 'vimeo.com' && /^\/(\d+)$/.exec(u.pathname);
     return vimeo ? `https://player.vimeo.com/video/${vimeo[1]}` : null;
   }
@@ -130,59 +174,133 @@
    * embeds: show the "Video" button. say(text, isError): where to report problems.
    */
   function richTools(getBox, { embeds = false, say = () => {} } = {}) {
-    const keep = (b) => { b.onmousedown = (e) => e.preventDefault(); return b; };
-    const run = (command, arg) => () => { const box = getBox(); if (box) { box.focus(); document.execCommand(command, false, arg); } };
-    const format = (label, command, arg, title) => { const b = keep(button(label, run(command, arg))); if (title) { b.title = title; b.setAttribute('aria-label', title); } return b; };
-    const insert = (html) => { const box = getBox(); if (box) { box.focus(); document.execCommand('insertHTML', false, html); } };
-    const link = keep(button('Link', async () => {
-      const box = getBox(); const sel = getSelection();
-      if (!box || !sel.rangeCount || sel.isCollapsed) return say('Select some text first', true);
-      const range = sel.getRangeAt(0).cloneRange();
-      const result = await editLink({ text: String(sel) });
-      box.focus();
-      if (!result?.href) return;
-      sel.removeAllRanges(); sel.addRange(range);
-      document.execCommand('createLink', false, result.href);
-    }));
-    const image = keep(button('Picture', async () => {
-      const box = getBox(); if (!box) return;
-      const range = getSelection().rangeCount ? getSelection().getRangeAt(0).cloneRange() : null;
-      const picked = await pickImage({ src: '', alt: '' });
-      box.focus();
-      if (!picked?.src) return;
-      if (range) { getSelection().removeAllRanges(); getSelection().addRange(range); }
-      const caption = await modal('Caption', (done) => {
-        const input = el('input', { placeholder: 'Optional caption' });
-        return [field('Caption', input), el('div', { className: 'row' }, button('Insert', () => done(input.value)), button('No caption', () => done('')))];
-      });
-      if (caption == null) return;
-      insert(`<figure><img src="${esc(picked.src)}" alt="${esc(picked.alt || '')}">${caption ? `<figcaption>${esc(caption)}</figcaption>` : ''}</figure><p><br></p>`);
-    }));
-    const table = keep(button('Table', () => insert('<table><tbody><tr><th>Heading</th><th>Heading</th></tr><tr><td>Text</td><td>Text</td></tr></tbody></table><p><br></p>')));
-    const video = embeds && keep(button('Video', async () => {
-      const box = getBox(); if (!box) return;
-      const address = await modal('Video', (done) => {
-        const input = el('input', { placeholder: 'A YouTube or Vimeo address' });
-        return [field('Address', input), el('div', { className: 'row' }, button('Insert', () => done(input.value)), button('Cancel', () => done(null)))];
-      });
-      if (address == null) return;
-      const src = embedUrl(address);
-      if (!src) return say('Only YouTube and Vimeo addresses can be added', true);
-      box.focus();
-      // Built with the DOM, because the browser's own insertHTML drops frames.
-      const frame = el('iframe', { src });
-      const p = el('p', {}, frame);
-      const sel = getSelection();
-      const range = sel.rangeCount && box.contains(sel.anchorNode) ? sel.getRangeAt(0) : null;
-      if (range) { range.collapse(false); range.insertNode(p); } else box.append(p);
-    }));
+    const keep = (b) => {
+      b.onmousedown = (e) => e.preventDefault();
+      return b;
+    };
+    const run = (command, arg) => () => {
+      const box = getBox();
+      if (box) {
+        box.focus();
+        document.execCommand(command, false, arg);
+      }
+    };
+    const format = (label, command, arg, title) => {
+      const b = keep(button(label, run(command, arg)));
+      if (title) {
+        b.title = title;
+        b.setAttribute('aria-label', title);
+      }
+      return b;
+    };
+    const insert = (html) => {
+      const box = getBox();
+      if (box) {
+        box.focus();
+        document.execCommand('insertHTML', false, html);
+      }
+    };
+    const link = keep(
+      button('Link', async () => {
+        const box = getBox();
+        const sel = getSelection();
+        if (!box || !sel.rangeCount || sel.isCollapsed) return say('Select some text first', true);
+        const range = sel.getRangeAt(0).cloneRange();
+        const result = await editLink({ text: String(sel) });
+        box.focus();
+        if (!result?.href) return;
+        sel.removeAllRanges();
+        sel.addRange(range);
+        document.execCommand('createLink', false, result.href);
+      }),
+    );
+    const image = keep(
+      button('Picture', async () => {
+        const box = getBox();
+        if (!box) return;
+        const range = getSelection().rangeCount ? getSelection().getRangeAt(0).cloneRange() : null;
+        const picked = await pickImage({ src: '', alt: '' });
+        box.focus();
+        if (!picked?.src) return;
+        if (range) {
+          getSelection().removeAllRanges();
+          getSelection().addRange(range);
+        }
+        const caption = await modal('Caption', (done) => {
+          const input = el('input', { placeholder: 'Optional caption' });
+          return [
+            field('Caption', input),
+            el(
+              'div',
+              { className: 'row' },
+              button('Insert', () => done(input.value)),
+              button('No caption', () => done('')),
+            ),
+          ];
+        });
+        if (caption == null) return;
+        insert(
+          `<figure><img src="${esc(picked.src)}" alt="${esc(picked.alt || '')}">${caption ? `<figcaption>${esc(caption)}</figcaption>` : ''}</figure><p><br></p>`,
+        );
+      }),
+    );
+    const table = keep(
+      button('Table', () =>
+        insert('<table><tbody><tr><th>Heading</th><th>Heading</th></tr><tr><td>Text</td><td>Text</td></tr></tbody></table><p><br></p>'),
+      ),
+    );
+    const video =
+      embeds &&
+      keep(
+        button('Video', async () => {
+          const box = getBox();
+          if (!box) return;
+          const address = await modal('Video', (done) => {
+            const input = el('input', { placeholder: 'A YouTube or Vimeo address' });
+            return [
+              field('Address', input),
+              el(
+                'div',
+                { className: 'row' },
+                button('Insert', () => done(input.value)),
+                button('Cancel', () => done(null)),
+              ),
+            ];
+          });
+          if (address == null) return;
+          const src = embedUrl(address);
+          if (!src) return say('Only YouTube and Vimeo addresses can be added', true);
+          box.focus();
+          // Built with the DOM, because the browser's own insertHTML drops frames.
+          const frame = el('iframe', { src });
+          const p = el('p', {}, frame);
+          const sel = getSelection();
+          const range = sel.rangeCount && box.contains(sel.anchorNode) ? sel.getRangeAt(0) : null;
+          if (range) {
+            range.collapse(false);
+            range.insertNode(p);
+          } else box.append(p);
+        }),
+      );
     const wrap = el('span', { className: 'richtools' });
     wrap.append(
-      format('B', 'bold', null, 'Bold'), format('I', 'italic', null, 'Italic'),
-      format('H2', 'formatBlock', 'h2', 'Heading'), format('H3', 'formatBlock', 'h3', 'Subheading'), format('¶', 'formatBlock', 'p', 'Normal text'),
-      format('• List', 'insertUnorderedList'), format('1. List', 'insertOrderedList'), format('Quote', 'formatBlock', 'blockquote'),
-      format('⇤', 'justifyLeft', null, 'Align left'), format('↔', 'justifyCenter', null, 'Centre'), format('⇥', 'justifyRight', null, 'Align right'),
-      link, image, table, ...(video ? [video] : []), format('Clear', 'removeFormat', null, 'Remove formatting'));
+      format('B', 'bold', null, 'Bold'),
+      format('I', 'italic', null, 'Italic'),
+      format('H2', 'formatBlock', 'h2', 'Heading'),
+      format('H3', 'formatBlock', 'h3', 'Subheading'),
+      format('¶', 'formatBlock', 'p', 'Normal text'),
+      format('• List', 'insertUnorderedList'),
+      format('1. List', 'insertOrderedList'),
+      format('Quote', 'formatBlock', 'blockquote'),
+      format('⇤', 'justifyLeft', null, 'Align left'),
+      format('↔', 'justifyCenter', null, 'Centre'),
+      format('⇥', 'justifyRight', null, 'Align right'),
+      link,
+      image,
+      table,
+      ...(video ? [video] : []),
+      format('Clear', 'removeFormat', null, 'Remove formatting'),
+    );
     return wrap;
   }
 
@@ -194,20 +312,42 @@
       const msg = el('div', { className: 'msg error' });
       const show = async () => {
         const items = (await api('/media')).filter((m) => m.mime.startsWith('image/'));
-        grid.replaceChildren(...items.map((m) => {
-          const b = button('', () => { src.value = m.url; });
-          b.append(el('img', { src: m.url, alt: m.name }), m.name);
-          return b;
-        }));
+        grid.replaceChildren(
+          ...items.map((m) => {
+            const b = button('', () => {
+              src.value = m.url;
+            });
+            b.append(el('img', { src: m.url, alt: m.name }), m.name);
+            return b;
+          }),
+        );
       };
       const file = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp' });
       file.onchange = async () => {
-        try { msg.textContent = ''; src.value = (await upload(file.files[0])).url; await show(); }
-        catch (e) { msg.textContent = e.message; }
+        try {
+          msg.textContent = '';
+          src.value = (await upload(file.files[0])).url;
+          await show();
+        } catch (e) {
+          msg.textContent = e.message;
+        }
       };
-      show().catch((e) => { msg.textContent = e.message; });
-      return [field('Upload new', file), msg, grid, field('Image address', src), field('Alt text', alt),
-        el('div', { className: 'row' }, button('Cancel', () => done(null)), button('Use image', () => done({ src: src.value, alt: alt.value }), 'primary'))];
+      show().catch((e) => {
+        msg.textContent = e.message;
+      });
+      return [
+        field('Upload new', file),
+        msg,
+        grid,
+        field('Image address', src),
+        field('Alt text', alt),
+        el(
+          'div',
+          { className: 'row' },
+          button('Cancel', () => done(null)),
+          button('Use image', () => done({ src: src.value, alt: alt.value }), 'primary'),
+        ),
+      ];
     });
   }
 
@@ -215,16 +355,31 @@
     return modal('Link', (done) => {
       const text = el('input', { value: current.text || '' });
       const href = el('input', { value: current.href || '', placeholder: 'https://… or /page' });
-      return [field('Label', text), field('Address', href),
-        el('div', { className: 'row' }, button('Cancel', () => done(null)), button('Save', () => done({ text: text.value, href: href.value }), 'primary'))];
+      return [
+        field('Label', text),
+        field('Address', href),
+        el(
+          'div',
+          { className: 'row' },
+          button('Cancel', () => done(null)),
+          button('Save', () => done({ text: text.value, href: href.value }), 'primary'),
+        ),
+      ];
     });
   }
 
   function askTime() {
     return modal('Schedule publishing', (done) => {
       const when = el('input', { type: 'datetime-local' });
-      return [field('Publish at (your local time)', when),
-        el('div', { className: 'row' }, button('Cancel', () => done(null)), button('Schedule', () => when.value && done(new Date(when.value).getTime()), 'primary'))];
+      return [
+        field('Publish at (your local time)', when),
+        el(
+          'div',
+          { className: 'row' },
+          button('Cancel', () => done(null)),
+          button('Schedule', () => when.value && done(new Date(when.value).getTime()), 'primary'),
+        ),
+      ];
     });
   }
 
@@ -235,7 +390,9 @@
     return modal(heading, (done) => {
       const counted = (input, ideal) => {
         const count = el('small');
-        const show = () => { count.textContent = `${input.value.length} characters (aim for under ${ideal})`; };
+        const show = () => {
+          count.textContent = `${input.value.length} characters (aim for under ${ideal})`;
+        };
         input.addEventListener('input', show);
         show();
         return el('div', {}, input, count);
@@ -246,42 +403,108 @@
       const chosen = el('small', { textContent: ' ' + (image.src || 'none') });
       const choose = button('Choose social image', async () => {
         const next = await pickImage(image);
-        if (next) { image = next; chosen.textContent = ' ' + (next.src || 'none'); }
+        if (next) {
+          image = next;
+          chosen.textContent = ' ' + (next.src || 'none');
+        }
       });
-      return [field('Page title', counted(title, 60)), field('Description', counted(description, 160)),
-        el('div', {}, choose, chosen), el('label', {}, noindex, 'Hide this page from search engines'),
-        el('div', { className: 'row' }, button('Cancel', () => done(null)),
-          button('Save draft', () => done({ title: title.value, description: description.value, image, noindex: noindex.checked }), 'primary'))];
+      return [
+        field('Page title', counted(title, 60)),
+        field('Description', counted(description, 160)),
+        el('div', {}, choose, chosen),
+        el('label', {}, noindex, 'Hide this page from search engines'),
+        el(
+          'div',
+          { className: 'row' },
+          button('Cancel', () => done(null)),
+          button(
+            'Save draft',
+            () => done({ title: title.value, description: description.value, image, noindex: noindex.checked }),
+            'primary',
+          ),
+        ),
+      ];
     });
   }
   /** Mirrors the server's rule for which paths can hold settings. */
   function seoKey(path) {
     const p = path.length > 1 ? path.replace(/\/+$/, '') || '/' : path;
     const key = `seo:${p.slice(1).replaceAll('/', ':')}`;
-    return /^\/[a-zA-Z0-9._\/-]*$/.test(p) && key.length <= 128 ? key : null;
+    return /^\/[a-zA-Z0-9._/-]*$/.test(p) && key.length <= 128 ? key : null;
   }
 
-  const preview = (type, v) => (type === 'seo' ? `${v.title} · ${v.description}` : type === 'text' ? v : type === 'rich' ? v.replace(/<[^>]*>/g, ' ') : type === 'image' ? v.src : `${v.text} → ${v.href}`).slice(0, 120);
+  const preview = (type, v) =>
+    (type === 'seo'
+      ? `${v.title} · ${v.description}`
+      : type === 'text'
+        ? v
+        : type === 'rich'
+          ? v.replace(/<[^>]*>/g, ' ')
+          : type === 'image'
+            ? v.src
+            : `${v.text} → ${v.href}`
+    ).slice(0, 120);
 
   /** History and scheduled versions of one document. Resolves true if something changed. */
-  async function history(entry, path = '/entries/' + encodeURIComponent(entry.key), title = entry.key, describe = (v) => preview(entry.type, v)) {
+  async function history(
+    entry,
+    path = '/entries/' + encodeURIComponent(entry.key),
+    title = entry.key,
+    describe = (v) => preview(entry.type, v),
+  ) {
     const versions = await api(path + '/versions');
     return modal(`History: ${title}`, (done) => {
       const msg = el('div', { className: 'msg error' });
-      const act = (fn) => async () => { try { await fn(); done(true); } catch (e) { msg.textContent = e.message; } };
-      const items = versions.map((v) => el('div', { className: 'item' },
-        el('span', { textContent: `${v.state.toUpperCase()} · ${new Date(v.at).toLocaleString()} · ${v.by} · ${describe(v.value)}` }),
-        v.state === 'scheduled'
-          ? button('Cancel', act(() => api(`${path}/scheduled/${v.id}`, { method: 'DELETE' })))
-          : button('Restore', act(() => api(path + '/restore', { method: 'POST', body: { rev: entry.rev, versionId: v.id } })))));
-      return [...(items.length ? items : [el('p', { textContent: 'Nothing published yet.' })]), msg,
-        el('div', { className: 'row' }, button('Close', () => done(false)))];
+      const act = (fn) => async () => {
+        try {
+          await fn();
+          done(true);
+        } catch (e) {
+          msg.textContent = e.message;
+        }
+      };
+      const items = versions.map((v) =>
+        el(
+          'div',
+          { className: 'item' },
+          el('span', { textContent: `${v.state.toUpperCase()} · ${new Date(v.at).toLocaleString()} · ${v.by} · ${describe(v.value)}` }),
+          v.state === 'scheduled'
+            ? button(
+                'Cancel',
+                act(() => api(`${path}/scheduled/${v.id}`, { method: 'DELETE' })),
+              )
+            : button(
+                'Restore',
+                act(() => api(path + '/restore', { method: 'POST', body: { rev: entry.rev, versionId: v.id } })),
+              ),
+        ),
+      );
+      return [
+        ...(items.length ? items : [el('p', { textContent: 'Nothing published yet.' })]),
+        msg,
+        el(
+          'div',
+          { className: 'row' },
+          button('Close', () => done(false)),
+        ),
+      ];
     });
   }
 
   function signOutButton(me, guard) {
-    if (me.external) return me.logoutUrl ? button('Sign out', () => { location.href = me.logoutUrl; }) : null;
-    return button('Sign out', guard(async () => { await api('/logout', { method: 'POST' }); location.reload(); }));
+    if (me.external)
+      return me.logoutUrl
+        ? button('Sign out', () => {
+            location.href = me.logoutUrl;
+          })
+        : null;
+    return button(
+      'Sign out',
+      guard(async () => {
+        await api('/logout', { method: 'POST' });
+        location.reload();
+      }),
+    );
   }
 
   // ---- Collection lists and item pages ----------------------------------------
@@ -297,7 +520,8 @@
 
   function fill(scope, item, rich = new Set(), prefix = '') {
     const inTemplate = (n) => !!n.closest('template');
-    const all = (selector) => [...(scope.matches?.(selector) ? [scope] : []), ...scope.querySelectorAll(selector)].filter((n) => !inTemplate(n));
+    const all = (selector) =>
+      [...(scope.matches?.(selector) ? [scope] : []), ...scope.querySelectorAll(selector)].filter((n) => !inTemplate(n));
     for (const n of all('[data-field]')) {
       const v = lookup(item, n.dataset.field);
       if (Array.isArray(v)) {
@@ -305,23 +529,35 @@
         const template = n.querySelector(':scope > template');
         if (!template) continue;
         [...n.children].forEach((c) => c !== template && c.remove());
-        for (const entry of v) { const copy = template.content.cloneNode(true); fill(copy, entry, rich, `${prefix}${n.dataset.field}.`); n.append(copy); }
+        for (const entry of v) {
+          const copy = template.content.cloneNode(true);
+          fill(copy, entry, rich, `${prefix}${n.dataset.field}.`);
+          n.append(copy);
+        }
         continue;
       }
       if (v === undefined || v === null) n.textContent = '';
-      else if (n.tagName === 'IMG') { if (v.src) { picture(n, v); n.alt = v.alt; } else n.hidden = true; }
-      else if (typeof v === 'object') {
+      else if (n.tagName === 'IMG') {
+        if (v.src) {
+          picture(n, v);
+          n.alt = v.alt;
+        } else n.hidden = true;
+      } else if (typeof v === 'object') {
         if (v.src !== undefined) continue;
         n.textContent = v.text || v.href;
         if (v.href) n.setAttribute('href', v.href);
       }
       // Rich text is the only HTML, and the server sanitised it. A text field stays text even if the template says rich.
       else if (n.dataset.fieldType === 'rich' && rich.has(prefix + n.dataset.field)) n.innerHTML = v;
-      else if (n.dataset.fieldType === 'date') n.textContent = new Date(`${v}T12:00`).toLocaleDateString();
+      else if (n.dataset.fieldType === 'date') n.textContent = showDate(v);
       else n.textContent = String(v);
     }
     // e.g. data-cms-href="/post.html?slug={slug}". Values are encoded, so they cannot change the scheme.
-    for (const n of all('[data-cms-href]')) n.setAttribute('href', n.dataset.cmsHref.replace(/\{(\w+)\}/g, (m, k) => encodeURIComponent(item[k] ?? '')));
+    for (const n of all('[data-cms-href]'))
+      n.setAttribute(
+        'href',
+        n.dataset.cmsHref.replace(/\{(\w+)\}/g, (m, k) => encodeURIComponent(item[k] ?? '')),
+      );
   }
 
   const rendered = new WeakSet();
@@ -329,51 +565,81 @@
     const lists = [...document.querySelectorAll('[data-cms-collection]:not([data-cms-rendered])')].filter((n) => !rendered.has(n));
     const singles = [...document.querySelectorAll('[data-cms-item]:not([data-cms-rendered])')].filter((n) => !rendered.has(n));
     [...lists, ...singles].forEach((n) => rendered.add(n));
-    await Promise.all([...lists.map(async (n) => {
-      const template = n.querySelector('template');
-      if (!template) return;
-      const query = new URLSearchParams();
-      for (const [attr, value] of Object.entries(n.dataset)) {
-        if (attr === 'cmsSort') query.set('sort', value);
-        if (attr === 'cmsLimit') query.set('limit', value);
-        if (attr === 'cmsSearch') query.set('search', value);
-        if (attr === 'cmsExpand') query.set('expand', value);
-      }
-      // data-cms-where="category=news&featured=true"
-      for (const [k, v] of new URLSearchParams(n.dataset.cmsWhere || '')) query.set('where.' + k, v);
-      if (PREVIEW) query.set('preview', PREVIEW);
-      const { data: { items }, headers } = await api(`/public/${encodeURIComponent(n.dataset.cmsCollection)}?${query}`, { withHeaders: true });
-      const rich = richOf(headers);
-      for (const item of items) {
-        const copy = template.content.cloneNode(true);
-        fill(copy, item, rich);
-        n.append(copy);
-      }
-    }), ...singles.map(async (n) => {
-      const slug = n.dataset.cmsSlug || new URLSearchParams(location.search).get('slug');
-      try {
-        if (!/^[a-z0-9-]+$/.test(slug || '')) throw Object.assign(new Error(), { status: 404 });
-        const q = new URLSearchParams();
-        if (n.dataset.cmsExpand) q.set('expand', n.dataset.cmsExpand);
-        if (PREVIEW) q.set('preview', PREVIEW);
-        const { data: item, headers } = await api(`/public/${encodeURIComponent(n.dataset.cmsItem)}/${slug}?${q}`, { withHeaders: true });
-        fill(n, item, richOf(headers));
-        if (/^[\w-]+$/.test(item.id || '')) n.dataset.cmsId = item.id; // lets editors jump straight to this item
-      } catch (e) {
-        if (e.status !== 404) throw e;
-        n.setAttribute('data-cms-missing', '');
-      }
-    })]);
+    await Promise.all([
+      ...lists.map(async (n) => {
+        const template = n.querySelector('template');
+        if (!template) return;
+        const query = new URLSearchParams();
+        for (const [attr, value] of Object.entries(n.dataset)) {
+          if (attr === 'cmsSort') query.set('sort', value);
+          if (attr === 'cmsLimit') query.set('limit', value);
+          if (attr === 'cmsSearch') query.set('search', value);
+          if (attr === 'cmsExpand') query.set('expand', value);
+        }
+        // data-cms-where="category=news&featured=true"
+        for (const [k, v] of new URLSearchParams(n.dataset.cmsWhere || '')) query.set('where.' + k, v);
+        if (PREVIEW) query.set('preview', PREVIEW);
+        const {
+          data: { items },
+          headers,
+        } = await api(`/public/${encodeURIComponent(n.dataset.cmsCollection)}?${query}`, { withHeaders: true });
+        const rich = richOf(headers);
+        for (const item of items) {
+          const copy = template.content.cloneNode(true);
+          fill(copy, item, rich);
+          n.append(copy);
+        }
+      }),
+      ...singles.map(async (n) => {
+        const slug = n.dataset.cmsSlug || new URLSearchParams(location.search).get('slug');
+        try {
+          if (!/^[a-z0-9-]+$/.test(slug || '')) throw Object.assign(new Error(), { status: 404 });
+          const q = new URLSearchParams();
+          if (n.dataset.cmsExpand) q.set('expand', n.dataset.cmsExpand);
+          if (PREVIEW) q.set('preview', PREVIEW);
+          const { data: item, headers } = await api(`/public/${encodeURIComponent(n.dataset.cmsItem)}/${slug}?${q}`, { withHeaders: true });
+          fill(n, item, richOf(headers));
+          if (/^[\w-]+$/.test(item.id || '')) n.dataset.cmsId = item.id; // lets editors jump straight to this item
+        } catch (e) {
+          if (e.status !== 404) throw e;
+          n.setAttribute('data-cms-missing', '');
+        }
+      }),
+    ]);
   }
 
-  window.Contentment = { richTools, editSeo, seoKey, signOutButton, base: BASE, api, el, button, field, modal, confirmBox, upload, pickImage, editLink, askTime, history, preview, UI_CSS, setCsrf: (t) => { csrf = t; } };
+  window.Contentment = {
+    richTools,
+    editSeo,
+    seoKey,
+    signOutButton,
+    base: BASE,
+    api,
+    el,
+    button,
+    field,
+    modal,
+    confirmBox,
+    upload,
+    pickImage,
+    editLink,
+    askTime,
+    history,
+    preview,
+    UI_CSS,
+    setCsrf: (t) => {
+      csrf = t;
+    },
+  };
   if (isAdmin) return;
 
   // ---- Content on the page -------------------------------------------------
   // Which language this page is in: a /fr/ prefix, else the page's own lang attribute. Translations are stored as "key@fr".
   const here = (() => {
     if (!LANGUAGES) return { lang: null, path: location.pathname };
-    const prefix = LANGUAGES.all.find((l) => l !== LANGUAGES.default && (location.pathname === `/${l}` || location.pathname.startsWith(`/${l}/`)));
+    const prefix = LANGUAGES.all.find(
+      (l) => l !== LANGUAGES.default && (location.pathname === `/${l}` || location.pathname.startsWith(`/${l}/`)),
+    );
     if (prefix) return { lang: prefix, path: location.pathname.slice(prefix.length + 1) || '/' };
     const own = (document.documentElement.lang || '').toLowerCase().split('-')[0];
     return { lang: LANGUAGES.all.includes(own) && own !== LANGUAGES.default ? own : null, path: location.pathname };
@@ -399,33 +665,47 @@
     painted.set(n, item);
     const { type, value } = item;
     if (type === 'text') n.textContent = value;
-    else if (type === 'rich') n.innerHTML = value; // sanitised by the server
-    else if (type === 'image') { picture(n, value); n.alt = value.alt; }
-    else { n.href = value.href; n.textContent = value.text; }
+    else if (type === 'rich')
+      n.innerHTML = value; // sanitised by the server
+    else if (type === 'image') {
+      picture(n, value);
+      n.alt = value.alt;
+    } else {
+      n.href = value.href;
+      n.textContent = value.text;
+    }
   }
   const nodes = () => [...document.querySelectorAll('[data-cms]')];
   const paintAll = () => nodes().forEach(paint);
 
   function read(n) {
     switch (typeOf(n)) {
-      case 'rich': return n.innerHTML;
-      case 'image': return { src: n.getAttribute('src') || '', alt: n.alt };
-      case 'link': return { href: n.getAttribute('href') || '', text: n.textContent };
-      default: return n.textContent;
+      case 'rich':
+        return n.innerHTML;
+      case 'image':
+        return { src: n.getAttribute('src') || '', alt: n.alt };
+      case 'link':
+        return { href: n.getAttribute('href') || '', text: n.textContent };
+      default:
+        return n.textContent;
     }
   }
 
   /** Fetches records for keys on the page that we have not asked about yet. */
   const asked = new Set();
   async function load(path, use) {
-    const keys = [...new Set(nodes().flatMap((n) => (here.lang ? [n.dataset.cms, storeKey(n.dataset.cms)] : [n.dataset.cms])))]
-      .filter((k) => !asked.has(k) && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}(@[a-z]{2,3})?$/.test(k));
+    const keys = [...new Set(nodes().flatMap((n) => (here.lang ? [n.dataset.cms, storeKey(n.dataset.cms)] : [n.dataset.cms])))].filter(
+      (k) => !asked.has(k) && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}(@[a-z]{2,3})?$/.test(k),
+    );
     keys.forEach((k) => asked.add(k));
     const extra = PREVIEW && path === '/content' ? `&preview=${PREVIEW}` : '';
     for (let i = 0; i < keys.length; i += 50) use(await api(`${path}?keys=${encodeURIComponent(keys.slice(i, i + 50).join(','))}${extra}`));
   }
-  const watch = (run) => new MutationObserver(() => run().catch((e) => console.warn('[contentment]', e.message)))
-    .observe(document.body, { childList: true, subtree: true });
+  const watch = (run) =>
+    new MutationObserver(() => run().catch((e) => console.warn('[contentment]', e.message))).observe(document.body, {
+      childList: true,
+      subtree: true,
+    });
 
   // ---- Editor ----------------------------------------------------------------
   async function startEditor(me) {
@@ -433,17 +713,24 @@
     const entries = new Map();
     const loadEntries = async () => {
       await load('/entries', (list) => {
-        for (const e of list) { entries.set(e.key, e); putContent(e.key, { type: e.type, value: e.value }); }
+        for (const e of list) {
+          entries.set(e.key, e);
+          putContent(e.key, { type: e.type, value: e.value });
+        }
       });
       paintAll();
     };
     await loadEntries();
     watch(loadEntries);
 
-    document.head.append(el('style', { textContent: `
+    document.head.append(
+      el('style', {
+        textContent: `
       .contentment-editing [data-cms] { outline: 2px dashed #2456d6 !important; outline-offset: 2px; cursor: pointer; }
       .contentment-editing [data-cms][contenteditable] { outline-style: solid !important; cursor: text; }
-      [data-cms][data-contentment-unsaved] { outline: 2px solid #c62828 !important; outline-offset: 2px; }` }));
+      [data-cms][data-contentment-unsaved] { outline: 2px solid #c62828 !important; outline-offset: 2px; }`,
+      }),
+    );
 
     let editing = false;
     let current = null;
@@ -452,8 +739,17 @@
     const bar = el('div', { className: 'bar' });
     const msg = el('span', { className: 'msg', role: 'status' });
     msg.setAttribute('aria-live', 'polite');
-    const say = (text, error = false) => { msg.textContent = text; msg.classList.toggle('error', error); };
-    const guard = (fn) => async () => { try { await fn(); } catch (e) { say(e.message, true); } };
+    const say = (text, error = false) => {
+      msg.textContent = text;
+      msg.classList.toggle('error', error);
+    };
+    const guard = (fn) => async () => {
+      try {
+        await fn();
+      } catch (e) {
+        say(e.message, true);
+      }
+    };
 
     const refresh = (e) => {
       entries.set(e.key, e);
@@ -465,34 +761,50 @@
     /** Resolves to true once saved (or unchanged), false if the save failed. */
     function save(key, type, value) {
       saving++;
-      const done = queue.then(async () => {
-        const known = entries.get(key);
-        if (known && JSON.stringify(known.value) === JSON.stringify(value)) return true;
-        say('Saving…');
-        try {
-          refresh(await api('/entries/' + encodeURIComponent(key), { method: 'PUT', body: { type, value, rev: known?.rev ?? 0 } }));
-          say('Draft saved');
-          return true;
-        } catch (e) {
-          failed = true;
-          say(e.status === 409
-            ? 'Someone else changed this meanwhile. Your text is kept on the page: copy it, then reload.'
-            : `${e.message}. Your text is kept on the page: click it to try again.`, true);
-          return false;
-        }
-      }).finally(() => { saving--; });
+      const done = queue
+        .then(async () => {
+          const known = entries.get(key);
+          if (known && JSON.stringify(known.value) === JSON.stringify(value)) return true;
+          say('Saving…');
+          try {
+            refresh(await api('/entries/' + encodeURIComponent(key), { method: 'PUT', body: { type, value, rev: known?.rev ?? 0 } }));
+            say('Draft saved');
+            return true;
+          } catch (e) {
+            failed = true;
+            say(
+              e.status === 409
+                ? 'Someone else changed this meanwhile. Your text is kept on the page: copy it, then reload.'
+                : `${e.message}. Your text is kept on the page: click it to try again.`,
+              true,
+            );
+            return false;
+          }
+        })
+        .finally(() => {
+          saving--;
+        });
       queue = done.then(() => {});
       return done;
     }
 
     // Leaving the page with unsaved or still-saving text asks first.
     addEventListener('beforeunload', (e) => {
-      const typing = current?.isContentEditable && JSON.stringify(read(current)) !== JSON.stringify(entries.get(storeKey(current.dataset.cms))?.value);
-      if (unsaved.size || saving || typing) { e.preventDefault(); e.returnValue = ''; }
+      const typing =
+        current?.isContentEditable && JSON.stringify(read(current)) !== JSON.stringify(entries.get(storeKey(current.dataset.cms))?.value);
+      if (unsaved.size || saving || typing) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
     });
 
     // Item pages take their SEO from the item, so page settings are offered elsewhere only.
-    const pageSeo = document.querySelector('[data-cms-item]') ? null : (() => { const k = seoKey(here.path); return k && storeKey(k); })();
+    const pageSeo = document.querySelector('[data-cms-item]')
+      ? null
+      : (() => {
+          const k = seoKey(here.path);
+          return k && storeKey(k);
+        })();
     const loadSeo = async () => {
       if (pageSeo) for (const e of await api(`/entries?keys=${encodeURIComponent(pageSeo)}`)) entries.set(e.key, e);
     };
@@ -520,27 +832,47 @@
     async function askReview() {
       if (current) await finish(current);
       await queue;
-      if (failed) { failed = false; throw new Error('A change did not save. Reload and check before asking.'); }
-      const todo = pageKeys().map((k) => entries.get(k)).filter((e) => e && e.status !== 'published');
+      if (failed) {
+        failed = false;
+        throw new Error('A change did not save. Reload and check before asking.');
+      }
+      const todo = pageKeys()
+        .map((k) => entries.get(k))
+        .filter((e) => e && e.status !== 'published');
       if (!todo.length) return say('Nothing to review');
       const note = await modal('Ask for a review', (done) => {
         const text = el('textarea', { rows: 4, maxLength: 1000, placeholder: 'What should the reviewer look at?' });
-        return [el('p', { textContent: `${todo.length} change(s) on this page will be sent to a publisher.` }), field('Note (optional)', text),
-          el('div', { className: 'row' }, button('Cancel', () => done(null)), button('Send', () => done(text.value), 'primary'))];
+        return [
+          el('p', { textContent: `${todo.length} change(s) on this page will be sent to a publisher.` }),
+          field('Note (optional)', text),
+          el(
+            'div',
+            { className: 'row' },
+            button('Cancel', () => done(null)),
+            button('Send', () => done(text.value), 'primary'),
+          ),
+        ];
       });
       if (note === null) return;
-      for (const e of todo) refresh(await api(`/entries/${encodeURIComponent(e.key)}/review`, { method: 'POST', body: { rev: e.rev, note } }));
+      for (const e of todo)
+        refresh(await api(`/entries/${encodeURIComponent(e.key)}/review`, { method: 'POST', body: { rev: e.rev, note } }));
       say('Sent for review');
     }
 
     async function publish(at) {
       if (current) await finish(current);
       await queue;
-      if (failed) { failed = false; throw new Error('A change did not save. Reload and check before publishing.'); }
-      const todo = pageKeys().map((k) => entries.get(k)).filter((e) => e && (at || e.status !== 'published'));
+      if (failed) {
+        failed = false;
+        throw new Error('A change did not save. Reload and check before publishing.');
+      }
+      const todo = pageKeys()
+        .map((k) => entries.get(k))
+        .filter((e) => e && (at || e.status !== 'published'));
       if (!todo.length) return say('Nothing to publish');
       if (!(await confirmBox(`${at ? 'Schedule' : 'Publish'} ${todo.length} item(s) on this page?`, at ? 'Schedule' : 'Publish'))) return;
-      for (const e of todo) refresh(await api(`/entries/${encodeURIComponent(e.key)}/publish`, { method: 'POST', body: { rev: e.rev, at } }));
+      for (const e of todo)
+        refresh(await api(`/entries/${encodeURIComponent(e.key)}/publish`, { method: 'POST', body: { rev: e.rev, at } }));
       say(at ? 'Scheduled' : 'Published');
     }
 
@@ -563,38 +895,55 @@
       n.focus();
     }
 
-    addEventListener('click', (e) => {
-      if (!editing) return;
-      const n = e.target.closest?.('[data-cms]');
-      if (!n) return;
-      e.preventDefault();
-      e.stopPropagation();
-      guard(() => activate(n))();
-    }, true);
+    addEventListener(
+      'click',
+      (e) => {
+        if (!editing) return;
+        const n = e.target.closest?.('[data-cms]');
+        if (!n) return;
+        e.preventDefault();
+        e.stopPropagation();
+        guard(() => activate(n))();
+      },
+      true,
+    );
     // Keyboard: Tab reaches each editable part, Enter or Space starts editing it. While editing, Escape puts the
     // text back as it was and Enter ends a one-line text (Shift+Enter is a new line in formatted text).
     const before = new WeakMap();
-    addEventListener('keydown', (e) => {
-      if (!editing) return;
-      const n = e.target.closest?.('[data-cms]');
-      if (!n) return;
-      if (!n.isContentEditable) {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); guard(() => activate(n))(); }
-        return;
-      }
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        if (before.has(n)) n.innerHTML = before.get(n);
-        n.blur();
-      } else if (e.key === 'Enter' && typeOf(n) === 'text' && n.getAttribute('contenteditable') === 'plaintext-only') {
-        e.preventDefault();
-        n.blur();
-      }
-    }, true);
+    addEventListener(
+      'keydown',
+      (e) => {
+        if (!editing) return;
+        const n = e.target.closest?.('[data-cms]');
+        if (!n) return;
+        if (!n.isContentEditable) {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            guard(() => activate(n))();
+          }
+          return;
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          if (before.has(n)) n.innerHTML = before.get(n);
+          n.blur();
+        } else if (e.key === 'Enter' && typeOf(n) === 'text' && n.getAttribute('contenteditable') === 'plaintext-only') {
+          e.preventDefault();
+          n.blur();
+        }
+      },
+      true,
+    );
     const focusable = (on) => {
       for (const n of nodes()) {
-        if (on && !n.hasAttribute('tabindex')) { n.tabIndex = 0; n.dataset.contentmentTab = ''; }
-        if (!on && n.hasAttribute('data-contentment-tab')) { n.removeAttribute('tabindex'); n.removeAttribute('data-contentment-tab'); }
+        if (on && !n.hasAttribute('tabindex')) {
+          n.tabIndex = 0;
+          n.dataset.contentmentTab = '';
+        }
+        if (!on && n.hasAttribute('data-contentment-tab')) {
+          n.removeAttribute('tabindex');
+          n.removeAttribute('data-contentment-tab');
+        }
       }
     };
     addEventListener('focusout', (e) => {
@@ -603,15 +952,18 @@
       if (n && !n.contains(e.relatedTarget) && e.relatedTarget?.id !== 'contentment-root') guard(() => finish(n))();
     });
 
-    const toggle = button('Edit page', guard(async () => {
-      if (editing && current) await finish(current);
-      editing = !editing;
-      toggle.classList.toggle('on', editing);
-      toggle.textContent = editing ? 'Done editing' : 'Edit page';
-      document.documentElement.classList.toggle('contentment-editing', editing);
-      focusable(editing);
-      say(editing ? 'Click anything outlined, or Tab to it and press Enter' : '');
-    }));
+    const toggle = button(
+      'Edit page',
+      guard(async () => {
+        if (editing && current) await finish(current);
+        editing = !editing;
+        toggle.classList.toggle('on', editing);
+        toggle.textContent = editing ? 'Done editing' : 'Edit page';
+        document.documentElement.classList.toggle('contentment-editing', editing);
+        focusable(editing);
+        say(editing ? 'Click anything outlined, or Tab to it and press Enter' : '');
+      }),
+    );
     const selected = () => {
       const e = current && entries.get(storeKey(current.dataset.cms));
       if (!e) say('Click an edited item first', true);
@@ -619,45 +971,106 @@
     };
     const reload = async () => {
       // Discarding or restoring replaces the page's text on purpose, including text that had not saved.
-      for (const n of unsaved) { n.removeAttribute('data-contentment-unsaved'); painted.delete(n); }
+      for (const n of unsaved) {
+        n.removeAttribute('data-contentment-unsaved');
+        painted.delete(n);
+      }
       unsaved.clear();
-      asked.clear(); await loadEntries(); await loadSeo(); [...entries.values()].forEach(refresh);
+      asked.clear();
+      await loadEntries();
+      await loadSeo();
+      [...entries.values()].forEach(refresh);
     };
     const canPublish = user.role !== 'editor';
 
     // Buttons a role does not get are null: leave them out (append would write the word "null").
-    bar.append(...[toggle, rich,
-      canPublish ? button('Publish', guard(() => publish()), 'primary') : button('Ask for review', guard(() => askReview()), 'primary'),
-      canPublish ? button('Schedule', guard(async () => { const at = await askTime(); if (at) await publish(at); })) : null,
-      button('History', guard(async () => {
-        if (current) await finish(current);
-        const e = selected();
-        if (e && (await history(e))) { await reload(); say('Updated'); }
-      })),
-      button('Discard', guard(async () => {
-        if (current) await finish(current);
-        const e = selected();
-        if (!e || !(await confirmBox(`Discard the draft of "${e.key}"?`, 'Discard'))) return;
-        const r = await api(`/entries/${encodeURIComponent(e.key)}/discard`, { method: 'POST', body: { rev: e.rev } });
-        if (r.removed) return location.reload();
-        refresh(r); say('Draft discarded');
-      })),
-      pageSeo ? button('SEO', guard(async () => {
-        if (current) await finish(current);
-        const value = await editSeo(entries.get(pageSeo)?.value, 'SEO for this page');
-        if (value) await save(pageSeo, 'seo', value);
-      })) : null,
-      button('Dashboard', () => { location.href = BASE + '/admin'; }),
-      signOutButton(me, guard),
-      msg].filter((x) => x != null));
-    const names = new Set([...document.querySelectorAll('[data-cms-collection], [data-cms-item]')].map((n) => n.dataset.cmsCollection || n.dataset.cmsItem));
-    for (const name of names) msg.before(button(`Manage ${name}`, () => { location.href = `${BASE}/admin#${encodeURIComponent(name)}`; }));
+    bar.append(
+      ...[
+        toggle,
+        rich,
+        canPublish
+          ? button(
+              'Publish',
+              guard(() => publish()),
+              'primary',
+            )
+          : button(
+              'Ask for review',
+              guard(() => askReview()),
+              'primary',
+            ),
+        canPublish
+          ? button(
+              'Schedule',
+              guard(async () => {
+                const at = await askTime();
+                if (at) await publish(at);
+              }),
+            )
+          : null,
+        button(
+          'History',
+          guard(async () => {
+            if (current) await finish(current);
+            const e = selected();
+            if (e && (await history(e))) {
+              await reload();
+              say('Updated');
+            }
+          }),
+        ),
+        button(
+          'Discard',
+          guard(async () => {
+            if (current) await finish(current);
+            const e = selected();
+            if (!e || !(await confirmBox(`Discard the draft of "${e.key}"?`, 'Discard'))) return;
+            const r = await api(`/entries/${encodeURIComponent(e.key)}/discard`, { method: 'POST', body: { rev: e.rev } });
+            if (r.removed) return location.reload();
+            refresh(r);
+            say('Draft discarded');
+          }),
+        ),
+        pageSeo
+          ? button(
+              'SEO',
+              guard(async () => {
+                if (current) await finish(current);
+                const value = await editSeo(entries.get(pageSeo)?.value, 'SEO for this page');
+                if (value) await save(pageSeo, 'seo', value);
+              }),
+            )
+          : null,
+        button('Dashboard', () => {
+          location.href = BASE + '/admin';
+        }),
+        signOutButton(me, guard),
+        msg,
+      ].filter((x) => x != null),
+    );
+    const names = new Set(
+      [...document.querySelectorAll('[data-cms-collection], [data-cms-item]')].map((n) => n.dataset.cmsCollection || n.dataset.cmsItem),
+    );
+    for (const name of names)
+      msg.before(
+        button(`Manage ${name}`, () => {
+          location.href = `${BASE}/admin#${encodeURIComponent(name)}`;
+        }),
+      );
     // On an item page, editors can open that very item in the dashboard.
     const itemLink = el('span', { hidden: true });
     msg.before(itemLink);
     const showHere = () => {
       const n = document.querySelector('[data-cms-item][data-cms-id]');
-      itemLink.replaceChildren(...(n ? [button(`Edit this ${n.dataset.cmsItem}`, () => { location.href = `${BASE}/admin#${encodeURIComponent(n.dataset.cmsItem)}/${encodeURIComponent(n.dataset.cmsId)}`; })] : []));
+      itemLink.replaceChildren(
+        ...(n
+          ? [
+              button(`Edit this ${n.dataset.cmsItem}`, () => {
+                location.href = `${BASE}/admin#${encodeURIComponent(n.dataset.cmsItem)}/${encodeURIComponent(n.dataset.cmsId)}`;
+              }),
+            ]
+          : []),
+      );
       itemLink.hidden = !n;
     };
     new MutationObserver(showHere).observe(document.body, { attributes: true, attributeFilter: ['data-cms-id'], subtree: true });
@@ -677,7 +1090,9 @@
     new MutationObserver(showCollections).observe(document.body, { childList: true, subtree: true });
     if (me.user) return startEditor(me);
     const visit = async () => {
-      await load('/content', (found) => { for (const [k, v] of Object.entries(found)) putContent(k, v); });
+      await load('/content', (found) => {
+        for (const [k, v] of Object.entries(found)) putContent(k, v);
+      });
       paintAll();
     };
     await visit();

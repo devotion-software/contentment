@@ -19,8 +19,18 @@ async function provider(t) {
   const seen = { codes: new Map() };
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
-    const send = (o, status = 200) => { res.statusCode = status; res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(o)); };
-    if (url.pathname === '/.well-known/openid-configuration') return send({ issuer: seen.issuer, authorization_endpoint: `${seen.issuer}/authorize`, token_endpoint: `${seen.issuer}/token`, jwks_uri: `${seen.issuer}/jwks` });
+    const send = (o, status = 200) => {
+      res.statusCode = status;
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify(o));
+    };
+    if (url.pathname === '/.well-known/openid-configuration')
+      return send({
+        issuer: seen.issuer,
+        authorization_endpoint: `${seen.issuer}/authorize`,
+        token_endpoint: `${seen.issuer}/token`,
+        jwks_uri: `${seen.issuer}/jwks`,
+      });
     if (url.pathname === '/jwks') return send({ keys: [jwk] });
     if (url.pathname === '/token') {
       let body = '';
@@ -30,7 +40,13 @@ async function provider(t) {
       if (!issued || form.get('client_secret') !== 'shh') return send({ error: 'invalid_grant' }, 400);
       seen.lastToken = Object.fromEntries(form);
       const { claims, key = privateKey, alg = 'RS256', aud = 'client-1', iss = seen.issuer, exp = '5m', sub = 'u1' } = issued;
-      const jwt = new SignJWT({ ...claims, nonce: issued.nonce }).setProtectedHeader({ alg, kid: 'k1' }).setIssuer(iss).setAudience(aud).setSubject(sub).setIssuedAt().setExpirationTime(exp);
+      const jwt = new SignJWT({ ...claims, nonce: issued.nonce })
+        .setProtectedHeader({ alg, kid: 'k1' })
+        .setIssuer(iss)
+        .setAudience(aud)
+        .setSubject(sub)
+        .setIssuedAt()
+        .setExpirationTime(exp);
       return send({ id_token: await jwt.sign(key), access_token: 'x' });
     }
     send({}, 404);
@@ -44,10 +60,18 @@ async function provider(t) {
 
 async function site(t, idp, sso = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'cms-sso-'));
-  const cms = createCMS({ storage: { type: 'file', dir }, origin: ORIGIN, sso: { issuer: idp.issuer, clientId: 'client-1', clientSecret: 'shh', label: 'Acme login', ...sso } });
-  t.after(async () => { await cms.close(); rmSync(dir, { recursive: true }); });
+  const cms = createCMS({
+    storage: { type: 'file', dir },
+    origin: ORIGIN,
+    sso: { issuer: idp.issuer, clientId: 'client-1', clientSecret: 'shh', label: 'Acme login', ...sso },
+  });
+  t.after(async () => {
+    await cms.close();
+    rmSync(dir, { recursive: true });
+  });
   let n = 0; // each request comes from its own address, so the sign-in limits do not get in the way here
-  const get = (path, cookie) => cms.handle(new Request(`${ORIGIN}/cms${path}`, { headers: cookie ? { cookie } : {} }), { ip: `10.0.0.${++n % 250}` });
+  const get = (path, cookie) =>
+    cms.handle(new Request(`${ORIGIN}/cms${path}`, { headers: cookie ? { cookie } : {} }), { ip: `10.0.0.${++n % 250}` });
   /** The browser's trip: start, (the provider), come back with a code that the provider will honour for these claims. */
   async function signIn(claims, issued = {}, { state, cookie } = {}) {
     const start = await get('/api/sso/start');
@@ -64,7 +88,7 @@ async function site(t, idp, sso = {}) {
 
 test('single sign-on: the whole round trip, with PKCE, and a new account for allowed domains', async (t) => {
   const idp = await provider(t);
-  const { cms, get, signIn, } = await site(t, idp, { defaultRole: 'editor', allowedDomains: ['Acme.test'] });
+  const { cms, get, signIn } = await site(t, idp, { defaultRole: 'editor', allowedDomains: ['Acme.test'] });
   const me = await (await get('/api/me')).json();
   assert.deepEqual(me.sso, { label: 'Acme login' });
 
@@ -94,7 +118,11 @@ test('single sign-on refuses everything that is not exactly right', async (t) =>
   const { cms, signIn } = await site(t, idp, { defaultRole: 'editor', allowedDomains: ['acme.test'] });
   await cms.createUser('off@acme.test', 'correct horse battery', 'editor');
   const good = { email: 'ok@acme.test', email_verified: true };
-  const fails = async (label, run, why) => { const r = await run(); assert.equal(r.where, `/cms/admin#sso-error=${why}`, label); assert.ok(!r.back.headers.getSetCookie().some((c) => c.startsWith('__Host-contentment=')), `${label}: no session`); };
+  const fails = async (label, run, why) => {
+    const r = await run();
+    assert.equal(r.where, `/cms/admin#sso-error=${why}`, label);
+    assert.ok(!r.back.headers.getSetCookie().some((c) => c.startsWith('__Host-contentment=')), `${label}: no session`);
+  };
   await fails('other domain', () => signIn({ email: 'eve@evil.test', email_verified: true }), 'no-account');
   await fails('unverified email', () => signIn({ email: 'ok@acme.test', email_verified: false }), 'unverified');
   await fails('no verified flag', () => signIn({ email: 'ok@acme.test' }), 'unverified');
@@ -103,31 +131,45 @@ test('single sign-on refuses everything that is not exactly right', async (t) =>
   await fails('wrong issuer', () => signIn(good, { iss: 'https://evil.test' }), 'failed');
   await fails('expired', () => signIn(good, { exp: Math.floor(Date.now() / 1000) - 600 }), 'failed');
   await fails('signed with another key', () => signIn(good, { key: idp.wrongKey }), 'failed');
-  await fails('wrong nonce', async () => {
-    const start = await signIn(good); // valid, then a second one with a swapped nonce
-    const s2 = await (async () => {
-      const r = await signIn(good, { nonce: 'forged' });
-      return r;
-    })();
-    return s2;
-  }, 'failed');
+  await fails(
+    'wrong nonce',
+    async () => {
+      await signIn(good); // valid, then a second one with a swapped nonce
+      const s2 = await (async () => {
+        const r = await signIn(good, { nonce: 'forged' });
+        return r;
+      })();
+      return s2;
+    },
+    'failed',
+  );
   // Replay and cross-browser use of a state.
   const first = await signIn(good);
   assert.equal(first.where, '/cms/admin');
   const replay = await (async () => {
     const r = await signIn(good);
-    const again = await cms.handle(new Request(`${ORIGIN}/cms/api/sso/callback?code=${r.code}&state=${r.to.searchParams.get('state')}`, { headers: { cookie: r.myCookie } }));
+    const again = await cms.handle(
+      new Request(`${ORIGIN}/cms/api/sso/callback?code=${r.code}&state=${r.to.searchParams.get('state')}`, {
+        headers: { cookie: r.myCookie },
+      }),
+    );
     return { where: again.headers.get('location'), back: again };
   })();
   await fails('state used twice', async () => replay, 'state');
-  await fails('state from another browser', () => signIn(good, {}, { cookie: 'contentment-sso=other; __Host-contentment-sso=other' }), 'state');
+  await fails(
+    'state from another browser',
+    () => signIn(good, {}, { cookie: 'contentment-sso=other; __Host-contentment-sso=other' }),
+    'state',
+  );
   await fails('no cookie at all', () => signIn(good, {}, { cookie: 'x=1' }), 'state');
   await fails('guessed state', () => signIn(good, {}, { state: 'abc', cookie: '__Host-contentment-sso=abc' }), 'state');
   // A provider error, and disabled people.
   const start = await cms.handle(new Request(`${ORIGIN}/cms/api/sso/start`));
   const cookie = start.headers.get('set-cookie').split(';')[0];
   const state = new URL(start.headers.get('location')).searchParams.get('state');
-  const denied = await cms.handle(new Request(`${ORIGIN}/cms/api/sso/callback?error=access_denied&state=${state}`, { headers: { cookie } }));
+  const denied = await cms.handle(
+    new Request(`${ORIGIN}/cms/api/sso/callback?error=access_denied&state=${state}`, { headers: { cookie } }),
+  );
   assert.equal(denied.headers.get('location'), '/cms/admin#sso-error=denied');
   const records = await cms.userCount();
   assert.ok(records >= 2);
@@ -140,16 +182,31 @@ test('single sign-on: existing accounts only, password sign-in switched off, bad
   // No defaultRole: strangers are refused, known people come in (their own role is kept).
   assert.equal((await signIn({ email: 'new@acme.test', email_verified: true })).where, '/cms/admin#sso-error=no-account');
   const boss = await signIn({ email: 'boss@acme.test', email_verified: true });
-  const cookie = boss.back.headers.getSetCookie().find((c) => c.startsWith('__Host-contentment=')).split(';')[0];
+  const cookie = boss.back.headers
+    .getSetCookie()
+    .find((c) => c.startsWith('__Host-contentment='))
+    .split(';')[0];
   assert.equal((await (await get('/api/me', cookie)).json()).user.role, 'admin');
   // The password route is off, so a provider outage cannot be bypassed by guessing but also there is no second door.
-  const pw = await cms.handle(new Request(`${ORIGIN}/cms/api/login`, { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify({ email: 'boss@acme.test', password: 'correct horse battery' }) }));
+  const pw = await cms.handle(
+    new Request(`${ORIGIN}/cms/api/login`, {
+      method: 'POST',
+      headers: { origin: ORIGIN, 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'boss@acme.test', password: 'correct horse battery' }),
+    }),
+  );
   assert.equal(pw.status, 403);
-  const make = (sso, extra = {}) => () => createCMS({ storage: { type: 'file', dir: tmpdir() }, origin: ORIGIN, sso, ...extra });
+  const make =
+    (sso, extra = {}) =>
+    () =>
+      createCMS({ storage: { type: 'file', dir: tmpdir() }, origin: ORIGIN, sso, ...extra });
   assert.throws(make({ issuer: 'http://idp.example.com', clientId: 'a', clientSecret: 'b' }), /https/);
   assert.throws(make({ issuer: 'https://idp.example.com', clientId: 'a' }), /clientSecret/);
   assert.throws(make({ issuer: 'https://idp.example.com', clientId: 'a', clientSecret: 'b', defaultRole: 'admin' }), /defaultRole/);
-  assert.throws(() => createCMS({ storage: { type: 'file', dir: tmpdir() }, sso: { issuer: 'https://i.example', clientId: 'a', clientSecret: 'b' } }), /origin/);
+  assert.throws(
+    () => createCMS({ storage: { type: 'file', dir: tmpdir() }, sso: { issuer: 'https://i.example', clientId: 'a', clientSecret: 'b' } }),
+    /origin/,
+  );
   assert.throws(make({ issuer: 'https://i.example', clientId: 'a', clientSecret: 'b' }, { auth: { getUser: () => null } }), /built-in/);
 });
 
@@ -163,12 +220,26 @@ test('single sign-on: an account is tied to the first provider identity, and two
   // Someone else at the provider who gets the same email (subject u2) is refused.
   const other = await signIn({ email: 'boss@acme.test', email_verified: true }, { sub: 'u2' });
   assert.equal(other.where, '/cms/admin#sso-error=mismatch');
-  assert.equal(other.back.headers.getSetCookie().some((c) => c.startsWith('__Host-contentment=') && !c.includes('Max-Age=0')), false);
+  assert.equal(
+    other.back.headers.getSetCookie().some((c) => c.startsWith('__Host-contentment=') && !c.includes('Max-Age=0')),
+    false,
+  );
 
   // Turn on two-step sign-in for the account.
-  const post = (path, body, cookie, csrf) => cms.handle(new Request(`${ORIGIN}/cms/api${path}`, { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json', ...(cookie && { cookie }), ...(csrf && { 'x-csrf-token': csrf }) }, body: JSON.stringify(body) }), { ip: '10.9.9.9' });
+  const post = (path, body, cookie, csrf) =>
+    cms.handle(
+      new Request(`${ORIGIN}/cms/api${path}`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, 'content-type': 'application/json', ...(cookie && { cookie }), ...(csrf && { 'x-csrf-token': csrf }) },
+        body: JSON.stringify(body),
+      }),
+      { ip: '10.9.9.9' },
+    );
   const login = await post('/login', { email: 'boss@acme.test', password: PASS });
-  const cookie = login.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+  const cookie = login.headers
+    .getSetCookie()
+    .map((c) => c.split(';')[0])
+    .join('; ');
   const { csrf } = await (await get('/api/me', cookie)).json();
   const { secret } = await (await post('/2fa/setup', {}, cookie, csrf)).json();
   const step = () => Math.floor(Date.now() / 30000);
@@ -178,7 +249,10 @@ test('single sign-on: an account is tied to the first provider identity, and two
   const again = await signIn({ email: 'boss@acme.test', email_verified: true });
   const ticket = /^\/cms\/admin#sso-2fa=([\w.-]+)$/.exec(again.where)?.[1];
   assert.ok(ticket, again.where);
-  assert.equal(again.back.headers.getSetCookie().some((c) => c.startsWith('__Host-contentment=') && !c.includes('Max-Age=0')), false);
+  assert.equal(
+    again.back.headers.getSetCookie().some((c) => c.startsWith('__Host-contentment=') && !c.includes('Max-Age=0')),
+    false,
+  );
   assert.equal((await post('/login/2fa', { ticket, code: '000000' })).status, 401);
   const ok = await post('/login/2fa', { ticket, code: totp.code(secret, step() + 1) });
   assert.equal(ok.status, 200);

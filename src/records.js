@@ -10,7 +10,10 @@ export function memoryCache(limit = 20000) {
   return {
     get: (key) => {
       const value = map.get(key);
-      if (value !== undefined) { map.delete(key); map.set(key, value); }
+      if (value !== undefined) {
+        map.delete(key);
+        map.set(key, value);
+      }
       return value;
     },
     set: (key, value) => {
@@ -18,7 +21,9 @@ export function memoryCache(limit = 20000) {
       map.set(key, value);
       while (map.size > limit) map.delete(map.keys().next().value);
     },
-    delete: (key) => { map.delete(key); },
+    delete: (key) => {
+      map.delete(key);
+    },
   };
 }
 
@@ -49,10 +54,14 @@ export function createRecords(storage, shared) {
     if (!listing || Date.now() - listing.at >= maxAge) lists.set(prefix, (listing = { at: Date.now(), items: await storage.list(prefix) }));
     const out = [];
     for (let i = 0; i < listing.items.length; i += 16) {
-      out.push(...(await Promise.all(listing.items.slice(i, i + 16).map(async ({ key, etag }) => {
-        const hit = await cache.get(key);
-        return etag && hit?.etag === etag ? hit.data : read(key, maxAge);
-      }))));
+      out.push(
+        ...(await Promise.all(
+          listing.items.slice(i, i + 16).map(async ({ key, etag }) => {
+            const hit = await cache.get(key);
+            return etag && hit?.etag === etag ? hit.data : read(key, maxAge);
+          }),
+        )),
+      );
     }
     return out.filter(Boolean);
   }
@@ -66,7 +75,8 @@ export function createRecords(storage, shared) {
 
   const json = { type: 'application/json' };
 
-  /** fn gets a copy (or null) and returns the new record. It may run again after a clash. */
+  /** fn gets a copy (or null) and returns the new record, or null/undefined to write nothing (update then
+   *  resolves to null). It may run again after a clash. */
   function update(key, fn) {
     const job = (queues.get(key) ?? Promise.resolve()).then(async () => {
       await storage.verify();
@@ -74,6 +84,7 @@ export function createRecords(storage, shared) {
         // Never look the etag up again separately: another writer could have changed the cache in between.
         const { data: old, etag } = await readEntry(key);
         const next = await fn(structuredClone(old));
+        if (next === null || next === undefined) return null; // nothing to write, e.g. the record was removed meanwhile
         try {
           const written = await storage.put(key, JSON.stringify(next), { ...json, ...(old ? { ifMatch: etag } : { onlyIfNew: true }) });
           await remember(key, next, written);
@@ -87,7 +98,11 @@ export function createRecords(storage, shared) {
       }
       throw new Error('Storage is too busy to save');
     });
-    const tail = job.catch(() => {}).then(() => { if (queues.get(key) === tail) queues.delete(key); });
+    const tail = job
+      .catch(() => {})
+      .then(() => {
+        if (queues.get(key) === tail) queues.delete(key);
+      });
     queues.set(key, tail);
     return job;
   }
@@ -95,8 +110,12 @@ export function createRecords(storage, shared) {
   /** Writes a record only if it does not exist. Returns false if it does. */
   async function create(key, data) {
     await storage.verify();
-    try { await remember(key, data, await storage.put(key, JSON.stringify(data), { ...json, onlyIfNew: true })); }
-    catch (e) { if (e instanceof Conflict) return false; throw e; }
+    try {
+      await remember(key, data, await storage.put(key, JSON.stringify(data), { ...json, onlyIfNew: true }));
+    } catch (e) {
+      if (e instanceof Conflict) return false;
+      throw e;
+    }
     lists.clear();
     return true;
   }

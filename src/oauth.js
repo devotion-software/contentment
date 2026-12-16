@@ -5,8 +5,18 @@
  */
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 
-export const SCOPES = { 'contentment:read': 'read', 'contentment:edit': 'editor', 'contentment:publish': 'publisher', 'contentment:admin': 'admin' };
-export const CAP_LABEL = { read: 'Read only: look at content, change nothing', editor: 'Edit: save drafts, upload files', publisher: 'Edit and publish: can make changes live', admin: 'Everything, including managing people' };
+export const SCOPES = {
+  'contentment:read': 'read',
+  'contentment:edit': 'editor',
+  'contentment:publish': 'publisher',
+  'contentment:admin': 'admin',
+};
+export const CAP_LABEL = {
+  read: 'Read only: look at content, change nothing',
+  editor: 'Edit: save drafts, upload files',
+  publisher: 'Edit and publish: can make changes live',
+  admin: 'Everything, including managing people',
+};
 const MAX_REDIRECTS = 5;
 
 const b64 = (x) => Buffer.from(x).toString('base64url');
@@ -16,7 +26,11 @@ const mac = (secret, text) => createHmac('sha256', secret).update(`oauth-client:
 export function validRedirect(text) {
   if (typeof text !== 'string' || text.length > 300) return false;
   let u;
-  try { u = new URL(text); } catch { return false; }
+  try {
+    u = new URL(text);
+  } catch {
+    return false;
+  }
   if (u.hash || u.username || u.password) return false;
   return u.protocol === 'https:' || (u.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname));
 }
@@ -24,7 +38,15 @@ export function validRedirect(text) {
 export function makeClientId(secret, { name, redirects }) {
   const uris = Array.isArray(redirects) ? redirects : [];
   if (!uris.length || uris.length > MAX_REDIRECTS || !uris.every(validRedirect)) return null;
-  const body = b64(JSON.stringify({ n: String(name || 'AI app').replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 60) || 'AI app', r: [...new Set(uris)] }));
+  const body = b64(
+    JSON.stringify({
+      n:
+        String(name || 'AI app')
+          .replace(/[^\p{L}\p{N} ._-]/gu, '')
+          .slice(0, 60) || 'AI app',
+      r: [...new Set(uris)],
+    }),
+  );
   return `cc.${body}.${mac(secret, body)}`;
 }
 
@@ -37,7 +59,9 @@ export function readClientId(secret, id) {
   try {
     const { n, r } = JSON.parse(Buffer.from(m[1], 'base64url').toString());
     return typeof n === 'string' && Array.isArray(r) && r.every(validRedirect) ? { id, name: n, redirects: r } : null;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 /** The code challenge must be the S256 of the verifier, compared without leaking where they differ. */
@@ -49,7 +73,10 @@ export function pkceOk(challenge, verifier) {
 }
 
 export const capFromScope = (scope) => {
-  const asked = String(scope ?? '').split(/\s+/).map((x) => SCOPES[x]).filter(Boolean);
+  const asked = String(scope ?? '')
+    .split(/\s+/)
+    .map((x) => SCOPES[x])
+    .filter(Boolean);
   const rank = { read: 0, editor: 1, publisher: 2, admin: 3 };
   return asked.sort((a, b) => rank[b] - rank[a])[0] ?? 'editor';
 };

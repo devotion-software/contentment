@@ -20,9 +20,16 @@ const ID = /^[\w-]{1,64}$/;
 export async function* exportLines({ storage, collections, users, version, sha256 }) {
   const hash = createHash('sha256');
   let count = 0;
-  const line = (o) => { const text = JSON.stringify(o); hash.update(text + '\n'); return text; };
+  const line = (o) => {
+    const text = JSON.stringify(o);
+    hash.update(text + '\n');
+    return text;
+  };
   yield line({ contentment: 'export', format: FORMAT, version, users, at: Date.now() });
-  const get = async (key) => { const f = await storage.get(key); return f ? Buffer.from(f.body) : null; };
+  const get = async (key) => {
+    const f = await storage.get(key);
+    return f ? Buffer.from(f.body) : null;
+  };
   /** Writes every record under a prefix (or the listed keys) and returns [key, row] pairs. */
   let seen = [];
   async function* dump(keys) {
@@ -31,16 +38,26 @@ export async function* exportLines({ storage, collections, users, version, sha25
       const body = await get(key);
       if (!body) continue;
       let row = JSON.parse(body.toString('utf8'));
-      if (key.startsWith('users/')) { const { totp: _, pending: __, ...rest } = row; row = rest; }
+      if (key.startsWith('users/')) {
+        const { totp: _, pending: __, ...rest } = row;
+        row = rest;
+      }
       count++;
       seen.push([key, row]);
       yield line({ k: key, json: row });
     }
   }
   const keysOf = async (prefix) => (await storage.list(prefix)).map((x) => x.key);
-  const historyOf = (path) => async function* () { yield* dump(await keysOf(`history/${sha256(path)}/`)); };
+  const historyOf = (path) =>
+    async function* () {
+      yield* dump(await keysOf(`history/${sha256(path)}/`));
+    };
 
-  if (users) { yield* dump(['admins.json']); yield* dump(await keysOf('users/')); yield* dump(await keysOf('tokens/')); }
+  if (users) {
+    yield* dump(['admins.json']);
+    yield* dump(await keysOf('users/'));
+    yield* dump(await keysOf('tokens/'));
+  }
   yield* dump(await keysOf('redirects/'));
   yield* dump(await keysOf('entries/'));
   for (const [, row] of seen.slice()) if (row.key) yield* historyOf(row.key)();
@@ -51,7 +68,10 @@ export async function* exportLines({ storage, collections, users, version, sha25
   yield* dump(await keysOf('meta/'));
   for (const [, m] of seen.slice()) {
     const bytes = m.file && (await get(`media/${m.file}`));
-    if (bytes) { count++; yield line({ k: `media/${m.file}`, t: m.mime, b64: bytes.toString('base64') }); }
+    if (bytes) {
+      count++;
+      yield line({ k: `media/${m.file}`, t: m.mime, b64: bytes.toString('base64') });
+    }
   }
   yield JSON.stringify({ end: true, count, sha256: hash.digest('hex') });
 }
@@ -62,7 +82,9 @@ export async function* exportLines({ storage, collections, users, version, sha25
  * cleanEntry(row), cleanItem(collection, row) }. Content is cleaned exactly as the API would, so a crafted file cannot carry scripts.
  */
 export function checkLine(o, deps, state) {
-  const bad = (m) => { throw new Error(`Line ${state.n}: ${m}`); };
+  const bad = (m) => {
+    throw new Error(`Line ${state.n}: ${m}`);
+  };
   if (!o || typeof o !== 'object' || Array.isArray(o)) bad('not an object');
   if (state.n === 1) {
     if (o.contentment !== 'export') bad('this is not a Contentment export');
@@ -87,7 +109,8 @@ export function checkLine(o, deps, state) {
     if (typeof o.b64 !== 'string' || o.b64.length > MAX_FILE * 1.4) bad('bad or oversized upload');
     const bytes = Buffer.from(o.b64, 'base64');
     const kind = deps.sniff(bytes);
-    if (!kind || !/^media\/[\w-]+\.[a-z]+$/.test(key) || !key.endsWith(`.${kind.ext}`) || o.t !== kind.mime) bad(`upload ${key} is not what it says`);
+    if (!kind || !/^media\/[\w-]+\.[a-z]+$/.test(key) || !key.endsWith(`.${kind.ext}`) || o.t !== kind.mime)
+      bad(`upload ${key} is not what it says`);
     return { key, body: bytes, type: kind.mime };
   }
   const row = o.json;
@@ -100,12 +123,31 @@ export function checkLine(o, deps, state) {
   }
   if (JSON.stringify(row).length > MAX_JSON) bad(`${key} is too large`);
   const [kind, second, third] = key.split('/');
-  const need = (cond, m) => { if (!cond) bad(`${key}: ${m}`); };
-  const cleaned = (fn) => { try { return fn(); } catch (e) { return bad(`${key}: ${e.message}`); } };
+  const need = (cond, m) => {
+    if (!cond) bad(`${key}: ${m}`);
+  };
+  const cleaned = (fn) => {
+    try {
+      return fn();
+    } catch (e) {
+      return bad(`${key}: ${e.message}`);
+    }
+  };
   let out = row;
   switch (kind) {
     case 'entries':
-      need(typeof row.key === 'string' && (() => { try { deps.checkKey(row.key); return true; } catch { return false; } })(), 'bad content key');
+      need(
+        typeof row.key === 'string' &&
+          (() => {
+            try {
+              deps.checkKey(row.key);
+              return true;
+            } catch {
+              return false;
+            }
+          })(),
+        'bad content key',
+      );
       need(deps.entryPath(row.key) === key, 'key does not match its address');
       out = cleaned(() => deps.cleanEntry(row));
       break;
@@ -118,18 +160,39 @@ export function checkLine(o, deps, state) {
       break;
     case 'users':
       need(state.users, 'users are in a file that says it has none');
-      need(HEX.test(row.id ?? '') && `${row.id}.json` === second && deps.roles.includes(row.role) && typeof row.hash === 'string', 'bad user');
-      need((() => { try { return deps.sha256(deps.checkEmail(row.email)) === row.id; } catch { return false; } })(), 'email does not match its id');
+      need(
+        HEX.test(row.id ?? '') && `${row.id}.json` === second && deps.roles.includes(row.role) && typeof row.hash === 'string',
+        'bad user',
+      );
+      need(
+        (() => {
+          try {
+            return deps.sha256(deps.checkEmail(row.email)) === row.id;
+          } catch {
+            return false;
+          }
+        })(),
+        'email does not match its id',
+      );
       break;
     case 'tokens':
       need(state.users, 'tokens are in a file that says it has no users');
       need(HEX.test(row.id ?? '') && HEX.test(row.userId ?? '') && `${row.id}.json` === second, 'bad token');
       break;
     case 'redirects':
-      need(typeof row.from === 'string' && typeof row.to === 'string' && [301, 302, 307, 308].includes(row.status) && key === `redirects/${deps.sha256(row.from)}.json`, 'bad redirect');
+      need(
+        typeof row.from === 'string' &&
+          typeof row.to === 'string' &&
+          [301, 302, 307, 308].includes(row.status) &&
+          key === `redirects/${deps.sha256(row.from)}.json`,
+        'bad redirect',
+      );
       break;
     case 'meta':
-      need(ID.test(row.id ?? '') && `${row.id}.json` === second && typeof row.file === 'string' && row.file.startsWith(`${row.id}.`), 'bad upload record');
+      need(
+        ID.test(row.id ?? '') && `${row.id}.json` === second && typeof row.file === 'string' && row.file.startsWith(`${row.id}.`),
+        'bad upload record',
+      );
       break;
     case 'history':
       need(row.value !== undefined && ID.test(row.id ?? ''), 'bad history entry');

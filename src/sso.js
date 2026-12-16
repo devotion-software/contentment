@@ -9,7 +9,8 @@ import { createRemoteJWKSet, jwtVerify } from 'jose';
 const LOCAL = ['localhost', '127.0.0.1', '[::1]'];
 const okUrl = (value, allowHttp) => {
   const u = new URL(value);
-  if (u.protocol !== 'https:' && !(allowHttp && u.protocol === 'http:' && LOCAL.includes(u.hostname))) throw new Error(`${value} must be https`);
+  if (u.protocol !== 'https:' && !(allowHttp && u.protocol === 'http:' && LOCAL.includes(u.hostname)))
+    throw new Error(`${value} must be https`);
   return u;
 };
 
@@ -22,7 +23,11 @@ export function defineSso(config, { auth, origin, roles }) {
     throw new TypeError('sso needs issuer, clientId and clientSecret');
   }
   const issuerUrl = okUrl(issuer, true);
-  if (config.defaultRole !== undefined && config.defaultRole !== null && (!roles.includes(config.defaultRole) || config.defaultRole === 'admin')) {
+  if (
+    config.defaultRole !== undefined &&
+    config.defaultRole !== null &&
+    (!roles.includes(config.defaultRole) || config.defaultRole === 'admin')
+  ) {
     throw new TypeError('sso.defaultRole must be editor or publisher (admins are made by hand), or null to only allow existing accounts');
   }
   const lowerList = (list, what) => {
@@ -31,11 +36,18 @@ export function defineSso(config, { auth, origin, roles }) {
     return list.map((x) => x.toLowerCase());
   };
   return {
-    issuer, issuerUrl, clientId, clientSecret, label: String(config.label ?? 'Single sign-on').slice(0, 40),
+    issuer,
+    issuerUrl,
+    clientId,
+    clientSecret,
+    label: String(config.label ?? 'Single sign-on').slice(0, 40),
     scopes: config.scopes ?? 'openid email profile',
     defaultRole: config.defaultRole ?? null,
-    allowedDomains: lowerList(config.allowedDomains, 'allowedDomains'), allowedEmails: lowerList(config.allowedEmails, 'allowedEmails'),
-    trustEmail: !!config.trustEmail, onlySso: !!config.onlySso, allowHttp: LOCAL.includes(issuerUrl.hostname),
+    allowedDomains: lowerList(config.allowedDomains, 'allowedDomains'),
+    allowedEmails: lowerList(config.allowedEmails, 'allowedEmails'),
+    trustEmail: !!config.trustEmail,
+    onlySso: !!config.onlySso,
+    allowHttp: LOCAL.includes(issuerUrl.hostname),
   };
 }
 
@@ -44,7 +56,10 @@ export function createSsoClient(sso) {
   let keys;
   const discover = async () => {
     if (discovered && discovered.at > Date.now() - 3600000) return discovered.doc;
-    const res = await fetch(`${sso.issuer.replace(/\/+$/, '')}/.well-known/openid-configuration`, { redirect: 'manual', signal: AbortSignal.timeout(10000) });
+    const res = await fetch(`${sso.issuer.replace(/\/+$/, '')}/.well-known/openid-configuration`, {
+      redirect: 'manual',
+      signal: AbortSignal.timeout(10000),
+    });
     if (!res.ok) throw new Error('could not read the sign-in provider settings');
     const doc = await res.json();
     if (doc.issuer !== sso.issuer) throw new Error('the provider names a different issuer');
@@ -59,22 +74,46 @@ export function createSsoClient(sso) {
     async authorizeUrl({ redirectUri, state, nonce, challenge }) {
       const doc = await discover();
       const u = new URL(doc.authorization_endpoint);
-      for (const [k, v] of Object.entries({ response_type: 'code', client_id: sso.clientId, redirect_uri: redirectUri, scope: sso.scopes, state, nonce, code_challenge: challenge, code_challenge_method: 'S256' })) u.searchParams.set(k, v);
+      for (const [k, v] of Object.entries({
+        response_type: 'code',
+        client_id: sso.clientId,
+        redirect_uri: redirectUri,
+        scope: sso.scopes,
+        state,
+        nonce,
+        code_challenge: challenge,
+        code_challenge_method: 'S256',
+      }))
+        u.searchParams.set(k, v);
       return u.href;
     },
     /** Exchanges the code and returns the verified ID token claims. Throws on anything not right. */
     async claims({ code, redirectUri, verifier, nonce }) {
       const doc = await discover();
       const res = await fetch(doc.token_endpoint, {
-        method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10000),
+        method: 'POST',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(10000),
         headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
-        body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: redirectUri, client_id: sso.clientId, client_secret: sso.clientSecret, code_verifier: verifier }),
+        body: new URLSearchParams({
+          grant_type: 'authorization_code',
+          code,
+          redirect_uri: redirectUri,
+          client_id: sso.clientId,
+          client_secret: sso.clientSecret,
+          code_verifier: verifier,
+        }),
       });
       if (!res.ok) throw new Error('the provider refused the code');
       const { id_token: idToken } = await res.json();
       if (typeof idToken !== 'string' || idToken.length > 10000) throw new Error('no ID token');
       // Only asymmetric signatures: "none" and shared-secret algorithms are never accepted.
-      const { payload } = await jwtVerify(idToken, keys, { issuer: sso.issuer, audience: sso.clientId, algorithms: ['RS256', 'RS384', 'RS512', 'ES256', 'ES384', 'PS256'], clockTolerance: 30 });
+      const { payload } = await jwtVerify(idToken, keys, {
+        issuer: sso.issuer,
+        audience: sso.clientId,
+        algorithms: ['RS256', 'RS384', 'RS512', 'ES256', 'ES384', 'PS256'],
+        clockTolerance: 30,
+      });
       if (payload.nonce !== nonce) throw new Error('nonce does not match');
       return payload;
     },

@@ -1,7 +1,7 @@
 /* Page metadata, item addresses and the sitemap. */
 import { safeUrl } from './security.js';
 
-const PATH = /^\/[a-zA-Z0-9._\/-]*$/;
+const PATH = /^\/[a-zA-Z0-9._/-]*$/;
 const trim = (p) => (p.length > 1 ? p.replace(/\/+$/, '') || '/' : p);
 /** The content key holding a page's SEO settings, or null for paths that cannot have one. */
 export function seoKey(path) {
@@ -27,7 +27,8 @@ export function splitLang(languages, path) {
   const lang = languages?.others.find((l) => path === `/${l}` || path.startsWith(`/${l}/`));
   return lang ? { lang, path: trim(path.slice(lang.length + 1) || '/') } : { lang: null, path };
 }
-export const prefixPath = (languages, lang, path) => (!languages || !lang || lang === languages.default ? path : path === '/' ? `/${lang}` : `/${lang}${path}`);
+export const prefixPath = (languages, lang, path) =>
+  !languages || !lang || lang === languages.default ? path : path === '/' ? `/${lang}` : `/${lang}${path}`;
 /** Content for one language: "hero@fr" takes the place of "hero" where it exists. */
 export function resolveLanguage(languages, content, lang) {
   if (!languages || !lang || lang === languages.default) return content;
@@ -47,7 +48,8 @@ export function defineSeo(config, collections) {
     }
   }
   for (const c of collections.values()) {
-    if (c.seo?.schemaType !== undefined && !SCHEMA_TYPES.includes(c.seo.schemaType)) throw new TypeError(`Collection "${c.name}": seo.schemaType must be one of ${SCHEMA_TYPES.join(', ')}`);
+    if (c.seo?.schemaType !== undefined && !SCHEMA_TYPES.includes(c.seo.schemaType))
+      throw new TypeError(`Collection "${c.name}": seo.schemaType must be one of ${SCHEMA_TYPES.join(', ')}`);
     if (c.seo?.author && !c.fields.has(c.seo.author)) throw new TypeError(`Collection "${c.name}": seo.author is not one of its fields`);
   }
   if (!config) return null;
@@ -91,19 +93,29 @@ export function matchItem(collections, { path, query }) {
 export const itemUrl = (collection, slug) => collection.seo.url.replace('{slug}', slug);
 
 export function excerpt(text, max = 160) {
-  const s = String(text ?? '').replace(/\s+/g, ' ').trim();
+  const s = String(text ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
   return s.length <= max ? s : `${s.slice(0, max - 1).replace(/\s+\S*$/, '')}…`;
 }
 
 export const absolute = (seo, url) => {
   if (!url || !seo) return undefined;
-  try { return new URL(safeUrl(url), seo.siteUrl).href; } catch { return undefined; }
+  try {
+    return new URL(safeUrl(url), seo.siteUrl).href;
+  } catch {
+    return undefined;
+  }
 };
 
 export const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** JSON for a <script> block: "<" is escaped so nothing in a title can close the tag. */
-export const jsonLd = (doc) => JSON.stringify(doc).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+export const jsonLd = (doc) =>
+  JSON.stringify(doc)
+    .replace(/</g, '\\u003c')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
 
 /** The tags for a metadata object, as [name, attributes, text]. */
 export function metaTags(m) {
@@ -125,8 +137,13 @@ export function metaTags(m) {
   ].filter(Boolean);
 }
 
+/** A date that cannot be read is left out rather than breaking the whole sitemap. */
+const lastmod = (at) => {
+  const d = at ? new Date(at) : null;
+  return d && Number.isFinite(d.getTime()) ? `<lastmod>${d.toISOString()}</lastmod>` : '';
+};
+
 export function sitemapXml(urls) {
-  const body = urls.slice(0, 50000).map((u) =>
-    `<url><loc>${escapeHtml(u.loc)}</loc>${u.lastmod ? `<lastmod>${new Date(u.lastmod).toISOString()}</lastmod>` : ''}</url>`);
+  const body = urls.slice(0, 50000).map((u) => `<url><loc>${escapeHtml(u.loc)}</loc>${lastmod(u.lastmod)}</url>`);
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body.join('\n')}\n</urlset>\n`;
 }
