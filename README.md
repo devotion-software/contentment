@@ -565,6 +565,7 @@ Item and account file names are hashes. `getContent(['home.title'])` reads only 
 ## Options
 
 `storage`, `cacheMs` (how stale visitors' content may be: 5000 on S3, 0 on files), `basePath` (`/cms`),
+`branding` (`{ name, logo, color, message }` for the sign-in screen and dashboard: `logo` is an https:// address or a path on your site, `color` a hex colour dark enough for white text, `message` a line under the sign-in heading; `name` defaults to `seo.siteName`),
 `adminPath` (the dashboard's address, default `/cms/admin`: for example `/editor`; the old address then answers 404), `origin`, `secureCookies` (`true`),
 `maxUploadBytes` (10 MB), `trustProxy` (proxies in front of the site, for visitor addresses), `auth`, `richText` (`{ embeds: true }` lets editors add YouTube and Vimeo videos),
 `images` (`false` turns picture handling off), `languages` (`['en', 'fr']`), `webhooks`, `onPublish`, `audit`, `sso`,

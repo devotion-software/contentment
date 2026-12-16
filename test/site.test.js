@@ -289,3 +289,29 @@ test('adminPath moves the dashboard and every link to it', async (t) => {
   assert.equal(plain.adminPath, '/cms/admin');
   assert.equal((await plain.handle(new Request('https://site.test/cms/admin'))).status, 200);
 });
+
+test('branding: name, logo, colour and message reach the sign-in screen, and bad values are refused', async (t) => {
+  const { createCMS } = await import('../src/index.js');
+  const { mkdtemp } = await import('node:fs/promises');
+  const { join } = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'cms-brand-'));
+  const make = (branding, seo) => createCMS({ storage: { type: 'file', dir }, branding, seo });
+  const cms = make({ name: 'Crumb', logo: '/logo.svg', color: '#9A3412', message: 'Staff only' });
+  t.after(() => cms.close());
+  const me = await (await cms.handle(new Request('https://site.test/cms/api/me'))).json();
+  assert.deepEqual(me.brand, { name: 'Crumb', logo: '/logo.svg', color: '#9a3412', message: 'Staff only' });
+  // The name falls back to seo.siteName.
+  const named = make(undefined, { siteUrl: 'https://site.test', siteName: 'Bakery' });
+  t.after(() => named.close());
+  assert.equal((await (await named.handle(new Request('https://site.test/cms/api/me'))).json()).brand.name, 'Bakery');
+  for (const bad of [
+    { logo: 'javascript:alert(1)' },
+    { logo: '//evil.test/x.png' },
+    { color: 'red' },
+    { color: '#fff;background:url(x)' },
+    { name: 'x'.repeat(81) },
+    { message: 42 },
+    'Crumb',
+  ])
+    assert.throws(() => make(bad), /branding/, JSON.stringify(bad));
+});

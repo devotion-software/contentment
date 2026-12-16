@@ -480,6 +480,19 @@ details summary {
   justify-content: center;
   font-weight: 700;
 }
+img.logo.picture {
+  width: auto;
+  max-width: 120px;
+  object-fit: contain;
+  background: none;
+  border-radius: 0;
+}
+.gate .intro img.logo.picture {
+  width: auto;
+  height: 56px;
+  max-width: 240px;
+  border-radius: 0;
+}
 .brand strong {
   display: block;
   overflow: hidden;

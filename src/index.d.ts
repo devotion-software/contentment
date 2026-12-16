@@ -274,6 +274,8 @@ export interface CMSOptions {
   cache?: SharedCache;
   /** Default '/cms'. */
   basePath?: string;
+  /** How the sign-in screen and dashboard look. name defaults to seo.siteName; logo is an https:// address or a site path; color is a hex colour like '#2f5bea' (dark enough for white text); message is a line under the sign-in heading. */
+  branding?: { name?: string; logo?: string; color?: string; message?: string };
   /** The dashboard's address. Default basePath + '/admin'; any other path such as '/editor' works, and the old one answers 404. */
   adminPath?: string;
   /** Your public address, e.g. 'https://example.com'. Set it behind a proxy. */

@@ -45,6 +45,7 @@ export function createCMS({
   mcp: mcpOption,
   basePath = '/cms',
   adminPath,
+  branding: brandingOption,
   origin,
   secureCookies = true,
   maxUploadBytes = 10 * 1024 * 1024,
@@ -85,6 +86,7 @@ export function createCMS({
   const publicAge = cacheMs ?? ([storageConfig, storageConfig.media].some((c) => c?.type === 's3') ? 5000 : 0);
   const base = basePath.replace(/\/+$/, '');
   const adminUrl = defineAdminPath(adminPath, base);
+  const branding = defineBranding(brandingOption, seo);
 
   const routes = [];
   /*
@@ -118,6 +120,7 @@ export function createCMS({
     origin,
     base,
     adminUrl,
+    branding,
     secureCookies,
     maxUploadBytes,
     publicAge,
@@ -292,4 +295,32 @@ function defineAdminPath(adminPath, base) {
   )
     throw new TypeError(`adminPath must be an address such as /editor or ${base}/team that Contentment does not already use`);
   return p;
+}
+
+/** How the sign-in screen and dashboard look: the site's name, a logo, an accent colour and a short message. */
+function defineBranding(option, seo) {
+  if (option !== undefined && (option === null || typeof option !== 'object'))
+    throw new TypeError('branding is an object: { name, logo, color, message }');
+  const { name, logo, color, message } = option ?? {};
+  const text = (v, max, what) => {
+    if (v === undefined) return undefined;
+    if (typeof v !== 'string' || v.length > max) throw new TypeError(`branding.${what} must be text of at most ${max} characters`);
+    return v.trim() || undefined;
+  };
+  const safe = (u) => {
+    try {
+      return typeof u === 'string' && !!u.trim() && s.safeUrl(u) === u.trim();
+    } catch {
+      return false;
+    }
+  };
+  if (logo !== undefined && !safe(logo))
+    throw new TypeError('branding.logo must be an https:// address or a path on this site, such as /logo.svg');
+  if (color !== undefined && !/^#[0-9a-f]{6}$/i.test(color)) throw new TypeError('branding.color must be a colour like #2f5bea');
+  return {
+    name: text(name, 80, 'name') ?? (typeof seo?.siteName === 'string' ? seo.siteName.slice(0, 80) : undefined),
+    logo: logo?.trim(),
+    color: color?.toLowerCase(),
+    message: text(message, 300, 'message'),
+  };
 }

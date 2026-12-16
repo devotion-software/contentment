@@ -191,20 +191,26 @@
   // ---- Before signing in ----------------------------------------------------------------------------
   const me = await api('/me');
   setCsrf(me.csrf);
-  const siteName = me.site || location.host;
+  // branding: the site's own name, logo, accent colour and sign-in message, when the site sets them.
+  const brand = me.brand ?? {};
+  const siteName = brand.name || location.host;
+  if (brand.color) {
+    const root = document.documentElement.style;
+    root.setProperty('--accent', brand.color);
+    root.setProperty('--accent-ink', `color-mix(in srgb, ${brand.color} 78%, black)`);
+    root.setProperty('--accent-soft', `color-mix(in srgb, ${brand.color} 10%, white)`);
+  }
+  const logo = () =>
+    brand.logo
+      ? el('img', { className: 'logo picture', src: brand.logo, alt: siteName })
+      : el('div', { className: 'logo', textContent: siteName.trim().charAt(0).toUpperCase() || 'C', ariaHidden: 'true' });
   const gate = (title, intro, ...kids) => {
     app.className = 'gate';
     app.replaceChildren(
       el(
         'div',
         { className: 'inner' },
-        el(
-          'div',
-          { className: 'intro' },
-          el('div', { className: 'logo', textContent: siteName.trim().charAt(0).toUpperCase() || 'C', ariaHidden: 'true' }),
-          el('h1', { textContent: title }),
-          intro ? el('p', { textContent: intro }) : null,
-        ),
+        el('div', { className: 'intro' }, logo(), el('h1', { textContent: title }), intro ? el('p', { textContent: intro }) : null),
         ...kids,
       ),
     );
@@ -315,7 +321,7 @@
           disabled: 'Your account is switched off.',
           admin: 'Admins sign in here with their email and password, not single sign-on.',
         }[problem] ?? 'Sign-in failed.';
-    gate(`Sign in to ${siteName}`, 'Edit your site’s content.', form, below);
+    gate(`Sign in to ${siteName}`, brand.message || 'Edit your site’s content.', form, below);
     email.focus();
     return;
   }
@@ -1680,7 +1686,7 @@
     el(
       'div',
       { className: 'brand' },
-      el('div', { className: 'logo', textContent: siteName.trim().charAt(0).toUpperCase() || 'C', ariaHidden: 'true' }),
+      logo(),
       el('div', {}, el('strong', { textContent: siteName }), el('span', { textContent: 'Content dashboard' })),
     ),
     el(

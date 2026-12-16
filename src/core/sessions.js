@@ -20,11 +20,11 @@ export function setupSessions(ctx) {
     origin,
     base,
     adminUrl,
+    branding,
     secureCookies,
     sso,
     ssoConfig,
     richText,
-    seo,
   } = ctx;
   const COOKIE = secureCookies ? '__Host-contentment' : 'contentment';
   const dummyHash = auth ? null : s.hashPassword(s.token());
@@ -230,7 +230,7 @@ export function setupSessions(ctx) {
       totp: user?.totp,
       sso: ssoConfig && { label: ssoConfig.label },
       admin: adminUrl,
-      site: typeof seo?.siteName === 'string' ? seo.siteName.slice(0, 80) : undefined, // shown on the sign-in screen
+      brand: branding, // name, logo, colour and message for the sign-in screen and dashboard
       embeds: !!richText?.embeds,
       direct: !!storage.presign,
       canReset: !!mail,
