@@ -2276,6 +2276,7 @@
       item = item
         ? await api(`${path}/${item.id}`, { method: 'PUT', body: { value: form.read(), rev: item.rev } })
         : await api(path, { method: 'POST', body: { value: form.read() } });
+      if (!id) remember(hashFor(`collection:${c.name}`, item.id), false);
       id = item.id;
       saved = snapshot();
     };
@@ -2410,7 +2411,7 @@
     views[key] = async () => {
       const at = (state[c.name] ??= { search: '', offset: 0 });
       const { items, total } = await api(`/collections/${c.name}/items?search=${encodeURIComponent(at.search)}&offset=${at.offset}`);
-      const edit = (id) => guard(async () => view.replaceChildren(...(await itemEditor(c, id))));
+      const edit = (id) => guard(() => openItem(c, id));
       const search = input({ type: 'search', placeholder: 'Search, then press Enter', value: at.search, ariaLabel: `Search ${c.label}` });
       search.onchange = guard(async () => {
         Object.assign(at, { search: search.value, offset: 0 });
@@ -2540,26 +2541,85 @@
     ),
   );
 
-  async function open(name) {
-    if (unsavedChanges() && !(await confirmBox('You have changes that are not saved. Leave without saving them?', 'Leave'))) return;
+  // Each screen has its own address (#pages, #media, #news, #news/<id>), so the browser's back and forward buttons
+  // move between screens. Built-in screens give way to a collection of the same name, which keeps its plain #name.
+  const SLUGS = {
+    Pages: 'pages',
+    Content: 'text',
+    SEO: 'seo',
+    Media: 'media',
+    Review: 'review',
+    Redirects: 'redirects',
+    Users: 'people',
+    Activity: 'activity',
+    Backup: 'backup',
+    Account: 'account',
+  };
+  const taken = new Set(collections.map((c) => c.name));
+  const hashFor = (name, id) => {
+    if (name.startsWith('collection:')) return `#${name.slice(11)}${id ? `/${id}` : ''}`;
+    const slug = SLUGS[name] ?? name.toLowerCase();
+    return `#${taken.has(slug) ? `_${slug}` : slug}`;
+  };
+  let shown = location.hash;
+  const remember = (hash, push) => {
+    shown = hash;
+    if (location.hash === hash) return;
+    if (push) window.history.pushState(null, '', hash);
+    else window.history.replaceState(null, '', hash);
+  };
+  const leaveOk = async () => {
+    if (unsavedChanges() && !(await confirmBox('You have changes that are not saved. Leave without saving them?', 'Leave'))) return false;
     unsavedChanges = () => false;
+    return true;
+  };
+  const mark = (name) => {
     for (const [t, b] of tabs) {
       if (t === name) b.setAttribute('aria-current', 'page');
       else b.removeAttribute('aria-current');
     }
+  };
+  /** Shows a screen. Opening the one already shown redraws it without a new history entry. */
+  async function open(name, { push = true } = {}) {
+    if (!(await leaveOk())) return false;
+    mark(name);
+    remember(hashFor(name), push);
     view.replaceChildren(...(await views[name]()));
     scrollTo(0, 0);
+    return true;
   }
+  /** Shows one collection item (id null: a new one). */
+  async function openItem(c, id, { push = true } = {}) {
+    if (!(await leaveOk())) return false;
+    mark(`collection:${c.name}`);
+    remember(hashFor(`collection:${c.name}`, id ?? 'new'), push);
+    view.replaceChildren(...(await itemEditor(c, id)));
+    scrollTo(0, 0);
+    return true;
+  }
+  /** Shows what the address names: on start-up, and after back or forward. */
+  async function route({ push = false } = {}) {
+    const [, name, id] = /^#(_?[a-z][a-z0-9_-]*)(?:\/([\w-]+))?$/.exec(location.hash) ?? [];
+    const c = collections.find((x) => x.name === name);
+    if (c) return id ? openItem(c, id === 'new' ? null : id, { push }) : open(`collection:${c.name}`, { push });
+    const builtIn = Object.keys(SLUGS).find((k) => name === SLUGS[k] || name === `_${SLUGS[k]}`);
+    return open(builtIn && allowed(builtIn) ? builtIn : 'Pages', { push });
+  }
+  addEventListener('popstate', async () => {
+    let ok = false;
+    try {
+      ok = await route();
+    } catch (e) {
+      notice.textContent = e.message;
+    }
+    // Staying put after "Leave without saving?" was answered No: put the address back.
+    if (ok === false) window.history.pushState(null, '', shown);
+  });
   app.className = 'shell';
   app.replaceChildren(side, el('div', { className: 'content' }, el('div', { className: 'inner' }, notice, view)));
   if (canPublish && allowed('Review'))
     api('/reviews')
       .then((q) => setCount('Review', q.length))
       .catch(() => {});
-  const [, hashName, hashId] = /^#([a-z][a-z0-9_-]*)(?:\/([\w-]+))?$/.exec(location.hash) ?? [];
-  const wanted = collections.find((c) => c.name === hashName);
-  await guard(async () => {
-    await open(wanted ? `collection:${wanted.name}` : hashName === 'text' ? 'Content' : 'Pages');
-    if (wanted && hashId) view.replaceChildren(...(await itemEditor(wanted, hashId)));
-  })();
+  await guard(() => route())();
 })();
