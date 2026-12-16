@@ -12,6 +12,7 @@
  */
 import * as s from '../security.js';
 import { escapeHtml } from '../seo.js';
+import { sizesCss } from '../sizes.js';
 import { HttpError, json, readJson, userPath } from './shared.js';
 
 const KEY = 'settings/code.json';
@@ -107,8 +108,10 @@ export function setupCode(ctx) {
     const path = new URL(String(url), 'http://x').pathname;
     const out = { head: '', bodyStart: '', bodyEnd: '' };
     const { css } = await ctx.siteSettings();
+    // What shows each screen size its own text and pictures (and hides section blocks meant for other sizes).
+    out.head = `<style data-contentment-sizes${nonce ? ` nonce="${escapeHtml(nonce)}"` : ''}>${sizesCss(ctx.breakpoints)}</style>`;
     // Marked !important, so what admins write always wins over the site's own styles.
-    if (css) out.head = `<style data-contentment-css${nonce ? ` nonce="${escapeHtml(nonce)}"` : ''}>\n${s.importantCss(css)}\n</style>`;
+    if (css) out.head += `\n<style data-contentment-css${nonce ? ` nonce="${escapeHtml(nonce)}"` : ''}>\n${s.importantCss(css)}\n</style>`;
     if (!customCode) return out;
     const code = await stored();
     if (code.off) return out;

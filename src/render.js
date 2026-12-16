@@ -3,10 +3,11 @@
  * change are rewritten; the rest of the document is left exactly as written.
  */
 import { parseDocument } from 'htmlparser2';
-import { findAll, findOne, textContent, appendChild } from 'domutils';
+import { findAll, findOne, textContent, appendChild, replaceElement } from 'domutils';
 import render from 'dom-serializer';
 import { metaTags, escapeHtml } from './seo.js';
 import { sectionsHtml } from './sections.js';
+import { VARIANT_SIZES, mediaOf, onClasses } from './sizes.js';
 
 // Elements whose text is written out without escaping: a value placed in them could become markup or run.
 export const UNSAFE = new Set(['script', 'style', 'iframe', 'xmp', 'noembed', 'noframes', 'noscript', 'plaintext']);
@@ -40,6 +41,62 @@ function paint(n, item, srcset) {
     n.attribs.href = value.href;
     setText(n, value.text);
   }
+}
+
+// Elements whose content is plain text to the browser: they cannot hold one wrapper per screen size.
+const RAW_TEXT = new Set(['title', 'textarea', 'option']);
+const tagNode = (html) => parseDocument(html).children[0];
+
+/**
+ * Paints an element with its desktop value and, where they exist, its phone and tablet versions. Text, rich text,
+ * sections and link labels get one wrapper per version (span.cms-size, shown on its sizes by the size rules); a
+ * picture gets <source media> entries in a <picture> around it. Returns the <picture> when one was added.
+ */
+function paintSized(n, sized, data) {
+  const own = VARIANT_SIZES.filter((s) => sized[s] && (!sized.desktop || sized[s].type === sized.desktop.type));
+  if (!own.length || UNSAFE.has(n.name) || RAW_TEXT.has(n.name)) {
+    paint(n, sized.desktop, data.srcset);
+    return null;
+  }
+  if (n.name === 'img') {
+    if (sized.desktop) paint(n, sized.desktop, data.srcset);
+    if (sized.desktop?.type && sized.desktop.type !== 'image') return null;
+    const media = mediaOf(data.breakpoints);
+    const pic = tagNode('<picture data-cms-picture=""></picture>');
+    for (const s of own) {
+      const src = sized[s].value?.src;
+      if (sized[s].type !== 'image' || !src) continue;
+      const set = data.srcset?.(src);
+      appendChild(
+        pic,
+        tagNode(
+          `<source media="${escapeHtml(media[s])}" srcset="${escapeHtml(set || src)}"${set ? ` sizes="${escapeHtml(n.attribs.sizes ?? '100vw')}"` : ''}>`,
+        ),
+      );
+    }
+    if (!pic.children.length) return null;
+    replaceElement(n, pic);
+    appendChild(pic, n);
+    return pic;
+  }
+  // One wrapper per version. The desktop one shows on desktop and on every size without its own.
+  const first = n.children;
+  const wrap = (sizes, item) => {
+    const box = tagNode(`<span class="cms-size ${onClasses(sizes)}"></span>`);
+    if (item) {
+      const copy = { ...n, attribs: { ...n.attribs }, children: [] };
+      paint(copy, item, data.srcset);
+      setChildren(box, copy.children);
+      if (item.type === 'link' && sizes.includes('desktop') && item.value?.href) n.attribs.href = item.value.href;
+    } else setChildren(box, first);
+    return box;
+  };
+  const boxes = [
+    wrap(['desktop', ...VARIANT_SIZES.filter((s) => !own.includes(s))], sized.desktop),
+    ...own.map((s) => wrap([s], sized[s])),
+  ];
+  setChildren(n, boxes);
+  return null;
 }
 
 /** item.author.name for "author.name". Own properties only, so "__proto__" and the like find nothing. */
@@ -132,6 +189,7 @@ export async function renderHtml(html, data, meta) {
 
   for (const root of roots) {
     const end = endOf(root); // measured before filling replaces the children
+    let outer = root; // or the <picture> put around it for phone and tablet pictures
     for (const n of within(root)) {
       if (has(n, 'data-cms-collection')) {
         const template = n.children.find((c) => c.name === 'template');
@@ -158,10 +216,17 @@ export async function renderHtml(html, data, meta) {
           if (/^[\w-]+$/.test(item.id ?? '')) n.attribs['data-cms-id'] = item.id;
         } else n.attribs['data-cms-missing'] = '';
       }
-      if (has(n, 'data-cms') && Object.hasOwn(data.content, n.attribs['data-cms']))
-        paint(n, data.content[n.attribs['data-cms']], data.srcset);
+      if (has(n, 'data-cms')) {
+        const key = n.attribs['data-cms'];
+        const get = (k) => (Object.hasOwn(data.content, k) ? data.content[k] : undefined);
+        const sized = { desktop: get(key), phone: get(`${key}@phone`), tablet: get(`${key}@tablet`) };
+        if (sized.desktop || sized.phone || sized.tablet) {
+          const pic = paintSized(n, sized, data);
+          if (pic && n === root) outer = pic;
+        }
+      }
     }
-    edits.push([root.startIndex, end, render(root, { encodeEntities: 'utf8' })]);
+    edits.push([root.startIndex, end, render(outer, { encodeEntities: 'utf8' })]);
   }
 
   // Head: replace the tags we have values for and add the missing ones.

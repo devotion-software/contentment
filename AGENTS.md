@@ -53,6 +53,9 @@ Rules that cause most mistakes:
 - Never nest one `data-cms` element inside another. Never put `data-cms` on `<script>`/`<style>`.
 - The HTML you write is only the fallback shown until something is published. Do not delete it.
 - `data-cms-where` filters are exact matches on text, number, boolean, date or select fields only.
+- `key@phone` / `key@tablet` are a key's phone and tablet versions (after the language: `key@fr@phone`); never use `@` in
+  your own keys. Section blocks may carry `show: ['phone', ...]`. Frameworks rendering content themselves must draw
+  the versions (span.cms-size) or ignore them; `headTags` brings the rules that pick one.
 
 ## Collections
 

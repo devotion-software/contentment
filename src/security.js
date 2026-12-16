@@ -105,7 +105,8 @@ export function checkEmail(e) {
   return e.trim().toLowerCase();
 }
 export function checkKey(k) {
-  if (typeof k !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}(@[a-z]{2,3})?$/.test(k)) fail('Invalid content key');
+  // A language (@fr) and a screen size (@phone, @tablet) may follow, in that order.
+  if (typeof k !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}(@[a-z]{2,3})?(@(phone|tablet))?$/.test(k)) fail('Invalid content key');
   return k;
 }
 
@@ -450,8 +451,23 @@ export function cleanValue(type, value, opts) {
   }
 }
 
+const SHOW_SIZES = ['phone', 'tablet', 'desktop'];
+/** Which screen sizes a block shows on: left out when it is all of them. */
+function cleanShow(show) {
+  if (show === undefined || show === null) return undefined;
+  if (!Array.isArray(show) || !show.every((x) => SHOW_SIZES.includes(x))) fail('show is a list of phone, tablet and desktop');
+  const sizes = SHOW_SIZES.filter((x) => show.includes(x));
+  if (!sizes.length) fail('Show a block on at least one screen size');
+  return sizes.length === SHOW_SIZES.length ? undefined : sizes;
+}
+
 /** One block of a sections value. Unknown keys are dropped; every type keeps only what it needs. */
 function cleanSection(b, opts) {
+  const block = cleanBlock(b, opts);
+  const show = cleanShow(b.show);
+  return show ? { ...block, show } : block;
+}
+function cleanBlock(b, opts) {
   switch (b?.type) {
     case 'text':
       return { type: 'text', html: cleanHtml(str(b.html ?? '', 100000), opts) };

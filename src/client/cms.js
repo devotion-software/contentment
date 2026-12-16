@@ -33,6 +33,7 @@
   })();
   const LANGUAGES = null; // { default, all } when the site has several languages; filled in by the server
   const WIDTHS = []; // picture sizes the server can make; filled in by the server
+  const BREAKPOINTS = { phone: 640, tablet: 1024 }; // below phone: a phone; below tablet: a tablet; filled in by the server
   const ALWAYS_CHECK = false; // the server flips this when the host site handles logins
 
   /** Same as the server: a plain YYYY-MM-DD is that calendar day anywhere; an unreadable value is shown as stored. */
@@ -217,6 +218,9 @@
     .bar .modes button { border: 0; background: transparent; padding: 5px 12px; border-radius: 8px; color: #343a46; font-weight: 600; }
     .bar .modes button[aria-pressed='true'] { background: #fff; color: #2456d6; box-shadow: 0 1px 3px rgba(16, 24, 40, .18); }
     .bar .modes button:hover:not([aria-pressed='true']) { background: rgba(23, 32, 42, .06); }
+    .bar .modes[hidden] { display: none; }
+    .sec-show { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #5d6573; }
+    .sec-show label { display: inline-flex; align-items: center; gap: 3px; }
     button.state { border: 0; background: transparent; border-radius: 9px; padding: 5px 9px 5px 8px; font: inherit; font-size: 13px; cursor: pointer; }
     button.state:hover:not(:disabled) { background: rgba(23, 32, 42, .07); text-decoration: underline; text-underline-offset: 3px; }
     button.state:disabled { cursor: default; background: transparent; color: #343a46; }
@@ -761,6 +765,25 @@
             down.disabled = i === blocks.length - 1;
             up.ariaLabel = `Move ${SECTION_LABELS[b.type]} up`;
             down.ariaLabel = `Move ${SECTION_LABELS[b.type]} down`;
+            // Which screen sizes the block shows on (all of them unless some are unticked).
+            const showOn = el(
+              'span',
+              { className: 'sec-show', role: 'group', ariaLabel: 'Show on' },
+              'Show on',
+              ...['phone', 'tablet', 'desktop'].map((size) => {
+                const box = el('input', { type: 'checkbox', checked: !b.show || b.show.includes(size) });
+                box.onchange = () => {
+                  const next = ['phone', 'tablet', 'desktop'].filter((x) => (x === size ? box.checked : !b.show || b.show.includes(x)));
+                  if (!next.length) {
+                    box.checked = true; // shown nowhere would be the same as removing it
+                    return;
+                  }
+                  if (next.length === 3) delete b.show;
+                  else b.show = next;
+                };
+                return el('label', {}, box, size[0].toUpperCase() + size.slice(1));
+              }),
+            );
             return el(
               'section',
               { className: 'sec' },
@@ -768,6 +791,7 @@
                 'div',
                 { className: 'sec-head' },
                 el('span', { textContent: `${i + 1}. ${SECTION_LABELS[b.type]}` }),
+                showOn,
                 el('span', { className: 'row' }, up, down, remove),
               ),
               ...body(b),
@@ -1132,13 +1156,35 @@
   })();
   const storeKey = (key) => (here.lang ? `${key}@${here.lang}` : key);
   const baseKey = (key) => (here.lang && key.endsWith(`@${here.lang}`) ? key.slice(0, -(here.lang.length + 1)) : key);
-  const translated = new Set(); // base keys that have a translation for this page
+  const translated = new Set(); // keys (with their size) that have a translation for this page
+
+  // Screen sizes: "key@phone" and "key@tablet" stand in for "key" on those sizes; desktop is the key itself.
+  const sizeQueries = {
+    phone: matchMedia(`(max-width: ${BREAKPOINTS.phone - 0.02}px)`),
+    tablet: matchMedia(`(min-width: ${BREAKPOINTS.phone}px) and (max-width: ${BREAKPOINTS.tablet - 0.02}px)`),
+  };
+  const windowSize = () => (sizeQueries.phone.matches ? 'phone' : sizeQueries.tablet.matches ? 'tablet' : 'desktop');
+  let chosenSize = null; // the size an editor chose to see and edit; null: the window's own
+  const shownSize = () => chosenSize ?? windowSize();
+  const sizedKey = (key, size = shownSize()) => (size === 'desktop' ? key : `${key}@${size}`);
+  /** The stored key an edit of this element changes: its language and the size being edited. */
+  const fieldKey = (key) => sizedKey(storeKey(key));
+
   /** Puts a record into the page's content, a translation winning over the original. */
   function putContent(key, record) {
-    const base = baseKey(key);
-    if (base !== key) translated.add(base);
-    else if (translated.has(base)) return;
-    content.set(base, record);
+    const [, rest, size = ''] = /^(.*?)(@(?:phone|tablet))?$/.exec(key);
+    const base = baseKey(rest);
+    const k = base + size;
+    if (base !== rest) translated.add(k);
+    else if (translated.has(k)) return;
+    content.set(k, record);
+  }
+  /** What an element shows on a size: its own version for that size, or the desktop one. */
+  function itemFor(key, size = shownSize()) {
+    const own = size !== 'desktop' && content.get(`${key}@${size}`);
+    // A translated text keeps no phone or tablet version in the default language.
+    if (own && !(here.lang && translated.has(key) && !translated.has(`${key}@${size}`))) return own;
+    return content.get(key);
   }
   const typeOf = (n) => n.dataset.cmsType || (n.tagName === 'IMG' ? 'image' : n.tagName === 'A' ? 'link' : 'text');
   /** Page sections as elements. Text in them was sanitised by the server when it was saved. */
@@ -1150,48 +1196,54 @@
     };
     return (Array.isArray(blocks) ? blocks : [])
       .map((b) => {
-        switch (b?.type) {
-          case 'text':
-            return html('div', 'cms-block cms-text', b.html);
-          case 'image':
-            return b.src
-              ? el(
-                  'figure',
-                  { className: 'cms-block cms-image' },
-                  el('img', { src: b.src, alt: b.alt, loading: 'lazy' }),
-                  b.caption ? el('figcaption', { textContent: b.caption }) : null,
-                )
-              : null;
-          case 'columns':
-            return el(
-              'div',
-              { className: `cms-block cms-columns cms-cols-${b.columns.length}` },
-              ...b.columns.map((c) => html('div', 'cms-column', c)),
-            );
-          case 'button':
-            return b.href
-              ? el(
-                  'p',
-                  { className: 'cms-block cms-button' },
-                  el('a', { className: 'cms-button-link', href: b.href, textContent: b.text || b.href }),
-                )
-              : null;
-          case 'quote':
-            return el(
-              'blockquote',
-              { className: 'cms-block cms-quote' },
-              el('p', { textContent: b.text }),
-              b.cite ? el('footer', { textContent: b.cite }) : null,
-            );
-          case 'divider':
-            return el('hr', { className: 'cms-block cms-divider' });
-          case 'html':
-            return html('div', 'cms-block cms-html', b.html);
-          default:
-            return null;
-        }
+        const n = blockNode(b);
+        // A block for some screen sizes only: the size rules hide it on the others.
+        if (n && Array.isArray(b.show)) n.classList.add('cms-show', ...b.show.map((x) => `cms-on-${x}`));
+        return n;
       })
       .filter(Boolean);
+    function blockNode(b) {
+      switch (b?.type) {
+        case 'text':
+          return html('div', 'cms-block cms-text', b.html);
+        case 'image':
+          return b.src
+            ? el(
+                'figure',
+                { className: 'cms-block cms-image' },
+                el('img', { src: b.src, alt: b.alt, loading: 'lazy' }),
+                b.caption ? el('figcaption', { textContent: b.caption }) : null,
+              )
+            : null;
+        case 'columns':
+          return el(
+            'div',
+            { className: `cms-block cms-columns cms-cols-${b.columns.length}` },
+            ...b.columns.map((c) => html('div', 'cms-column', c)),
+          );
+        case 'button':
+          return b.href
+            ? el(
+                'p',
+                { className: 'cms-block cms-button' },
+                el('a', { className: 'cms-button-link', href: b.href, textContent: b.text || b.href }),
+              )
+            : null;
+        case 'quote':
+          return el(
+            'blockquote',
+            { className: 'cms-block cms-quote' },
+            el('p', { textContent: b.text }),
+            b.cite ? el('footer', { textContent: b.cite }) : null,
+          );
+        case 'divider':
+          return el('hr', { className: 'cms-block cms-divider' });
+        case 'html':
+          return html('div', 'cms-block cms-html', b.html);
+        default:
+          return null;
+      }
+    }
   }
   /** The default look for sections, placed first in <head> so the site's own styles win. */
   function sectionsStyle() {
@@ -1206,11 +1258,33 @@
   // What the page's own HTML shows for each key, kept before anything is painted over it: visitors see this until the
   // key is first published, so the list of changes can show it as what is live.
   const pageOwn = new Map();
+  /** The server drew every size's version (span.cms-size, or <source>s in a <picture>): this script shows one at a time. */
+  function unwrapSizes(n) {
+    const boxes = [...n.children].filter((c) => c.classList.contains('cms-size'));
+    if (boxes.length) n.replaceChildren(...(boxes.find((b) => b.classList.contains('cms-on-desktop'))?.childNodes ?? []));
+    const pic = n.parentElement;
+    if (n.tagName === 'IMG' && pic?.tagName === 'PICTURE' && pic.hasAttribute('data-cms-picture'))
+      pic.querySelectorAll(':scope > source').forEach((x) => x.remove());
+  }
+  // The page's own HTML as a record (one per key, so painting it twice is noticed), for sizes with nothing saved.
+  const ownRecords = new Map();
+  const ownRecord = (n) => {
+    const k = n.dataset.cms;
+    if (!ownRecords.has(k)) ownRecords.set(k, { type: typeOf(n), value: pageOwn.get(k) });
+    return ownRecords.get(k);
+  };
   function paint(n) {
-    const item = content.get(n.dataset.cms);
-    if (!pageOwn.has(n.dataset.cms))
-      pageOwn.set(n.dataset.cms, typeOf(n) === 'sections' ? (n.innerHTML.trim() ? [{ type: 'text', html: n.innerHTML }] : []) : read(n));
-    if (!item || painted.get(n) === item || n.isContentEditable || unsaved.has(n)) return;
+    const key = n.dataset.cms;
+    if (!pageOwn.has(key)) {
+      unwrapSizes(n);
+      pageOwn.set(key, typeOf(n) === 'sections' ? (n.innerHTML.trim() ? [{ type: 'text', html: n.innerHTML }] : []) : read(n));
+    }
+    if (n.isContentEditable || unsaved.has(n)) return;
+    const found = itemFor(key);
+    n.toggleAttribute('data-cms-sized', !!found && found !== content.get(key)); // its own version for the size shown
+    // Nothing saved for this size or for desktop: the page's own HTML, put back if another version was showing.
+    const item = found ?? (painted.has(n) ? ownRecord(n) : null);
+    if (!item || painted.get(n) === item) return;
     painted.set(n, item);
     const { type, value } = item;
     if (type === 'text') n.textContent = value;
@@ -1229,11 +1303,13 @@
   }
   const nodes = () => [...document.querySelectorAll('[data-cms]')];
   const paintAll = () => nodes().forEach(paint);
+  // Crossing a breakpoint shows that size's versions.
+  for (const q of Object.values(sizeQueries)) q.addEventListener('change', () => chosenSize ?? paintAll());
 
   function read(n) {
     switch (typeOf(n)) {
       case 'sections': {
-        const stored = content.get(n.dataset.cms);
+        const stored = itemFor(n.dataset.cms);
         if (stored?.type === 'sections') return stored.value;
         // Never saved: what the page shows becomes the first text section.
         return n.innerHTML.trim() ? [{ type: 'text', html: n.innerHTML }] : [];
@@ -1252,9 +1328,14 @@
   /** Fetches records for keys on the page that we have not asked about yet. */
   const asked = new Set();
   async function load(path, use) {
-    const keys = [...new Set(nodes().flatMap((n) => (here.lang ? [n.dataset.cms, storeKey(n.dataset.cms)] : [n.dataset.cms])))].filter(
-      (k) => !asked.has(k) && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}(@[a-z]{2,3})?$/.test(k),
-    );
+    // Each key in this page's language (and the default one), with its phone and tablet versions.
+    const keys = [
+      ...new Set(
+        nodes().flatMap((n) =>
+          (here.lang ? [n.dataset.cms, storeKey(n.dataset.cms)] : [n.dataset.cms]).flatMap((k) => [k, `${k}@phone`, `${k}@tablet`]),
+        ),
+      ),
+    ].filter((k) => !asked.has(k) && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}(@[a-z]{2,3})?(@(phone|tablet))?$/.test(k));
     keys.forEach((k) => asked.add(k));
     const extra = PREVIEW && path === '/content' ? `&preview=${PREVIEW}` : '';
     for (let i = 0; i < keys.length; i += 50) use(await api(`${path}?keys=${encodeURIComponent(keys.slice(i, i + 50).join(','))}${extra}`));
@@ -1294,7 +1375,8 @@
       .contentment-editing [data-cms-id][data-cms-of], .contentment-editing [data-cms-id][data-cms-item]:not([data-cms-item="site-pages"]) { outline: 2px dashed #0f766e !important; outline-offset: 3px; }
       .contentment-editing [data-cms-item="site-pages"] [data-field="title"], .contentment-editing [data-cms-item="site-pages"] [data-field="body"] { outline: 2px dashed #2456d6 !important; outline-offset: 2px; cursor: pointer; }
       .contentment-editing [data-cms-item="site-pages"] [data-field][contenteditable] { outline-style: solid !important; cursor: text; }
-      [data-cms][data-contentment-unsaved] { outline: 2px solid #c62828 !important; outline-offset: 2px; }`,
+      [data-cms][data-contentment-unsaved] { outline: 2px solid #c62828 !important; outline-offset: 2px; }
+      .contentment-editing [data-cms][data-cms-sized] { outline-color: #9333ea !important; }`,
       }),
     );
 
@@ -1360,7 +1442,7 @@
     const pendingEdits = () => {
       if (unsaved.size || saving) return true;
       if (!current?.isContentEditable) return false;
-      const stored = entries.get(storeKey(current.dataset.cms));
+      const stored = entries.get(fieldKey(current.dataset.cms));
       // Text never saved before is compared with what the page showed when editing started.
       return stored ? JSON.stringify(read(current)) !== JSON.stringify(stored.value) : current.innerHTML !== before.get(current);
     };
@@ -1496,7 +1578,16 @@
       }
       await saveItem('title', text);
     }
-    const pageKeys = () => [...new Set([...nodes().map((n) => storeKey(n.dataset.cms)), ...(pageSeo ? [pageSeo] : [])])];
+    // Every stored key of this page's fields (each size's version) and its SEO settings.
+    const pageKeys = () => [
+      ...new Set([
+        ...nodes().flatMap((n) => {
+          const k = storeKey(n.dataset.cms);
+          return [k, `${k}@phone`, `${k}@tablet`];
+        }),
+        ...(pageSeo ? [pageSeo] : []),
+      ]),
+    ];
 
     async function finish(n) {
       if (!n.isContentEditable) return;
@@ -1504,7 +1595,7 @@
       rich.hidden = true;
       const value = read(n);
       painted.delete(n);
-      if (await save(storeKey(n.dataset.cms), typeOf(n), value)) {
+      if (await save(fieldKey(n.dataset.cms), typeOf(n), value)) {
         unsaved.delete(n);
         n.removeAttribute('data-contentment-unsaved');
         paint(n);
@@ -1538,10 +1629,16 @@
     const KINDS = { text: 'Text', rich: 'Formatted text', image: 'Picture', link: 'Link', seo: 'Search and sharing', sections: 'Sections' };
     const changes = (n) => (n === 1 ? '1 change' : `${n} changes`);
     const labelOf = (e) =>
-      e.item ? 'This page’s title and content' : e.type === 'seo' ? 'Search and sharing' : e.key.replace(/@[\w-]+$/, '');
+      e.item ? 'This page’s title and content' : e.type === 'seo' ? 'Search and sharing' : e.key.replace(/(@[\w-]+)+$/, '');
     const aboutOf = (e) => {
-      const lang = e.key?.match(/@([\w-]+)$/)?.[1];
-      return [e.item ? null : (KINDS[e.type] ?? e.type), lang && `language: ${lang}`, e.status === 'unpublished' ? 'new' : null]
+      const lang = e.key?.match(/@([a-z]{2,3})(@(phone|tablet))?$/)?.[1];
+      const size = e.key?.match(/@(phone|tablet)$/)?.[1];
+      return [
+        e.item ? null : (KINDS[e.type] ?? e.type),
+        lang && `language: ${lang}`,
+        size && `${size} version`,
+        e.status === 'unpublished' ? 'new' : null,
+      ]
         .filter(Boolean)
         .join(' · ');
     };
@@ -1729,8 +1826,9 @@
     async function activate(n) {
       current = n;
       syncField();
-      const key = storeKey(n.dataset.cms);
-      const type = entries.get(key)?.type ?? entries.get(n.dataset.cms)?.type ?? typeOf(n);
+      const key = fieldKey(n.dataset.cms);
+      // A phone or tablet version is the same kind of content as the desktop one.
+      const type = entries.get(key)?.type ?? entries.get(storeKey(n.dataset.cms))?.type ?? entries.get(n.dataset.cms)?.type ?? typeOf(n);
       if (type === 'image' || type === 'link') {
         const value = await (type === 'image' ? pickImage : editLink)(read(n));
         if (value) await save(key, type, value);
@@ -1850,6 +1948,34 @@
       'seg',
     );
     const modes = el('span', { className: 'modes', role: 'group', ariaLabel: 'Mode' }, viewMode, editMode);
+    // Which screen size's version to see and edit. Starts at the window's own size; desktop is what every size shows
+    // until it is given a version of its own.
+    const SIZE_NAMES = { desktop: 'Desktop', tablet: 'Tablet', phone: 'Phone' };
+    const sizeButtons = Object.entries(SIZE_NAMES).map(([size, label]) => {
+      const b = button(
+        label,
+        guard(async () => {
+          if (current) await finish(current);
+          chooseSize(size);
+          say(
+            size === 'desktop'
+              ? 'Editing what every size shows, unless a size has its own version'
+              : `Editing the ${label.toLowerCase()} version: what you change shows on ${label.toLowerCase()}s only. Make the window narrower to see the ${label.toLowerCase()} layout.`,
+          );
+        }),
+        'seg',
+      );
+      b.dataset.size = size;
+      b.title = size === 'desktop' ? 'What every screen size shows' : `A version for ${label.toLowerCase()}s only`;
+      return b;
+    });
+    const sizes = el('span', { className: 'modes sizes', role: 'group', ariaLabel: 'Screen size', hidden: true }, ...sizeButtons);
+    function chooseSize(size) {
+      chosenSize = size;
+      for (const b of sizeButtons) b.setAttribute('aria-pressed', String(b.dataset.size === (size ?? windowSize())));
+      paintAll();
+      syncField();
+    }
     async function setEditing(on) {
       if (on === editing) return;
       if (!on) {
@@ -1861,6 +1987,8 @@
       viewMode.setAttribute('aria-pressed', String(!on));
       editMode.setAttribute('aria-pressed', String(on));
       document.documentElement.classList.toggle('contentment-editing', editing);
+      sizes.hidden = !on;
+      chooseSize(on ? windowSize() : null);
       placeItemButtons();
       focusable(editing);
       syncField();
@@ -1869,7 +1997,7 @@
     viewMode.setAttribute('aria-pressed', 'true');
     editMode.setAttribute('aria-pressed', 'false');
     const selected = () => {
-      const e = current && entries.get(storeKey(current.dataset.cms));
+      const e = current && entries.get(fieldKey(current.dataset.cms));
       if (!e) say('Click an edited item first', true);
       return e;
     };
@@ -2052,15 +2180,42 @@
       }),
       'danger',
     );
-    const fieldTools = group('field', what, historyButton, sharedButton, shareButton, discardButton);
+    // Takes a phone or tablet version away: that size shows the desktop one again (live at once, so publishers only).
+    const sameButton = button(
+      'Use the desktop version',
+      guard(async () => {
+        if (current) await finish(current);
+        const e = selected();
+        if (!e) return;
+        const size = SIZE_NAMES[shownSize()].toLowerCase();
+        if (
+          !(await confirmBox(
+            `Remove the ${size} version of "${labelOf(e)}"? ${size[0].toUpperCase() + size.slice(1)}s will show the desktop version again, at once.`,
+            'Remove',
+          ))
+        )
+          return;
+        await api(`/entries/${encodeURIComponent(e.key)}`, { method: 'DELETE' });
+        entries.delete(e.key);
+        content.delete(sizedKey(current.dataset.cms));
+        translated.delete(sizedKey(current.dataset.cms));
+        painted.delete(current);
+        paint(current);
+        syncField();
+        syncPublish();
+        toast(`The ${size} version was removed`);
+      }),
+    );
+    const fieldTools = group('field', what, historyButton, sharedButton, shareButton, sameButton, discardButton);
     fieldTools.setAttribute('role', 'group');
     fieldTools.setAttribute('aria-label', 'Selected field');
     rich.classList.add('group', 'field');
     syncField = () => {
-      const e = current && entries.get(storeKey(current.dataset.cms));
+      const e = current && entries.get(fieldKey(current.dataset.cms));
       // These only mean something for a field with saved content.
       fieldTools.hidden = !(editing && current && current.isConnected && e);
-      what.textContent = current?.dataset.cms ?? '';
+      what.textContent = current ? current.dataset.cms + (shownSize() === 'desktop' ? '' : ` · ${shownSize()}`) : '';
+      sameButton.hidden = !e || shownSize() === 'desktop' || user.role === 'editor' || e.status === 'unpublished';
       what.title = what.textContent;
       historyButton.hidden = !e || (e.value === null && !e.mine);
       shareButton.hidden = !e?.mine;
@@ -2096,6 +2251,7 @@
       state,
       sep(),
       modes,
+      sizes,
       fieldTools,
       rich,
       sep(),

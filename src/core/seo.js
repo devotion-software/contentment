@@ -173,8 +173,13 @@ export function setupSeo(ctx) {
   /** Puts published content and metadata into a page's HTML before it is sent. */
   const VALID_KEY = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
   function pageKeys(html, lang, at) {
-    const keys = [...contentKeys(html).filter((k) => VALID_KEY.test(k)), 'seo-default', seoKey(at.path)].filter(Boolean);
-    const translated = languages && lang && lang !== languages.default ? keys.map((k) => `${k}@${lang}`) : [];
+    const own = contentKeys(html).filter((k) => VALID_KEY.test(k));
+    // Each key's phone and tablet versions too.
+    const keys = [...own, ...own.flatMap((k) => [`${k}@phone`, `${k}@tablet`]), 'seo-default', seoKey(at.path)].filter(Boolean);
+    const translated =
+      languages && lang && lang !== languages.default
+        ? keys.map((k) => (/@(phone|tablet)$/.test(k) ? k.replace(/@(phone|tablet)$/, `@${lang}@$1`) : `${k}@${lang}`))
+        : [];
     const all = [...keys, ...translated];
     return all.length > 400 ? undefined : all; // a page with very many keys: one listing is cheaper
   }
@@ -197,6 +202,7 @@ export function setupSeo(ctx) {
         content,
         locale: lang ?? seo?.locale ?? 'en-GB',
         srcset: srcsetFor((await imagesReady)?.widths ?? []),
+        breakpoints: ctx.breakpoints,
         richPaths: (name) => ctx.richSets.get(name),
         async listItems(node) {
           const a = node.attribs;

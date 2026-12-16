@@ -26,6 +26,7 @@ import { setupSettings } from './core/settings.js';
 import { setupSignIn } from './core/signin.js';
 import { setupOverview } from './core/overview.js';
 import { setupCode, defineCustomCode } from './core/code.js';
+import { defineBreakpoints } from './sizes.js';
 import { defineMail } from './mail.js';
 
 /** The uploadTypes option: a non-empty list of upload families (images, pdf, text, video). */
@@ -102,6 +103,7 @@ export function createCMS({
   passwords,
   updateCheck = false,
   customCode: customCodeOption,
+  breakpoints: breakpointsOption,
   trustProxy = 0,
   auth,
   mail: mailOption,
@@ -139,6 +141,7 @@ export function createCMS({
     for (const u of [auth.loginUrl, auth.logoutUrl]) if (u !== undefined) s.safeUrl(u);
   }
   const mail = defineMail(mailOption, origin);
+  const breakpoints = defineBreakpoints(breakpointsOption);
   const signIn = auth ? new Set() : defineSignIn(signInOption, { mail, origin });
   const storage = createStorage(storageConfig);
   const records = createRecords(storage, cache);
@@ -190,6 +193,7 @@ export function createCMS({
     passwordRules: s.passwordRules(passwords),
     updateCheck: !!updateCheck,
     customCode: defineCustomCode(customCodeOption),
+    breakpoints,
     publicAge,
     imagesReady,
     richText,
@@ -218,6 +222,7 @@ export function createCMS({
       mail: mail?.kind ?? null,
       passwordResetEmail: !!mail && signIn.has('password'),
       hostedMcp: !!mcpOption,
+      breakpoints,
       customCode: customCodeOption === false ? 'off' : customCodeOption?.approval ? 'needs approval' : 'on',
       webhooks: Array.isArray(webhookConfig) ? webhookConfig.length : 0,
       secureCookies,
@@ -265,7 +270,9 @@ export function createCMS({
           `const LANGUAGES = ${JSON.stringify({ default: languages.default, all: languages.all })};`,
         );
       if (path === '/client.js')
-        body = body.replace('const WIDTHS = [];', `const WIDTHS = ${JSON.stringify((await imagesReady)?.widths ?? [])};`);
+        body = body
+          .replace('const WIDTHS = [];', `const WIDTHS = ${JSON.stringify((await imagesReady)?.widths ?? [])};`)
+          .replace('const BREAKPOINTS = { phone: 640, tablet: 1024 };', `const BREAKPOINTS = ${JSON.stringify(ctx.breakpoints)};`);
       return new Response(body, { headers });
     }
     const media = await ctx.serveMedia(req, url, path);
@@ -410,6 +417,8 @@ export function createCMS({
     userCount: ctx.userCount,
     redirect: ctx.redirectFor,
     languages,
+    /** Where phone, tablet and desktop begin, in pixels (the breakpoints option). */
+    breakpoints: ctx.breakpoints,
     settleWebhooks: () => hooks.settle(),
     previewOk: ctx.previewOk,
     imagesEnabled: async () => !!(await imagesReady),

@@ -29,11 +29,22 @@ export function splitLang(languages, path) {
 }
 export const prefixPath = (languages, lang, path) =>
   !languages || !lang || lang === languages.default ? path : path === '/' ? `/${lang}` : `/${lang}${path}`;
-/** Content for one language: "hero@fr" takes the place of "hero" where it exists. */
+/**
+ * Content for one language: "hero@fr" takes the place of "hero" where it exists, and "hero@fr@phone" of "hero@phone".
+ * A translated key keeps no phone or tablet version in the default language: those sizes show the translation.
+ */
 export function resolveLanguage(languages, content, lang) {
   if (!languages || !lang || lang === languages.default) return content;
   const out = { ...content };
-  for (const [k, v] of Object.entries(content)) if (k.endsWith(`@${lang}`)) out[k.slice(0, -(lang.length + 1))] = v;
+  const own = `@${lang}`;
+  for (const k of Object.keys(content)) {
+    const m = /^(.*)@(phone|tablet)$/.exec(k);
+    if (m && !m[1].includes('@') && Object.hasOwn(content, m[1] + own)) delete out[k];
+  }
+  for (const [k, v] of Object.entries(content)) {
+    if (k.endsWith(own)) out[k.slice(0, -own.length)] = v;
+    else if (k.endsWith(`${own}@phone`) || k.endsWith(`${own}@tablet`)) out[k.replace(`${own}@`, '@')] = v;
+  }
   return out;
 }
 

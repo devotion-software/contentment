@@ -4,6 +4,7 @@
  * Class names start with cms- so sites can style them; /cms/sections.css gives a plain default.
  */
 import { escapeHtml } from './seo.js';
+import { onClasses } from './sizes.js';
 
 export const SECTION_TYPES = ['text', 'image', 'columns', 'button', 'quote', 'divider', 'html'];
 
@@ -12,31 +13,37 @@ export function sectionsHtml(blocks) {
   if (!Array.isArray(blocks)) return '';
   return blocks
     .map((b) => {
-      switch (b?.type) {
-        case 'text':
-          return `<div class="cms-block cms-text">${b.html}</div>`;
-        case 'image':
-          if (!b.src) return '';
-          return `<figure class="cms-block cms-image"><img src="${escapeHtml(b.src)}" alt="${escapeHtml(b.alt)}" loading="lazy">${
-            b.caption ? `<figcaption>${escapeHtml(b.caption)}</figcaption>` : ''
-          }</figure>`;
-        case 'columns':
-          return `<div class="cms-block cms-columns cms-cols-${b.columns.length}">${b.columns
-            .map((c) => `<div class="cms-column">${c}</div>`)
-            .join('')}</div>`;
-        case 'button':
-          return b.href
-            ? `<p class="cms-block cms-button"><a class="cms-button-link" href="${escapeHtml(b.href)}">${escapeHtml(b.text || b.href)}</a></p>`
-            : '';
-        case 'quote':
-          return `<blockquote class="cms-block cms-quote"><p>${escapeHtml(b.text)}</p>${b.cite ? `<footer>${escapeHtml(b.cite)}</footer>` : ''}</blockquote>`;
-        case 'divider':
-          return '<hr class="cms-block cms-divider">';
-        case 'html':
-          return `<div class="cms-block cms-html">${b.html}</div>`;
-        default:
-          return '';
-      }
+      const html = blockHtml(b);
+      // A block for some screen sizes only: cms-show cms-on-phone… (the size rules hide it elsewhere).
+      return html && Array.isArray(b.show) ? html.replace(/^<(\w+) class="/, `<$1 class="cms-show ${onClasses(b.show)} `) : html;
     })
     .join('\n');
+}
+
+function blockHtml(b) {
+  switch (b?.type) {
+    case 'text':
+      return `<div class="cms-block cms-text">${b.html}</div>`;
+    case 'image':
+      if (!b.src) return '';
+      return `<figure class="cms-block cms-image"><img src="${escapeHtml(b.src)}" alt="${escapeHtml(b.alt)}" loading="lazy">${
+        b.caption ? `<figcaption>${escapeHtml(b.caption)}</figcaption>` : ''
+      }</figure>`;
+    case 'columns':
+      return `<div class="cms-block cms-columns cms-cols-${b.columns.length}">${b.columns
+        .map((c) => `<div class="cms-column">${c}</div>`)
+        .join('')}</div>`;
+    case 'button':
+      return b.href
+        ? `<p class="cms-block cms-button"><a class="cms-button-link" href="${escapeHtml(b.href)}">${escapeHtml(b.text || b.href)}</a></p>`
+        : '';
+    case 'quote':
+      return `<blockquote class="cms-block cms-quote"><p>${escapeHtml(b.text)}</p>${b.cite ? `<footer>${escapeHtml(b.cite)}</footer>` : ''}</blockquote>`;
+    case 'divider':
+      return '<hr class="cms-block cms-divider">';
+    case 'html':
+      return `<div class="cms-block cms-html">${b.html}</div>`;
+    default:
+      return '';
+  }
 }

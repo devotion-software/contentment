@@ -159,6 +159,23 @@ Blocks get the classes `cms-block` plus `cms-text`, `cms-image`, `cms-columns cm
 sanitised like `rich`, addresses are checked like links. `renderPage` fills them on the server; frameworks turn a stored
 value into HTML with `import { sectionsHtml } from 'contentment'` and render it with `{@html}` / `dangerouslySetInnerHTML`.
 
+**Phones and tablets.** In editing mode, the bar's **Desktop / Tablet / Phone** switch picks the screen size being
+edited. Desktop is what every size shows; a change made with Tablet or Phone chosen becomes that size's own version
+(the key `home.title@phone`), for a shorter headline, a shorter button label or a taller picture on phones. Fields with
+their own version for the chosen size are outlined in purple; publishers remove one with **Use the desktop version**.
+Each section block also has **Show on** ticks: Phone, Tablet, Desktop.
+
+- `renderPage` draws every version and the rules that show the right one, so it works without JavaScript and search
+  engines see the desktop text: text and labels get one `span.cms-size` each, pictures a `<picture>` with a `<source>`
+  per size, and blocks the classes `cms-show cms-on-phone`… The page script then shows one at a time and switches when
+  the window crosses a breakpoint.
+- Sizes begin at `breakpoints: { phone: 640, tablet: 1024 }` (narrower than 640 pixels is a phone, narrower than 1024
+  a tablet). `headTags` and `siteCode` include the rules; frameworks that draw content themselves read
+  `content['home.title@phone']` (see the SvelteKit example's `src/lib/sizes.js`).
+- With languages, each language has its own: `home.title@fr@phone`. A translated text never shows the default
+  language's phone version.
+- Page title and other `<title>`-like elements have one version only. SEO settings are the same on every size.
+
 The script finds the CMS from its own address. If you load it as a module or from another script, add `data-cms-base="/cms"` to `<html>` (or the script tag) when `basePath` is not `/cms`.
 
 Types: `text`, `rich`, `image`, `link`, `sections`. Images and links are detected from the tag.

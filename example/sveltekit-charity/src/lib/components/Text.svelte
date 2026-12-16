@@ -5,10 +5,15 @@
 -->
 <script>
   import { page } from '$app/state';
+  import { versions } from '#lib/sizes.js';
 
   let { key, as = 'span', fallback = '', ...rest } = $props();
   const entry = $derived(page.data.content?.[key]);
   const text = $derived(entry?.type === 'text' ? entry.value : fallback);
+  // Phone and tablet versions, if editors made any: one span each, the right one shown on each screen.
+  const parts = $derived(versions(page.data.content, key, 'text', fallback));
 </script>
 
-<svelte:element this={as} data-cms={key} {...rest}>{text}</svelte:element>
+<svelte:element this={as} data-cms={key} {...rest}
+  >{#if parts}{#each parts as p}<span class="cms-size {p.classes}">{p.value}</span>{/each}{:else}{text}{/if}</svelte:element
+>

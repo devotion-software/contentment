@@ -21,6 +21,7 @@ import {
   COLLECTION_SCOPE,
 } from './shared.js';
 import { ITEMS } from './items.js';
+import { splitKey } from '../sizes.js';
 import { ownerOf, draftsOf, personal, canSee, checkOwnRev, setOwnDraft, empty, describeFor, describeAll, parseShare } from './drafts.js';
 
 export function setupDocuments(ctx) {
@@ -117,6 +118,10 @@ export function setupDocuments(ctx) {
 
   route('PUT', '/entries/([^/]+)', forTokens('editor', PAGE_SCOPE), async ({ req, user, params: [key] }) => {
     const { type, value, rev } = await readJson(req);
+    const sized = splitKey(s.checkKey(key));
+    const desktopType = sized.size
+      ? (await records.read(entryPath(sized.lang ? `${sized.base}@${sized.lang}` : sized.base)))?.type
+      : undefined;
     return json(
       describeFor(
         await change(key, (old) => {
@@ -124,16 +129,30 @@ export function setupDocuments(ctx) {
           const row = exists(old) ? personal(old) : { key, type, rev: old?.rev ?? 0, releases: [], drafts: {} };
           checkOwnRev(row, ownerOf(user), rev);
           const t = row.type;
-          const [base, lang] = key.split('@');
-          if (lang !== undefined && !languages?.others.includes(lang)) throw new HttpError(400, 'That language is not set up');
+          const { base, lang, size } = splitKey(key);
+          if (lang !== null && !languages?.others.includes(lang)) throw new HttpError(400, 'That language is not set up');
           if ((t === 'seo') !== (base === 'seo-default' || base.startsWith('seo:')))
             throw new HttpError(400, 'Keys starting "seo" are for SEO settings');
+          if (size && t === 'seo') throw new HttpError(400, 'SEO settings are the same on every screen size');
+          // A phone or tablet version is the same kind of content as the desktop one it stands in for.
+          if (size && desktopType && desktopType !== t) throw new HttpError(400, `The desktop version of this is ${desktopType}, not ${t}`);
           // A discarded entry keeps counting, so an old revision number can never match again.
           return setOwnDraft(row, s.cleanValue(t, value, richOpts), user);
         }),
         user,
       ),
     );
+  });
+
+  // A phone or tablet version taken away: that size shows the desktop content again. It changes the live site at once,
+  // so it is for publishers; editors throw away their own unpublished version with Discard.
+  route('DELETE', '/entries/([^/]+)', forTokens('publisher', PAGE_SCOPE), async ({ params: [key] }) => {
+    if (!splitKey(s.checkKey(key)).size) throw new HttpError(400, 'Only a phone or tablet version can be removed');
+    await change(key, (old) => {
+      if (!exists(old)) throw new HttpError(404, 'There is no such version');
+      return { key, deleted: true, rev: old.rev + 1 };
+    });
+    return json({ removed: true });
   });
 
   /*

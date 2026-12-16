@@ -72,7 +72,11 @@ export type StorageConfig = MainStorage & { media?: FileStorage | S3Storage };
 export function storageFromEnv(env?: Record<string, string | undefined>): StorageConfig;
 
 /** One block of a sections area. html values were sanitised by the server when saved. */
-export type Section =
+export type Section = SectionBlock & {
+  /** The screen sizes it shows on; left out when it shows on all of them. */
+  show?: Array<'phone' | 'tablet' | 'desktop'>;
+};
+type SectionBlock =
   | { type: 'text'; html: string }
   | { type: 'image'; src: string; alt: string; caption: string }
   | { type: 'columns'; columns: string[] }
@@ -347,6 +351,11 @@ export interface CMSOptions {
    * them off; { approval: true } makes each change wait for a second admin.
    */
   customCode?: boolean | { approval?: boolean };
+  /**
+   * Where screen sizes begin, in pixels: narrower than `phone` is a phone, narrower than `tablet` a tablet, the rest
+   * desktop. Default { phone: 640, tablet: 1024 }. Editors give content its own phone or tablet version ("key@phone").
+   */
+  breakpoints?: { phone?: number; tablet?: number };
   passwords?: { minLength?: number; lowercase?: boolean; uppercase?: boolean; numbers?: boolean; symbols?: boolean };
   /** Number of proxies in front of the site (0 to 10), for visitor addresses. Default 0. */
   trustProxy?: number;
@@ -488,6 +497,8 @@ export interface CMS {
   settleWebhooks(): Promise<void>;
   /** The configured languages, or null. */
   languages: { default: string; all: string[]; others: string[] } | null;
+  /** Where phone, tablet and desktop begin, in pixels (the breakpoints option). */
+  breakpoints: { phone: number; tablet: number };
   basePath: string;
   /** Where the dashboard is, e.g. '/cms/admin'. */
   adminPath: string;
