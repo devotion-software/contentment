@@ -1,6 +1,6 @@
 # Contentment: guide for AI coding agents
 
-Contentment is a self-hosted CMS library for Node.js (22+). It adds click-to-edit content, a dashboard,
+Contentment is a self-hosted CMS library for Node.js (24+). It adds click-to-edit content, a dashboard,
 collections (blog posts, products), SEO and a media library to an existing site. Read this before
 changing a project that uses it. The full reference is `README.md`.
 

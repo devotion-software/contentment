@@ -1,7 +1,7 @@
 # Contentment
 
 A self-hosted CMS you add to an existing website. Mark up elements, sign in, click and edit.
-Requires Node.js 22+. Stores everything in server files, an S3-compatible bucket or a database.
+Requires Node.js 24+. Stores everything in server files, an S3-compatible bucket or a database.
 
 ## Try it
 
@@ -65,7 +65,7 @@ CREATE TABLE contentment (k VARBINARY(191) PRIMARY KEY, etag CHAR(36) NOT NULL,
 ```
 
 **PostgreSQL** (`npm install pg`): `type: 'postgres'` with the same settings, `url` or `pool`.
-**SQLite** (Node 22.13+, nothing to install): `{ type: 'sqlite', file: './cms-data/cms.db' }`.
+**SQLite** (built into Node, nothing to install): `{ type: 'sqlite', file: './cms-data/cms.db' }`.
 
 Each record is one row holding JSON, so you get your database's backups and transactions,
 but not tidy columns to query yourself.
