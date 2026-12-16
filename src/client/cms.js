@@ -86,6 +86,10 @@
     button.on { background: #e4ecff; border-color: #2456d6; }
     .msg { padding: 0 6px; min-width: 80px; }
     .msg.error { color: #b3261e; }
+    .state { display: inline-flex; align-items: center; gap: 6px; padding: 0 8px 0 4px; font-size: 13px; color: #343a46; }
+    .state::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #1f9d63; flex: none; }
+    .state.draft::before { background: #d97706; }
+    .state.bad::before { background: #c62828; }
     dialog { font: 14px/1.4 system-ui, sans-serif; color: #17202a; background: #fff; border: 0; border-radius: 12px; padding: 18px; width: min(560px, 90vw); max-height: 85vh; box-shadow: 0 20px 60px #0006; }
     dialog::backdrop { background: #0007; }
     dialog h2 { margin: 0 0 12px; font-size: 17px; }
@@ -1125,20 +1129,34 @@
           'primary',
         );
     // Nothing to publish (or send for review) when everything on this page is live and no edit is under way.
+    // A short status for the whole page: what is live, what is waiting, what is scheduled.
+    const state = el('span', { className: 'state' });
     syncPublish = () => {
       const pending = current?.isContentEditable || saving > 0 || unsaved.size > 0;
-      const waiting = pageKeys().some((k) => {
-        const e = entries.get(k);
-        return e && e.status !== 'published';
-      });
-      mainButton.disabled = !pending && !waiting;
+      const docs = pageKeys()
+        .map((k) => entries.get(k))
+        .filter(Boolean);
+      const waiting = docs.filter((e) => e.status !== 'published');
+      mainButton.disabled = !pending && !waiting.length;
       mainButton.title = mainButton.disabled ? 'Everything on this page is already published' : '';
+      const times = docs.flatMap((e) => e.scheduled ?? []).map((v) => v.at);
+      const reviews = docs.filter((e) => e.review?.state === 'requested').length;
+      const parts = [
+        unsaved.size ? `${unsaved.size} not saved` : null,
+        waiting.length ? `${waiting.length === 1 ? '1 unpublished change' : `${waiting.length} unpublished changes`}` : null,
+        times.length ? `scheduled ${new Date(Math.min(...times)).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}` : null,
+        reviews ? `${reviews} awaiting review` : null,
+      ].filter(Boolean);
+      state.textContent = parts.length ? parts.join(' · ') : 'All published';
+      state.className = `state ${unsaved.size ? 'bad' : waiting.length || times.length ? 'draft' : 'live'}`;
+      state.title = waiting.length ? 'Drafts are saved. Visitors see them only once they are published.' : '';
     };
     syncPublish();
 
     // Buttons a role does not get are null: leave them out (append would write the word "null").
     bar.append(
       ...[
+        state,
         toggle,
         rich,
         mainButton,
@@ -1209,7 +1227,7 @@
       itemLink.replaceChildren(
         ...(n
           ? [
-              button(`Edit this ${n.dataset.cmsItem}`, () => {
+              button('Edit this item', () => {
                 location.href = `${BASE}/admin#${encodeURIComponent(n.dataset.cmsItem)}/${encodeURIComponent(n.dataset.cmsId)}`;
               }),
             ]
