@@ -14,3 +14,26 @@
 .cms-quote { margin-left: 0; margin-right: 0; padding-left: 1em; border-left: 3px solid currentColor; font-style: italic; }
 .cms-quote footer { margin-top: 0.4em; font-style: normal; font-size: 0.9em; opacity: 0.75; }
 .cms-divider { border: 0; border-top: 1px solid currentColor; opacity: 0.2; }
+/* Forms built on the dashboard's Forms screen. Style .cms-form, .cms-field, .cms-form-submit… in your own stylesheet. */
+.cms-form { display: flex; flex-wrap: wrap; gap: 1em 1.25em; max-width: 40rem; }
+.cms-form > * { flex: 1 1 100%; margin: 0; min-width: 0; }
+.cms-form .cms-half { flex: 1 1 calc(50% - 0.75em); }
+@media (max-width: 560px) { .cms-form .cms-half { flex-basis: 100%; } }
+.cms-field { border: 0; padding: 0; }
+.cms-field > label, .cms-field > legend { display: block; margin-bottom: 0.35em; font-weight: 600; padding: 0; }
+.cms-field input:not([type='checkbox']):not([type='radio']), .cms-field select, .cms-field textarea {
+  box-sizing: border-box; width: 100%; padding: 0.55em 0.7em; border: 1px solid #9aa3ae; border-radius: 6px; font: inherit; background: #fff; color: #1c2430;
+}
+.cms-field textarea { resize: vertical; }
+.cms-field-heading h3 { margin: 0.5em 0 0.2em; }
+.cms-choice { display: flex; align-items: flex-start; gap: 0.5em; margin: 0.3em 0; font-weight: 400; }
+.cms-choice input { margin-top: 0.3em; }
+.cms-required { color: #b42318; }
+.cms-help { margin: 0.35em 0 0; font-size: 0.9em; opacity: 0.75; }
+.cms-error { margin: 0.35em 0 0; font-size: 0.9em; color: #b42318; font-weight: 600; }
+.cms-field [aria-invalid='true'] { border-color: #b42318 !important; }
+.cms-form-submit { padding: 0.65em 1.4em; border: 0; border-radius: 6px; background: var(--cms-button, #1f2937); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+.cms-form-submit:disabled { opacity: 0.6; cursor: progress; }
+.cms-form-status:empty { display: none; }
+.cms-form-done { font-weight: 600; }
+.cms-form-done:focus { outline: none; }

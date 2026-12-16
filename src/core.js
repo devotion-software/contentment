@@ -26,6 +26,7 @@ import { setupSettings } from './core/settings.js';
 import { setupSignIn } from './core/signin.js';
 import { setupOverview } from './core/overview.js';
 import { setupCode, defineCustomCode } from './core/code.js';
+import { setupForms } from './core/forms.js';
 import { defineBreakpoints } from './sizes.js';
 import { defineMail } from './mail.js';
 
@@ -57,6 +58,7 @@ function defineSignIn(option, { mail, origin }) {
 const SCREENS = new Set([
   'home',
   'code',
+  'forms',
   'pages',
   'text',
   'seo',
@@ -250,6 +252,7 @@ export function createCMS({
     setupSettings,
     setupOverview,
     setupCode,
+    setupForms,
   ])
     Object.assign(ctx, setup(ctx));
   ctx.handle = handle;
@@ -285,7 +288,7 @@ export function createCMS({
       if (mutating && req.headers.get('origin') !== (origin ?? url.origin)) throw new HttpError(403, 'Cross-origin request refused');
       // Public content needs no session lookup.
       const user =
-        path === '/api/content' || path.startsWith('/api/public/')
+        path === '/api/content' || path.startsWith('/api/public/') || path.startsWith('/api/form/')
           ? null
           : auth
             ? await ctx.externalSession(req, context)
@@ -406,6 +409,8 @@ export function createCMS({
     headTags: ctx.headTags,
     /** Custom CSS and code snippets for an address: { head, bodyStart, bodyEnd }, for pages that do not use renderPage. */
     siteCode: (url, options) => ctx.siteCode(url, options),
+    /** A form's HTML for pages that do not use renderPage ('' when there is no such form). Every value in it is escaped. */
+    formHtml: (slug) => ctx.formMarkup(slug),
     /** Switches every code snippet off at once (they are kept). */
     disableCode: () => ctx.disableCode(),
     sitemap: ctx.sitemap,

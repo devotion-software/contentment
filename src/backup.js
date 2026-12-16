@@ -16,6 +16,7 @@ const MAX_JSON = 5 * 1024 * 1024;
 const MAX_FILE = 100 * 1024 * 1024;
 const HEX = /^[a-f0-9]{64}$/;
 const ID = /^[\w-]{1,64}$/;
+const FORM_ID = /^[0-9a-z]{10}-[0-9a-f]{8}$/;
 
 export async function* exportLines({ storage, collections, users, version, sha256 }) {
   const hash = createHash('sha256');
@@ -62,6 +63,9 @@ export async function* exportLines({ storage, collections, users, version, sha25
   yield* dump(await keysOf('hidden/'));
   yield* dump(await keysOf('settings/'));
   yield* dump(await keysOf('trees/'));
+  // Forms, and what visitors sent with them (personal details: keep exports private).
+  yield* dump(await keysOf('forms/'));
+  for (const [, form] of seen.slice()) if (form.id) yield* dump(await keysOf(`submissions/${form.id}/`));
   yield* dump(await keysOf('entries/'));
   for (const [, row] of seen.slice()) if (row.key) yield* historyOf(row.key)();
   for (const name of collections) {
@@ -218,6 +222,14 @@ export function checkLine(o, deps, state) {
       out = { nodes: pairs, rev: row.rev, at: Number(row.at) || 0, by: String(row.by ?? '').slice(0, 200) };
       break;
     }
+    case 'forms':
+      need(FORM_ID.test(row.id ?? '') && `${row.id}.json` === second, 'bad form');
+      out = cleaned(() => deps.cleanForm(row));
+      break;
+    case 'submissions':
+      need(FORM_ID.test(second ?? '') && FORM_ID.test(row.id ?? '') && `${row.id}.json` === third, 'bad form response');
+      out = cleaned(() => deps.cleanResponse(second, row));
+      break;
     case 'meta':
       need(
         ID.test(row.id ?? '') && `${row.id}.json` === second && typeof row.file === 'string' && row.file.startsWith(`${row.id}.`),

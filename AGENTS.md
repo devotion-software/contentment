@@ -46,6 +46,7 @@ app.use(toNode(cms));          // Express/Connect/node:http: mount BEFORE any bo
 | `<article data-cms-item="posts">` | single item, slug from `?slug=` or `data-cms-slug` |
 | `data-field="title"` (+ `data-field-type="rich\|date"`) | fills from the item |
 | `data-cms-href="/blog/{slug}"` | link built from item values |
+| `<form data-cms-form="contact"></form>` | a form built on the dashboard's Forms screen (frameworks: `await cms.formHtml('contact')`) |
 | `data-cms-of="posts" data-cms-id={item.id}` | on items your own code renders: "Edit in dashboard" button in editing mode |
 
 Rules that cause most mistakes:
@@ -82,7 +83,7 @@ to `cms.handle`. Item pages need `seo: { url: '/blog/{slug}' }` on the collectio
 ## Security rules: do not weaken these
 
 - Do not disable `secureCookies` outside local http. Do not loosen `origin` (set it to the public address behind a proxy).
-- Do not render CMS values with `innerHTML`/`dangerouslySetInnerHTML` except `rich` values (server-sanitised) or the output of `sectionsHtml()`, and
+- Do not render CMS values with `innerHTML`/`dangerouslySetInnerHTML` except `rich` values (server-sanitised) or the output of `sectionsHtml()` or `cms.formHtml()`, and
   never for `text` values: escape them.
 - Do not add upload types, remove CSRF/origin checks, or widen the media CSP.
 - Custom CSS and code snippets (dashboard → Code) are admin-session only, never tokens: keep it that way. Do not add,
@@ -119,6 +120,13 @@ signed-in publisher, or the dashboard; there is no unauthenticated write path by
 
 2FA (TOTP) is per user in the dashboard. Password reset and email sign-in codes need `mail` and `origin`. `contentment reset-password|reset-2fa|reset-passkeys <email>` recover locked-out accounts. Never log or print tokens, secrets, sign-in codes or reset links.
 Ways in are set in code: `signIn: { methods: ['password', 'email', 'passkey'] }` (default password and passkey; passkeys cannot be the only one). Password rules: `passwords: { minLength, uppercase, lowercase, numbers, symbols }` (minLength 8 to 128). Mail: `{ send }`, `{ from, resend: { apiKey } }` or `{ from, smtp }` (install `nodemailer`); keep keys in environment variables (`mailFromEnv()`). Do not loosen these unless asked.
+
+## Forms
+
+Forms are built by people on the dashboard's Forms screen, not in code. Put one on a page with `data-cms-form="<short name>"`
+(or a Form block in sections). Responses hold visitors' personal details: they are read in the dashboard only (never
+through tokens, the MCP server or scripts), and exports contain them. Do not create, change or delete forms or
+responses unless asked, and never weaken the spam checks (`cms_hp`, `cms_t`) or the response limits.
 
 ## Known gaps (do not promise these to users)
 

@@ -84,6 +84,8 @@ export function setupOverview(ctx) {
       shared: { total: shared.length, items: recent(shared) },
       scheduled: { total: scheduled.length, items: scheduled.sort((a, b) => a.at - b.at).slice(0, LIST) },
       reviews: publisher ? reviews : null,
+      // Form responses this person has not looked at yet (only forms they may read).
+      responses: user.tokenId ? [] : await ctx.unseenResponses(user),
       counts,
       texts: pages,
       media,

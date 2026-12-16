@@ -29,6 +29,8 @@ export function setupBundle(ctx) {
     }),
     cleanItem: (name, row) => cleanVersions(row, (v) => cleanItem(ctx.collectionFor(name), v, richOpts)),
     cleanCodeRecord: (row) => ctx.cleanCodeRecord(row),
+    cleanForm: (row) => ctx.cleanFormRecord(row),
+    cleanResponse: (formId, row) => ctx.cleanResponseRecord(formId, row),
   });
   const cleanVersions = (row, clean) => ({
     ...row,

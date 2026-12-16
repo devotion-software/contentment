@@ -1342,3 +1342,14 @@ dl.facts.code-facts dd { overflow: visible; white-space: normal; overflow-wrap: 
 .code-status .muted { color: inherit; opacity: 0.85; flex: 1 1 200px; }
 .pending-code { border-color: var(--warn-ink); }
 .code-preview { max-height: 200px; overflow: auto; background: var(--ground); padding: 8px; border-radius: 6px; font-size: 12px; white-space: pre-wrap; }
+
+/* Forms */
+.form-tabs { margin: -4px 0 16px; }
+.form-fields { display: grid; gap: 12px; }
+.form-field { margin: 0; }
+.form-field .snippet-head select { flex: 1 1 220px; }
+.form-field .snippet-head .row { margin-left: auto; }
+.section-title { font-size: 16px; margin: 24px 0 10px; }
+.add-field { margin: 12px 0 24px; justify-content: flex-start; }
+.add-field select { width: auto; }
+.snippet-line { display: block; padding: 10px 12px; border-radius: 8px; background: var(--ground); font-size: 13px; overflow-wrap: anywhere; user-select: all; }

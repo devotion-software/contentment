@@ -84,7 +84,9 @@ type SectionBlock =
   | { type: 'quote'; text: string; cite: string }
   | { type: 'divider' }
   /** Hand-written HTML, cleaned on save: layout, classes, styles and some embeds, never scripts or forms. */
-  | { type: 'html'; html: string };
+  | { type: 'html'; html: string }
+  /** A form built on the dashboard's Forms screen, by its short name. */
+  | { type: 'form'; form: string };
 /** HTML for a sections value (classes cms-block, cms-text, cms-columns cms-cols-2…; default styles at basePath + '/sections.css'). */
 export function sectionsHtml(sections: Section[]): string;
 
@@ -469,6 +471,11 @@ export interface CMS {
    * (headTags() already includes it), bodyStart after <body> and bodyEnd before </body>.
    */
   siteCode(url: string, options?: { nonce?: string }): Promise<{ head: string; bodyStart: string; bodyEnd: string }>;
+  /**
+   * A form built on the dashboard's Forms screen, as HTML for pages that do not use renderPage ('' when there is no
+   * form with that short name). Every value in it is escaped, so it may be inserted as HTML.
+   */
+  formHtml(slug: string): Promise<string>;
   /** Switches every code snippet off at once; they are kept for an admin to switch on again. */
   disableCode(): Promise<void>;
   sitemap(): Promise<string>;

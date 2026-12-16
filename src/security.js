@@ -484,6 +484,10 @@ function cleanBlock(b, opts) {
       return { type: 'divider' };
     case 'html':
       return { type: 'html', html: cleanBlockHtml(str(b.html ?? '', 100000)) };
+    case 'form':
+      // A form built on the dashboard's Forms screen, by its short name.
+      if (typeof b.form !== 'string' || !/^[a-z0-9][a-z0-9-]{0,59}$/.test(b.form)) fail('Choose a form');
+      return { type: 'form', form: b.form };
     default:
       return fail('Unknown section type');
   }

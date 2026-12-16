@@ -229,7 +229,8 @@ export function setupSeo(ctx) {
       draft ? { ...meta, referrer: 'no-referrer' } : meta,
     ); // the preview secret is in the address: never send it on
     // Custom CSS and the code snippets admins added for this address.
-    const withCode = insertCode(out, await ctx.siteCode(at.path, { nonce }));
+    // Forms editors built in the dashboard, where the page (or a sections area) has data-cms-form.
+    const withCode = insertCode(await ctx.fillForms(out), await ctx.siteCode(at.path, { nonce }));
     return { html: withCode, status: meta.status, preview: !!draft };
   }
 

@@ -481,6 +481,47 @@ wins). Changes apply at once on this server and within a few seconds on others; 
 favicon for up to 5 minutes. Security, storage and sign-in are never on this screen: it shows what the code sets,
 read-only, so they stay reviewed in code. Settings are kept in `settings/site.json`, included in backups.
 
+## Forms
+
+The dashboard's **Forms** screen builds forms visitors fill in: contact, volunteering, event sign-up. Each field is a
+short or long answer, email address, phone number, number, date, web address, drop-down list, one choice, several
+choices, a single tick box (for consent) or a heading with text, and can be required, half width or have help under
+it. A form has a button label, a thank-you message and can be closed with a message of its own.
+
+**Putting one on a page.** Editors add a **Form** block to a sections area. In your own HTML, mark where it goes with its
+short name:
+
+```html
+<form data-cms-form="contact"></form>   <!-- or <div data-cms-form="contact">, which gets the form inside -->
+```
+
+`renderPage` draws it on the server, so it works without JavaScript (the browser then gets a plain thank-you or error
+page back). With the page script it is sent in place: errors appear beside the fields and the thank-you message replaces
+the form. Frameworks get the HTML from `await cms.formHtml('contact')` (every value in it is escaped) and render it with
+`{@html}` inside `<div data-cms-form="contact">`; see the SvelteKit example's `Form.svelte`. Style it with `.cms-form`,
+`.cms-field`, `.cms-half`, `.cms-error` and `.cms-form-submit`; `/cms/sections.css` has a plain default (the page script
+adds it).
+
+**Spam.** Every form has a box people never see (bots fill it in), and a signed time it was shown: anything sent within
+3 seconds is a bot. Both are told it worked and nothing is kept. One address can send 10 responses an hour, and a form
+takes at most 300 an hour from everyone. There is no CAPTCHA, so nothing from another company loads.
+
+**Responses** are read on the form's **Responses** tab: newest first, marked **New** until you open them (each person has
+their own), with **Mark all as seen** and **Download spreadsheet** (CSV; cells that a spreadsheet could take for a
+formula are made plain text). The dashboard's home page counts new responses.
+
+- Publishers and admins read every form's responses; editors build forms, and read a form's responses only when it names
+  them under **Who else can read the responses**. API tokens never read responses.
+- Only publishers and admins choose who is emailed about new responses (needs the `mail` option), whether the answers go
+  in the email (off by default: the email says there is a new response and links to it), who else reads them, and how
+  long they are kept (until deleted, or 30 days to two years; older ones are removed automatically).
+- Publishers and admins delete single responses, all of a form's responses, or the form with its responses.
+- Visitors' addresses are not stored with responses.
+
+The API (signed in, never tokens): `GET/POST /api/forms`, `GET/PUT/DELETE /api/forms/<id>`, `GET /api/forms/<id>/responses`
+(`?offset=`), `POST /api/forms/<id>/responses/seen` (`{ ids }` or `{ all: true }`), `DELETE /api/forms/<id>/responses[/<id>]`
+and `GET /api/forms/<id>/responses.csv`. Visitors send to `POST /api/form/<short name>` (JSON or an ordinary form post).
+
 ## Search engines: structured data, several languages, redirects
 
 **Structured data (JSON-LD).** With the `seo` option, the home page gets `WebSite` data (and `Organization` if you set
@@ -765,6 +806,7 @@ Paths are file names, bucket keys or values of the `k` column.
 | `media/`, `meta/` | each upload and its details |
 | `items/<collection>/`, `slugs/`, `schema/` | collection items, their addresses, index version |
 | `settings/` | what admins set on the Settings screen |
+| `forms/`, `submissions/<form>/` | forms built on the Forms screen, and what visitors sent (personal details) |
 | `admins.json`, `csrf.key` | list of active admins; secret for host logins |
 
 Item and account file names are hashes. `getContent(['home.title'])` reads only those items.
@@ -795,8 +837,8 @@ The API: `PATCH /api/media/<id>` (`name`, `alt`, `path`), `PUT /api/media/<id>/f
 
 | Role | Can |
 |---|---|
-| editor | edit drafts, upload media (also from a web address), rename, describe, give addresses to, duplicate, crop and resize copies of media, restore old versions |
-| publisher | also publish, schedule, replace, crop or resize in place and delete media |
+| editor | build forms, edit drafts, upload media (also from a web address), rename, describe, give addresses to, duplicate, crop and resize copies of media, restore old versions |
+| publisher | also read and delete form responses, choose who is emailed about them, publish, schedule, replace, crop or resize in place and delete media |
 | admin | also manage users (built-in logins only) |
 
 ## Bigger sites and several servers
@@ -855,6 +897,8 @@ penetration test. Have one done before storing anything sensitive or exposing th
 - Serverless platforms and edge runtimes have not been tried.
 
 **Not built:**
+- Forms: no file uploads, no fields that show or hide depending on other answers, no payments, no multi-page forms; responses
+  cannot be edited, and new-response emails need the `mail` option.
 - No free-form page builder: a page's layout is its own HTML. Areas marked `sections` let editors add and reorder text, pictures, columns, buttons, quotes and dividers; collection items are edited in the dashboard.
 - Pictures: no focal points. Cropping and resizing need `sharp` (a native module). Relations cannot filter lists by several values.
 - Collections and fields are defined in code; there is no screen or MCP tool to change them.

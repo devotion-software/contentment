@@ -6,7 +6,7 @@
 import { escapeHtml } from './seo.js';
 import { onClasses } from './sizes.js';
 
-export const SECTION_TYPES = ['text', 'image', 'columns', 'button', 'quote', 'divider', 'html'];
+export const SECTION_TYPES = ['text', 'image', 'columns', 'button', 'quote', 'divider', 'html', 'form'];
 
 /** HTML for a stored (already cleaned) list of sections. Rich text in it was sanitised when it was saved. */
 export function sectionsHtml(blocks) {
@@ -43,6 +43,9 @@ function blockHtml(b) {
       return '<hr class="cms-block cms-divider">';
     case 'html':
       return `<div class="cms-block cms-html">${b.html}</div>`;
+    case 'form':
+      // Filled with the form by renderPage (or cms.formHtml), and by the page script.
+      return `<div class="cms-block cms-form-block" data-cms-form="${escapeHtml(b.form)}"></div>`;
     default:
       return '';
   }

@@ -297,6 +297,38 @@ try {
     await api('PUT', '/collections/menu/tree', { nodes, rev: 0 }, csrf);
     console.log(`Published the menu (${nodes.length} entries)`);
   }
+  // A volunteer sign-up form (dashboard → Forms), shown on the Get involved page.
+  if ((await api('GET', '/forms')).some((f) => f.slug === 'volunteer')) console.log('The "volunteer" form exists: left as it is.');
+  else {
+    await api(
+      'POST',
+      '/forms',
+      {
+        name: 'Volunteer with us',
+        slug: 'volunteer',
+        submitLabel: 'Send',
+        successMessage: 'Thank you! Our volunteer coordinator will be in touch within a week.',
+        fields: [
+          { type: 'text', name: 'name', label: 'Your name', required: true, width: 'half' },
+          { type: 'email', name: 'email', label: 'Email address', required: true, width: 'half' },
+          { type: 'tel', name: 'phone', label: 'Phone number', width: 'half' },
+          { type: 'select', name: 'age', label: 'Age', options: ['16 to 17', '18 to 25', '26 to 64', '65 or over'], width: 'half' },
+          {
+            type: 'checkboxes',
+            name: 'roles',
+            label: 'What would you like to do?',
+            options: ['Dog walking', 'Cat care', 'Driving', 'Charity shop', 'Fundraising events'],
+          },
+          { type: 'radio', name: 'when', label: 'When are you free?', options: ['Weekdays', 'Weekends', 'Either'], required: true },
+          { type: 'textarea', name: 'about', label: 'Anything else we should know?', maxLength: 2000 },
+          { type: 'checkbox', name: 'consent', label: 'You may keep my details to arrange volunteering', required: true },
+        ],
+        retentionDays: 365,
+      },
+      csrf,
+    );
+    console.log('Made the "volunteer" form');
+  }
   console.log('Done. Start the site with: npm run dev');
 } finally {
   await cms.close();

@@ -23,7 +23,7 @@ export function scanHtml(files, collections = null) {
     const doc = parseDocument(html, { withStartIndices: true });
     const all = tags(doc);
     const scripts = all.filter((n) => n.name === 'script' && /(^|\/)client\.js(\?|$)/.test(attr(n, 'src') ?? ''));
-    const uses = all.some((n) => ['data-cms', 'data-cms-collection', 'data-cms-item'].some((a) => has(n, a)));
+    const uses = all.some((n) => ['data-cms', 'data-cms-collection', 'data-cms-item', 'data-cms-form'].some((a) => has(n, a)));
     if (uses && !scripts.length)
       report(
         'warning',
@@ -35,6 +35,22 @@ export function scanHtml(files, collections = null) {
       );
 
     for (const n of all) {
+      // A form built on the dashboard's Forms screen, by its short name.
+      if (has(n, 'data-cms-form')) {
+        if (!/^[a-z0-9][a-z0-9-]{0,59}$/.test(attr(n, 'data-cms-form') ?? ''))
+          report(
+            'error',
+            file,
+            html,
+            n,
+            `Invalid form short name "${attr(n, 'data-cms-form')}"`,
+            'Use the short name shown on the dashboard’s Forms screen',
+          );
+        if (has(n, 'data-cms'))
+          report('error', file, html, n, 'data-cms-form and data-cms cannot be on the same element', 'Put the form in its own element');
+        if (UNSAFE.has(n.name) || ['input', 'textarea', 'select', 'img'].includes(n.name))
+          report('error', file, html, n, `A form cannot go in <${n.name}>`, 'Use <form data-cms-form="…"></form> or a <div>');
+      }
       if (has(n, 'data-cms')) {
         const key = attr(n, 'data-cms');
         const declared = attr(n, 'data-cms-type');
