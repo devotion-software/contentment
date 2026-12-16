@@ -1,0 +1,31 @@
+{
+  "name": "contentment-sveltekit-charity",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Example SvelteKit site for a made-up charity, edited with Contentment",
+  "type": "module",
+  "imports": {
+    "#lib/*": "./src/lib/*"
+  },
+  "scripts": {
+    "dev": "vite dev",
+    "build": "vite build",
+    "start": "node build",
+    "seed": "node scripts/seed.js",
+    "describe": "contentment describe --config contentment.config.js",
+    "doctor": "contentment doctor --config contentment.config.js"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "contentment": "file:../.."
+  },
+  "devDependencies": {
+    "@sveltejs/adapter-node": "^6.0.7",
+    "@sveltejs/kit": "^3.5.3",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "svelte": "^5.61.1",
+    "vite": "^8.4.4"
+  }
+}

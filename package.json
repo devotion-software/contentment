@@ -59,6 +59,7 @@
     "bin",
     "docs",
     "example",
+    "!example/sveltekit-charity",
     "AGENTS.md",
     "llms.txt",
     "README.md"

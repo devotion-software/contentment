@@ -5,3 +5,7 @@ package-lock.json
 *.md
 *.html
 *.css
+
+# Framework examples: generated output.
+example/*/.svelte-kit/
+example/*/build/

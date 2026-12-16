@@ -327,7 +327,7 @@ localhost). **Scheduled** publications go live by the clock and send no event; i
 
 ## Frameworks
 
-See [docs/frameworks.md](docs/frameworks.md): Express, Hono and Next.js were run; SvelteKit, Astro, Nuxt and others are written out but untested.
+See [docs/frameworks.md](docs/frameworks.md): Express, Hono, Next.js and SvelteKit were run (see the SvelteKit example in `example/sveltekit-charity`); Astro, Nuxt and others are written out but untested.
 
 ## Running a team: limits, review, activity, backups, single sign-on
 
@@ -592,7 +592,7 @@ penetration test. Have one done before storing anything sensitive or exposing th
 - S3 support runs against a local S3 emulator (moto), not real AWS S3 or Cloudflare R2. The checklist is under "Check it against
   your own storage", and direct uploads need your bucket's CORS rule.
 - Databases tested: MariaDB 10.11, PostgreSQL 16 and SQLite. MySQL uses the MariaDB driver but has not been tested.
-- Browsers: Chromium only. Frameworks run: Express, Hono and Next.js 15; SvelteKit, Astro and Nuxt are documented but untried.
+- Browsers: Chromium only. Frameworks run: Express, Hono, Next.js 15 and SvelteKit 3; Astro and Nuxt are documented but untried.
 - Single sign-on was tested against a stand-in provider, not Google or Microsoft. No SAML.
 - The hosted MCP endpoint was tested with the official MCP SDK client and a scripted OAuth sign-in, not with Claude, ChatGPT or other apps themselves.
 - Serverless platforms and edge runtimes have not been tried.

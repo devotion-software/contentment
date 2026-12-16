@@ -3,7 +3,7 @@
 Contentment is one function that takes a web-standard `Request` and returns a `Response` (or `null` for addresses that
 are not its own). Anything that can hand you a `Request` can host it. Always create **one** instance per server process.
 
-What was actually run for this guide: **Node http/Express, Hono and Next.js 15** (a built and started app: sign-in, saving,
+What was actually run for this guide: **Node http/Express, Hono, Next.js 15 and SvelteKit 3** (a built and started app: sign-in, saving,
 publishing, server-rendered content and head tags, the browser file and the dashboard). Everything else below is the
 same pattern written out but **not run**; treat those as starting points.
 
@@ -73,16 +73,38 @@ export default async function Page() {
 * If you see trouble with bundling, add `serverExternalPackages: ['contentment']` to `next.config`.
 * `onPublish` runs where the publish happened. Scheduled publications go live by the clock and send **no** event.
 
-## SvelteKit  (not run)
+## SvelteKit  (run, SvelteKit 3)
+
+A complete site is in [`example/sveltekit-charity`](../example/sveltekit-charity): a made-up animal rescue with
+editable pages, four collections, SEO, sitemap, redirects and a seed script.
 
 ```js
 // src/hooks.server.js
-import { cms } from '$lib/server/cms.js';
+import { cms } from '#lib/server/cms.js';
 export async function handle({ event, resolve }) {
   const res = await cms.handle(event.request, { ip: event.getClientAddress() });
   return res ?? resolve(event);
 }
 ```
+
+```js
+// src/lib/server/cms.js: one instance, also across hot reloads
+import { dev } from '$app/env';
+import { createCMS } from 'contentment';
+import config from '../../../contentment.config.js';
+export const cms = (globalThis.__contentment ??= createCMS({ ...config, origin: process.env.ORIGIN || undefined, secureCookies: !dev }));
+```
+
+* Load `cms.getContent()` in the root `+layout.server.js` and render `data-cms` elements with the published value (Svelte
+  escapes text; use `{@html}` only for `rich` values). Collections come from `cms.find()` / `cms.findBySlug()` in each page's
+  load and are rendered with `{#each}`.
+* Head tags: return `head: await cms.headTags(url.pathname, { title })` from a page's load and put `{@html page.data.head}` in
+  `<svelte:head>` in the layout.
+* Add `<script src="/cms/client.js" defer></script>` to `src/app.html`. Give signed-in editors (the `contentment_editor=1`
+  cookie) `data-sveltekit-reload` so the edit bar is set up for each page; visitors keep client-side navigation.
+* Mark item pages `data-cms-item="<collection>" data-cms-id={item.id} data-cms-rendered` for the "Edit this" button.
+* In `vite.config.js`, set `ssr: { external: ['contentment'] }` if Contentment is linked (`file:`) rather than installed.
+* adapter-node limits request bodies to 512 KB: start with `BODY_SIZE_LIMIT=11M` so uploads up to 10 MB get through.
 
 ## Astro (SSR, Node adapter)  (not run)
 

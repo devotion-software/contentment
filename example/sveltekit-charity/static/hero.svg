@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" role="img" aria-label="A dog and a cat sitting together on a hill at sunset">
+  <defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6d7a7"/><stop offset="1" stop-color="#f0a86e"/></linearGradient></defs>
+  <rect width="800" height="600" fill="url(#sky)"/>
+  <circle cx="560" cy="250" r="120" fill="#fbe7c2"/>
+  <path d="M0 420 C 160 360 300 380 420 410 S 680 380 800 350 V600 H0Z" fill="#7c9a6a"/>
+  <path d="M0 480 C 200 430 360 470 520 470 S 720 440 800 450 V600 H0Z" fill="#4f7a4a"/>
+  <path d="M0 540 C 220 510 420 540 800 520 V600 H0Z" fill="#1f3b2d"/>
+  <!-- dog -->
+  <g fill="#1f3b2d">
+    <ellipse cx="300" cy="455" rx="62" ry="40"/>
+    <rect x="262" y="440" width="22" height="70" rx="11"/>
+    <rect x="318" y="440" width="22" height="70" rx="11"/>
+    <circle cx="262" cy="378" r="42"/>
+    <ellipse cx="226" cy="392" rx="26" ry="18"/>
+    <path d="M238 345 q-26 -6 -28 36 q22 -6 34 -18z"/>
+    <path d="M286 345 q24 -2 22 40 q-20 -8 -30 -22z"/>
+    <path d="M356 440 q40 -40 30 -80 q-6 30 -38 60z"/>
+  </g>
+  <!-- cat -->
+  <g fill="#1f3b2d">
+    <ellipse cx="460" cy="470" rx="36" ry="44"/>
+    <circle cx="460" cy="410" r="30"/>
+    <path d="M436 392 l-6 -34 l24 22z"/>
+    <path d="M484 392 l6 -34 l-24 22z"/>
+    <path d="M492 500 q50 10 46 -40 q-4 -14 -12 -6 q6 34 -36 34z"/>
+  </g>
+  <circle cx="226" cy="388" r="4" fill="#f6d7a7"/>
+</svg>
