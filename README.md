@@ -170,7 +170,7 @@ Choosing Tablet or Phone shows the page in a frame of that width (390 and 820 pi
 layout for that size applies, and you edit in it. Drag the handles beside it, or type a width, to try other widths:
 the width stays within the size's range (phones 320 to 639 pixels, tablets 640 to 1023, following `breakpoints`).
 While it is open, the page's own bar sits beside the size bar as usual. Desktop, Escape or **Screen sizes** closes the
-frame. A page whose own headers refuse to be framed (`X-Frame-Options`,
+frame; showing the size bar again after hiding it this way reopens the same size at the same width. A page whose own headers refuse to be framed (`X-Frame-Options`,
 `frame-ancestors`) cannot be shown this way: narrow the browser window instead, as the editor follows its width.
 
 - `renderPage` draws every version and the rules that show the right one, so it works without JavaScript and search

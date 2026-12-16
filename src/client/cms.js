@@ -2050,9 +2050,14 @@
     const sizesToggle = button('Screen sizes', () => (framed ? outside()?.off() : guard(() => showSizes(sizeBar.hidden))()), 'ghost');
     sizesToggle.title = 'Show or hide the Desktop, Tablet and Phone bar';
     sizesToggle.setAttribute('aria-pressed', String(framed));
+    let hiddenSize = null; // the preview showing when the size bar was hidden, reopened when it is shown again
     async function showSizes(on) {
-      if (!on && device) await closeDevice();
-      if (!on && device) return; // still open: the person chose to keep unsaved changes
+      if (!on && device) {
+        const size = device.size;
+        await closeDevice();
+        if (device) return; // still open: the person chose to keep unsaved changes
+        hiddenSize = size;
+      }
       sizeBar.hidden = !on;
       sizesToggle.setAttribute('aria-pressed', String(on));
       try {
@@ -2061,6 +2066,11 @@
         // storage refused: only this visit remembers it
       }
       if (!on) chooseSize(editing ? windowSize() : null);
+      else if (hiddenSize) {
+        const size = hiddenSize;
+        hiddenSize = null;
+        await openDevice(size); // at the width it had
+      }
     }
     // Desktop: in View on a desktop window, simply the window's own size; otherwise the desktop version, chosen.
     const deskSize = () => (editing || windowSize() !== 'desktop' ? 'desktop' : null);
