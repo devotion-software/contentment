@@ -87,11 +87,14 @@ test('totp matches the RFC 6238 test vector', () => {
 
 test('two-step sign-in: setup, login, replay, recovery codes, turning off', async (t) => {
   const { call, signIn } = await setup(t);
+  // One time step for the whole test: reading the clock again could cross into the next 30 seconds and turn
+  // the spent code into a fresh one.
+  const now = step();
   const a = await signIn();
   const setup2 = await call('/2fa/setup', { cookie: a.cookie, csrf: a.csrf });
   assert.match(setup2.data.qr, /^<svg/);
   assert.equal((await call('/2fa/enable', { cookie: a.cookie, csrf: a.csrf, body: { code: '000000' } })).status, 400);
-  const enabled = await call('/2fa/enable', { cookie: a.cookie, csrf: a.csrf, body: { code: totp.code(setup2.data.secret, step()) } });
+  const enabled = await call('/2fa/enable', { cookie: a.cookie, csrf: a.csrf, body: { code: totp.code(setup2.data.secret, now) } });
   assert.equal(enabled.data.recovery.length, 10);
   const { secret } = setup2.data;
 
@@ -99,13 +102,13 @@ test('two-step sign-in: setup, login, replay, recovery codes, turning off', asyn
   assert.equal(first.data.needs2fa, true);
   assert.equal(first.cookie, '');
   assert.equal((await call('/login/2fa', { body: { ticket: first.data.ticket, code: '123456' } })).status, 401);
-  assert.equal((await call('/login/2fa', { body: { ticket: first.data.ticket + 'x', code: totp.code(secret, step() + 1) } })).status, 401);
+  assert.equal((await call('/login/2fa', { body: { ticket: first.data.ticket + 'x', code: totp.code(secret, now + 1) } })).status, 401);
   // The code used to turn it on is spent; the next time step works once.
-  assert.equal((await call('/login/2fa', { body: { ticket: first.data.ticket, code: totp.code(secret, step()) } })).status, 401);
-  const ok = await call('/login/2fa', { body: { ticket: first.data.ticket, code: totp.code(secret, step() + 1) } });
+  assert.equal((await call('/login/2fa', { body: { ticket: first.data.ticket, code: totp.code(secret, now) } })).status, 401);
+  const ok = await call('/login/2fa', { body: { ticket: first.data.ticket, code: totp.code(secret, now + 1) } });
   assert.equal(ok.status, 200);
   assert.match(ok.cookie, /contentment/);
-  assert.equal((await call('/login/2fa', { body: { ticket: first.data.ticket, code: totp.code(secret, step() + 1) } })).status, 401);
+  assert.equal((await call('/login/2fa', { body: { ticket: first.data.ticket, code: totp.code(secret, now + 1) } })).status, 401);
 
   const recovery = enabled.data.recovery[0];
   const viaRecovery = await call('/login/2fa', { body: { ticket: (await signIn()).data.ticket, code: recovery.toUpperCase() } });
