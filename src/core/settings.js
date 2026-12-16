@@ -1,7 +1,7 @@
 /*
  * Site settings: what admins change on the dashboard's Settings screen, over what the code sets. The site's name, the
- * sign-in message, the dashboard's colour and logo, the favicon, robots.txt, and whether search engines may list the
- * site. Everything about security, storage and sign-in stays in code (contentment.config.js), where it is reviewed
+ * sign-in message, the dashboard's colour and logo, the favicon, robots.txt, whether search engines may list the
+ * site, and custom CSS (cleaned: it changes how the site looks, it cannot run code; code snippets are in code.js). Everything about security, storage and sign-in stays in code (contentment.config.js), where it is reviewed
  * and versioned: the screen only shows it.
  */
 import * as s from '../security.js';
@@ -33,6 +33,7 @@ export function setupSettings(ctx) {
       favicon: v.favicon || undefined,
       robots: v.robots || undefined,
       searchEngines: v.searchEngines === 'block' ? 'block' : 'allow',
+      css: v.css || '',
     };
   }
 
@@ -85,6 +86,7 @@ export function setupSettings(ctx) {
       if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(r.replace(/\r\n?/g, '\n'))) throw new HttpError(400, 'robots.txt must be plain text');
       out.robots = r.replace(/\r\n?/g, '\n').trim();
     }
+    if ('css' in body) out.css = s.cleanCss(body.css);
     if ('searchEngines' in body) {
       if (!['allow', 'block'].includes(body.searchEngines)) throw new HttpError(400, 'searchEngines is allow or block');
       out.searchEngines = body.searchEngines;

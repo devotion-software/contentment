@@ -28,6 +28,7 @@ export function setupBundle(ctx) {
       ...(typeof row.by === 'string' && { by: row.by.slice(0, 254) }),
     }),
     cleanItem: (name, row) => cleanVersions(row, (v) => cleanItem(ctx.collectionFor(name), v, richOpts)),
+    cleanCodeRecord: (row) => ctx.cleanCodeRecord(row),
   });
   const cleanVersions = (row, clean) => ({
     ...row,
@@ -90,6 +91,7 @@ export function setupBundle(ctx) {
       await storage.put(`slugs/${name}/${s.sha256(row.slug)}.json`, JSON.stringify({ id: row.id }), { type: 'application/json' });
     await ctx.reindexAll();
     ctx.forgetSettings();
+    ctx.forgetCode();
     await ctx.audit('system', undefined, 'IMPORT', [`${state.count} records`]);
     return { records: state.count };
   }

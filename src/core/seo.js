@@ -16,6 +16,7 @@ import {
   sitemapXml,
 } from '../seo.js';
 import { renderHtml, pageDefaults, contentKeys } from '../render.js';
+import { insertCode } from './code.js';
 import { plainText } from '../collections.js';
 import { HttpError, liveOf, exists, srcsetFor, json, readJson, forTokens } from './shared.js';
 
@@ -153,14 +154,19 @@ export function setupSeo(ctx) {
       .map(([k, v]) => ` ${k}="${escapeHtml(v)}"`)
       .join('')}>${text}</script>`;
   /** The same as ready-to-insert, escaped HTML tags. */
-  async function headTags(url, fallback) {
-    return metaTags(await metadata(url, fallback))
-      .map(([name, attribs, text]) => {
+  async function headTags(url, fallback, { nonce } = {}) {
+    // The site's custom CSS and head snippets come last, so they can override what came before.
+    const { head } = await ctx.siteCode(url, { nonce });
+    return [
+      ...metaTags(await metadata(url, fallback)).map(([name, attribs, text]) => {
         const pairs = Object.entries(attribs)
           .map(([k, v]) => ` ${k}="${escapeHtml(v)}"`)
           .join('');
         return name === 'title' ? `<title>${escapeHtml(text)}</title>` : name === 'script' ? scriptTag(attribs, text) : `<${name}${pairs}>`;
-      })
+      }),
+      head,
+    ]
+      .filter(Boolean)
       .join('\n');
   }
 
@@ -173,7 +179,7 @@ export function setupSeo(ctx) {
     return all.length > 400 ? undefined : all; // a page with very many keys: one listing is cheaper
   }
 
-  async function renderPage(html, { url = '/' } = {}) {
+  async function renderPage(html, { url = '/', nonce } = {}) {
     const draft = await ctx.previewOk(parseUrl(url).query.get('cms-preview'));
     if (!draft) {
       const moved = await redirectFor(url);
@@ -216,7 +222,9 @@ export function setupSeo(ctx) {
       },
       draft ? { ...meta, referrer: 'no-referrer' } : meta,
     ); // the preview secret is in the address: never send it on
-    return { html: out, status: meta.status, preview: !!draft };
+    // Custom CSS and the code snippets admins added for this address.
+    const withCode = insertCode(out, await ctx.siteCode(at.path, { nonce }));
+    return { html: withCode, status: meta.status, preview: !!draft };
   }
 
   async function sitemap() {

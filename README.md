@@ -143,7 +143,11 @@ web server proxy `/cms/` to it.
 ```
 
 **Sections.** An area marked `data-cms-type="sections"` lets editors build part of a page themselves: in editing mode,
-clicking it opens a list where they add, change, reorder and remove text, pictures, 2 to 4 columns, buttons, quotes and dividers.
+clicking it opens a list where they add, change, reorder and remove text, pictures, 2 to 4 columns, buttons, quotes, dividers
+and **HTML** blocks. An HTML block is hand-written HTML (a `.cms-html` wrapper), cleaned when it is saved: layout tags,
+classes, ids, most styles and embeds from YouTube, Vimeo, Google Maps, Google Forms and Calendar and Spotify are kept;
+scripts, event handlers, forms, `<style>`, `url()` and positioning are removed. Any editor can use it, since it cannot run
+code or draw over the rest of the page.
 
 ```html
 <link rel="stylesheet" href="/cms/sections.css">   <!-- a plain default look; style .cms-text, .cms-columns… yourself -->
@@ -402,6 +406,31 @@ site defaults. Item pages take title, description and image from the item's fiel
 Served at `/sitemap.xml` (with `toNode` or `cms.handle`; route that address to it). It lists
 `seo.pages`, pages with published SEO settings and published items, leaving out hidden pages.
 Add `Sitemap: https://example.com/sitemap.xml` to your `robots.txt`, or let the Settings screen write robots.txt for you.
+
+### Custom CSS and code snippets (admins)
+
+The dashboard's **Code** screen (`/cms/admin/code`, admins only) has two parts.
+
+**Custom CSS** goes on every page after the site's own styles. It is cleaned: it cannot close its `<style>` tag, use
+`@import`, load anything from another site (`url()` only to files on this site, such as `/cms/media/…`), or use escapes
+or old script tricks. It changes how the site looks, nothing else.
+
+**Code snippets** are HTML added to pages as it is, scripts included: analytics, chat widgets, tracking pixels. Each
+has a name, a place (in `<head>`, at the start or at the end of `<body>`), and the pages it is on (empty: every page;
+`/blog/*`: `/blog` and everything under it). Because they run in every visitor's browser, they are guarded:
+
+- Only admins signed in to the dashboard change them: never API tokens or AI connections, at any level.
+- Saving needs a recent sign-in (15 minutes), or the password again.
+- Every other admin is emailed when they change (names only, not the code), and the last 20 versions are listed.
+- `customCode: { approval: true }` makes each change wait until **another** admin approves it (it needs two admins).
+- **Switch off** on the Code screen, or `npx contentment disable-code`, stops every snippet at once and keeps them.
+  `customCode: false` turns the feature off in code.
+- Snippets restored from a backup come back switched off, for an admin to look at first.
+
+Pages get both through `renderPage` (or `headTags`, which includes the CSS and the head snippets). Frameworks put
+`(await cms.siteCode(path)).bodyStart` and `.bodyEnd` into `<body>` themselves; the SvelteKit example does it in
+`hooks.server.js`. With a strict Content-Security-Policy, pass the page's nonce (`renderPage(html, { url, nonce })`,
+`headTags(url, {}, { nonce })`, `siteCode(url, { nonce })`) and every `<script>` and `<style>` gets it.
 
 ### The dashboard's home page
 
@@ -775,7 +804,8 @@ The API: `PATCH /api/media/<id>` (`name`, `alt`, `path`), `PUT /api/media/<id>/f
 `maxUploadBytes` (10 MB), `uploadTypes` (see above), `passwords` (rules for new passwords, see below), `signIn` (ways in: password, email codes, passkeys, see below), `trustProxy` (proxies in front of the site, for visitor addresses), `auth`, `richText` (`{ embeds: true }` lets editors add YouTube and Vimeo videos),
 `images` (`false` turns picture handling off), `languages` (`['en', 'fr']`), `webhooks`, `onPublish`, `audit`, `sso`,
 `mcp` (`true` offers the hosted MCP address), `cache` (a shared cache for several instances), `updateCheck` (`true`
-shows admins on the home page when a newer Contentment is out; asks npm twice a day).
+shows admins on the home page when a newer Contentment is out; asks npm twice a day), `customCode` (code snippets:
+`true` by default, `false` turns them off, `{ approval: true }` needs a second admin for each change).
 
 ## Security checklist for production
 

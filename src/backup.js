@@ -199,8 +199,9 @@ export function checkLine(o, deps, state) {
       out = { path: row.path, by: typeof row.by === 'string' ? row.by : undefined, at: Number.isFinite(row.at) ? row.at : undefined };
       break;
     case 'settings':
-      need(key === 'settings/site.json', 'bad settings');
-      out = cleaned(() => deps.cleanSettings(row));
+      need(key === 'settings/site.json' || key === 'settings/code.json', 'bad settings');
+      // Code snippets come back switched off: an admin looks at them and switches them on.
+      out = cleaned(() => (key === 'settings/code.json' ? deps.cleanCodeRecord(row) : deps.cleanSettings(row)));
       break;
     case 'trees': {
       // A nested collection's arrangement: [[id, parent or null], ...]. Items it names that are gone are skipped when shown.

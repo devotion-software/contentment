@@ -1,11 +1,11 @@
 /*
- * Page sections: a list of blocks (text, picture, columns, button, quote, divider) that editors add, reorder and
+ * Page sections: a list of blocks (text, picture, columns, button, quote, divider, hand-written HTML) that editors add, reorder and
  * remove on the page. Values are cleaned by cleanValue('sections') before they are stored; this turns them into HTML.
  * Class names start with cms- so sites can style them; /cms/sections.css gives a plain default.
  */
 import { escapeHtml } from './seo.js';
 
-export const SECTION_TYPES = ['text', 'image', 'columns', 'button', 'quote', 'divider'];
+export const SECTION_TYPES = ['text', 'image', 'columns', 'button', 'quote', 'divider', 'html'];
 
 /** HTML for a stored (already cleaned) list of sections. Rich text in it was sanitised when it was saved. */
 export function sectionsHtml(blocks) {
@@ -32,6 +32,8 @@ export function sectionsHtml(blocks) {
           return `<blockquote class="cms-block cms-quote"><p>${escapeHtml(b.text)}</p>${b.cite ? `<footer>${escapeHtml(b.cite)}</footer>` : ''}</blockquote>`;
         case 'divider':
           return '<hr class="cms-block cms-divider">';
+        case 'html':
+          return `<div class="cms-block cms-html">${b.html}</div>`;
         default:
           return '';
       }

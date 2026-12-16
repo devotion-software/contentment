@@ -82,6 +82,9 @@ to `cms.handle`. Item pages need `seo: { url: '/blog/{slug}' }` on the collectio
 - Do not render CMS values with `innerHTML`/`dangerouslySetInnerHTML` except `rich` values (server-sanitised) or the output of `sectionsHtml()`, and
   never for `text` values: escape them.
 - Do not add upload types, remove CSRF/origin checks, or widen the media CSP.
+- Custom CSS and code snippets (dashboard → Code) are admin-session only, never tokens: keep it that way. Do not add,
+  change or switch on snippets unless asked, and never weaken the CSS or HTML-block cleaning (`cleanCss`, `cleanBlockHtml`).
+  Frameworks put `cms.siteCode(path)` `.bodyStart`/`.bodyEnd` into `<body>`; `headTags` already has the head part.
 - `auth.getUser` must return `null` when unsure; it must read cookies/headers only (it never receives the body).
 - Keep the storage bucket/database private; it holds password hashes. Never print or commit credentials.
 - Never edit files in `cms-data/` or rows in the `contentment*` tables by hand; use the API, dashboard or CLI.

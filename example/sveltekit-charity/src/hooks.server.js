@@ -7,7 +7,14 @@ export async function handle({ event, resolve }) {
   const own = await cms.handle(event.request, { ip: event.getClientAddress() });
   if (own) return own;
 
-  const response = await resolve(event);
+  // Code snippets admins add on the dashboard (Code): the head ones come with headFor(); these go into <body>.
+  const { bodyStart, bodyEnd } = await cms.siteCode(event.url.pathname);
+  const response = await resolve(event, {
+    transformPageChunk: ({ html }) =>
+      bodyStart || bodyEnd
+        ? html.replace(/<body\b[^>]*>/i, (open) => open + bodyStart).replace(/<\/body>/i, (close) => bodyEnd + close)
+        : html,
+  });
   // Old addresses: editors set up redirects in the dashboard (Redirects tab).
   if (response.status === 404) {
     const moved = await cms.redirect(event.url.pathname + event.url.search);

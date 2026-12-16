@@ -179,6 +179,7 @@
     .sec-rich { min-height: 3em; padding: 8px; border: 1px solid #c8ced8; border-radius: 6px; background: #fff; overflow-wrap: anywhere; }
     .sec-rich:focus { outline: 2px solid #2456d6; outline-offset: 1px; }
     .sec-cols { display: grid; gap: 8px; }
+    .sec-code { width: 100%; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; tab-size: 2; }
     .sec-img { max-height: 90px; max-width: 160px; border-radius: 6px; object-fit: cover; }
     .sec-add { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
     .row.start { justify-content: flex-start; align-items: center; margin-top: 0; }
@@ -629,7 +630,15 @@
 
   /** Add, change, reorder and remove the sections of one area. Resolves to the new list, or null if cancelled. */
   // Declared before editSections: the dashboard calls it from a copy of this script that stops before the page code.
-  const SECTION_LABELS = { text: 'Text', image: 'Picture', columns: 'Columns', button: 'Button', quote: 'Quote', divider: 'Divider' };
+  const SECTION_LABELS = {
+    text: 'Text',
+    image: 'Picture',
+    columns: 'Columns',
+    button: 'Button',
+    quote: 'Quote',
+    divider: 'Divider',
+    html: 'HTML',
+  };
   function editSections(start, { embeds = false, ok = 'Save draft' } = {}) {
     const blocks = structuredClone(start);
     let lastBox = null;
@@ -715,6 +724,26 @@
             t.addEventListener('input', () => (b.text = t.value));
             return [t, input(b.cite, 'Who said it (optional)', (v) => (b.cite = v), 'Who said it')];
           }
+          case 'html': {
+            // Shown as code here; the page shows it after the server has cleaned it (no scripts, forms or positioning).
+            const t = el('textarea', {
+              value: b.html ?? '',
+              placeholder: '<div class="note">…</div>',
+              ariaLabel: 'HTML',
+              rows: 8,
+              spellcheck: false,
+              className: 'sec-code',
+            });
+            t.addEventListener('input', () => (b.html = t.value));
+            return [
+              t,
+              el('p', {
+                className: 'muted',
+                textContent:
+                  'Layout, classes, styles and embeds (YouTube, Vimeo, Google Maps, Spotify, Google Forms). Scripts, forms and anything that could run code are removed when it is saved.',
+              }),
+            ];
+          }
           default:
             return [el('p', { className: 'muted', textContent: 'A line between sections.' })];
         }
@@ -770,6 +799,7 @@
           add('Button', () => ({ type: 'button', text: '', href: '' })),
           add('Quote', () => ({ type: 'quote', text: '', cite: '' })),
           add('Divider', () => ({ type: 'divider' })),
+          add('HTML', () => ({ type: 'html', html: '' })),
         ),
         el(
           'div',
@@ -1155,6 +1185,8 @@
             );
           case 'divider':
             return el('hr', { className: 'cms-block cms-divider' });
+          case 'html':
+            return html('div', 'cms-block cms-html', b.html);
           default:
             return null;
         }

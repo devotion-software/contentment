@@ -229,3 +229,37 @@ test('home page: overview of what needs doing, and a layout kept per person', as
   assert.equal((await call('/me', { method: 'GET', cookie: a.cookie })).data.home, null);
   assert.equal((await call('/overview', { method: 'GET' })).status, 401);
 });
+
+test('code snippets: admin sessions only (never tokens), and other admins are emailed', async (t) => {
+  const { cms, call, signIn, sent } = await setup(t);
+  await cms.createUser('b@x.test', PASS, 'admin');
+  const a = await signIn();
+  const snippets = [{ name: 'Analytics', place: 'bodyEnd', pages: [], code: '<script src="https://stats.test/s.js"></script>' }];
+  const saved = await call('/code', { method: 'PUT', cookie: a.cookie, csrf: a.csrf, body: { snippets, rev: 0 } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  const mail = sent.find((m) => m.to === 'b@x.test');
+  assert.match(mail.subject, /Code snippets changed/);
+  assert.match(mail.text, /a@x\.test changed/);
+  assert.doesNotMatch(mail.text, /stats\.test/); // names only, never the code
+  assert.ok(!sent.some((m) => m.to === 'a@x.test' && /Code/.test(m.subject)));
+
+  const tok = await call('/tokens', { cookie: a.cookie, csrf: a.csrf, body: { name: 'full', cap: 'admin' } });
+  assert.equal(tok.status, 201, JSON.stringify(tok.data));
+  const bearer = async (path, method, body) => {
+    const me = await (
+      await cms.handle(new Request(ORIGIN + '/cms/api/me', { headers: { authorization: `Bearer ${tok.data.token}` } }))
+    ).json();
+    const res = await cms.handle(
+      new Request(ORIGIN + '/cms/api' + path, {
+        method,
+        headers: { authorization: `Bearer ${tok.data.token}`, origin: ORIGIN, 'x-csrf-token': me.csrf, 'content-type': 'application/json' },
+        body: body && JSON.stringify(body),
+      }),
+    );
+    return res.status;
+  };
+  assert.equal(await bearer('/code', 'GET'), 403);
+  assert.equal(await bearer('/code', 'PUT', { snippets: [], rev: 1 }), 403);
+  assert.equal(await bearer('/code/off', 'POST', { off: true }), 403);
+  assert.equal(await bearer('/settings', 'PUT', { css: 'a{}' }), 403);
+});

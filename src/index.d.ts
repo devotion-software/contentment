@@ -78,7 +78,9 @@ export type Section =
   | { type: 'columns'; columns: string[] }
   | { type: 'button'; text: string; href: string }
   | { type: 'quote'; text: string; cite: string }
-  | { type: 'divider' };
+  | { type: 'divider' }
+  /** Hand-written HTML, cleaned on save: layout, classes, styles and some embeds, never scripts or forms. */
+  | { type: 'html'; html: string };
 /** HTML for a sections value (classes cms-block, cms-text, cms-columns cms-cols-2…; default styles at basePath + '/sections.css'). */
 export function sectionsHtml(sections: Section[]): string;
 
@@ -340,6 +342,11 @@ export interface CMSOptions {
    */
   /** Admins see on the dashboard's home page when a newer Contentment is published (asks npm twice a day). Default false. */
   updateCheck?: boolean;
+  /**
+   * Code snippets (scripts and HTML admins add to pages on the dashboard's Code screen). On by default; false turns
+   * them off; { approval: true } makes each change wait for a second admin.
+   */
+  customCode?: boolean | { approval?: boolean };
   passwords?: { minLength?: number; lowercase?: boolean; uppercase?: boolean; numbers?: boolean; symbols?: boolean };
   /** Number of proxies in front of the site (0 to 10), for visitor addresses. Default 0. */
   trustProxy?: number;
@@ -442,11 +449,19 @@ export interface CMS {
   /** Rebuilds the database search index (databases only; it also rebuilds itself when fields change). */
   reindex(): Promise<void>;
   /** Fills data-cms markup and the SEO head tags. Use `status` as the response code. */
-  renderPage(html: string, options?: { url?: string }): Promise<{ html: string; status: number }>;
+  /** nonce: the page's CSP nonce, given to code snippets' <script> and <style> tags. */
+  renderPage(html: string, options?: { url?: string; nonce?: string }): Promise<{ html: string; status: number }>;
   /** SEO values for an address, for frameworks that build the head themselves. */
   metadata(url: string, fallback?: MetadataFallback): Promise<PageMetadata>;
   /** The same as HTML tags for the head. */
-  headTags(url: string, fallback?: MetadataFallback): Promise<string>;
+  headTags(url: string, fallback?: MetadataFallback, options?: { nonce?: string }): Promise<string>;
+  /**
+   * Custom CSS and code snippets for an address, for pages that do not go through renderPage: put head in <head>
+   * (headTags() already includes it), bodyStart after <body> and bodyEnd before </body>.
+   */
+  siteCode(url: string, options?: { nonce?: string }): Promise<{ head: string; bodyStart: string; bodyEnd: string }>;
+  /** Switches every code snippet off at once; they are kept for an admin to switch on again. */
+  disableCode(): Promise<void>;
   sitemap(): Promise<string>;
   /** Where an old address should go, if a redirect was set up in the dashboard. */
   redirect(url: string): Promise<{ to: string; status: 301 | 302 | 307 | 308 } | null>;

@@ -25,6 +25,7 @@ import { setupHidden } from './core/hidden.js';
 import { setupSettings } from './core/settings.js';
 import { setupSignIn } from './core/signin.js';
 import { setupOverview } from './core/overview.js';
+import { setupCode, defineCustomCode } from './core/code.js';
 import { defineMail } from './mail.js';
 
 /** The uploadTypes option: a non-empty list of upload families (images, pdf, text, video). */
@@ -54,6 +55,7 @@ function defineSignIn(option, { mail, origin }) {
 /** The dashboard's own screens, as their addresses name them (admin.js SLUGS). */
 const SCREENS = new Set([
   'home',
+  'code',
   'pages',
   'text',
   'seo',
@@ -99,6 +101,7 @@ export function createCMS({
   uploadTypes = s.UPLOAD_GROUPS,
   passwords,
   updateCheck = false,
+  customCode: customCodeOption,
   trustProxy = 0,
   auth,
   mail: mailOption,
@@ -186,6 +189,7 @@ export function createCMS({
     uploadTypes: checkUploadTypes(uploadTypes),
     passwordRules: s.passwordRules(passwords),
     updateCheck: !!updateCheck,
+    customCode: defineCustomCode(customCodeOption),
     publicAge,
     imagesReady,
     richText,
@@ -214,6 +218,7 @@ export function createCMS({
       mail: mail?.kind ?? null,
       passwordResetEmail: !!mail && signIn.has('password'),
       hostedMcp: !!mcpOption,
+      customCode: customCodeOption === false ? 'off' : customCodeOption?.approval ? 'needs approval' : 'on',
       webhooks: Array.isArray(webhookConfig) ? webhookConfig.length : 0,
       secureCookies,
       trustProxy,
@@ -239,6 +244,7 @@ export function createCMS({
     setupPages,
     setupSettings,
     setupOverview,
+    setupCode,
   ])
     Object.assign(ctx, setup(ctx));
   ctx.handle = handle;
@@ -391,6 +397,10 @@ export function createCMS({
     renderPage: ctx.renderPage,
     metadata: ctx.metadata,
     headTags: ctx.headTags,
+    /** Custom CSS and code snippets for an address: { head, bodyStart, bodyEnd }, for pages that do not use renderPage. */
+    siteCode: (url, options) => ctx.siteCode(url, options),
+    /** Switches every code snippet off at once (they are kept). */
+    disableCode: () => ctx.disableCode(),
     sitemap: ctx.sitemap,
     createUser: ctx.createUser,
     checkStorage,

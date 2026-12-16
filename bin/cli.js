@@ -20,6 +20,7 @@ const USAGE = `Usage: contentment <command> [options]
   reset-password <email>         set a new password (signs them out everywhere)
   reset-2fa <email>              turn off two-step sign-in for someone who lost their device
   reset-passkeys <email>         remove someone's passkeys (lost devices); they sign in another way
+  disable-code                   switch every code snippet off at once (an admin switches them on again)
   export <file|->                write everything (content, uploads, history, accounts) to one file
                                  --without-users leaves out accounts and API tokens
   import <file>                  restore an export into an EMPTY store (--force merges over existing data)
@@ -112,6 +113,7 @@ if (
     'reset-password',
     'reset-2fa',
     'reset-passkeys',
+    'disable-code',
     'export',
     'import',
   ].includes(command) ||
@@ -232,6 +234,9 @@ try {
         for (const c of report.checks) console.log(`${c.ok ? 'ok  ' : 'FAIL'} ${c.name}${c.detail ? ': ' + c.detail : ''}`);
       }
       process.exitCode = report.ok ? 0 : 1;
+    } else if (command === 'disable-code') {
+      await cms.disableCode();
+      console.log('Code snippets are switched off. They are kept: an admin can switch them on again on the dashboard (Code).');
     } else if (command === 'reset-passkeys') {
       const n = await cms.resetPasskeys(rest[0]);
       console.log(`Removed ${n} passkey${n === 1 ? '' : 's'} from ${rest[0]}`);

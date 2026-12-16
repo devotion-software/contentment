@@ -196,6 +196,208 @@ const CLEANERS = [cleaner(false), cleaner(true)];
 /** options.embeds allows YouTube and Vimeo players, and nothing else. */
 export const cleanHtml = (html, { embeds = false } = {}) => sanitizeHtml(html, CLEANERS[embeds ? 1 : 0]);
 
+/*
+ * The "HTML" section block: hand-written HTML that editors paste or type. Wider than rich text (layout tags, classes,
+ * more styles, more embeds) but still no scripts, event handlers, forms, objects or positioning: it can change how a
+ * part of the page looks, never run code or draw over the rest of the page.
+ */
+const BLOCK_TAGS = [
+  ...COMMON_TAGS,
+  'span',
+  'section',
+  'article',
+  'aside',
+  'header',
+  'footer',
+  'nav',
+  'main',
+  'h5',
+  'h6',
+  'small',
+  'mark',
+  'abbr',
+  'cite',
+  'q',
+  'kbd',
+  'time',
+  'del',
+  'ins',
+  'details',
+  'summary',
+  'dl',
+  'dt',
+  'dd',
+  'tfoot',
+  'colgroup',
+  'col',
+  'picture',
+  'source',
+  'video',
+  'audio',
+  'track',
+  'iframe',
+];
+const BLOCK_EMBED_HOSTS = [
+  ...EMBED_HOSTS,
+  'www.google.com', // maps: only /maps/embed, checked below
+  'open.spotify.com',
+  'docs.google.com', // forms and slides: /forms/ and /presentation/ only
+  'calendar.google.com',
+];
+const BLOCK_EMBED_PATH = {
+  'www.google.com': /^\/maps\/embed/,
+  'docs.google.com': /^\/(forms|presentation)\//,
+  'calendar.google.com': /^\/calendar\/embed/,
+  'open.spotify.com': /^\/embed\//,
+};
+// A style value: plain words, numbers, units, colours and rgb()/hsl(). Never url(), var(), expression() or anything
+// that could load or run something.
+const STYLE_VALUE = /^(?!.*(url|expression|image|var|attr|env)\s*\()(?!.*(\\|\/\*|javascript:|@))[#\w\s.,%()+-]{1,200}$/i;
+const BLOCK_STYLES = Object.fromEntries(
+  [
+    'color',
+    'background-color',
+    'text-align',
+    'font-weight',
+    'font-style',
+    'font-size',
+    'line-height',
+    'letter-spacing',
+    'text-decoration',
+    'text-transform',
+    'margin',
+    'margin-top',
+    'margin-bottom',
+    'margin-left',
+    'margin-right',
+    'padding',
+    'padding-top',
+    'padding-bottom',
+    'padding-left',
+    'padding-right',
+    'border',
+    'border-top',
+    'border-bottom',
+    'border-left',
+    'border-right',
+    'border-color',
+    'border-width',
+    'border-style',
+    'border-radius',
+    'width',
+    'max-width',
+    'min-width',
+    'height',
+    'max-height',
+    'min-height',
+    'display',
+    'gap',
+    'flex',
+    'flex-direction',
+    'flex-wrap',
+    'align-items',
+    'justify-content',
+    'grid-template-columns',
+    'vertical-align',
+    'list-style',
+    'aspect-ratio',
+    'object-fit',
+  ].map((p) => [p, [STYLE_VALUE]]),
+);
+// Ids could clash with the site's own scripts and globals: plain names only, never ones the CMS uses.
+const BLOCK_ID = /^(?!contentment|cms)[a-z][\w-]{0,60}$/i;
+const BLOCK_CLEANER = {
+  allowedTags: BLOCK_TAGS,
+  allowedAttributes: {
+    a: ['href', 'title', 'target', 'rel'],
+    img: ['src', 'alt', 'width', 'height', 'srcset', 'sizes', 'loading'],
+    source: ['src', 'srcset', 'type', 'media', 'sizes'],
+    video: ['src', 'controls', 'width', 'height', 'poster', 'muted', 'loop', 'playsinline', 'preload'],
+    audio: ['src', 'controls', 'loop', 'preload'],
+    track: ['src', 'kind', 'srclang', 'label', 'default'],
+    th: ['colspan', 'rowspan', 'scope'],
+    td: ['colspan', 'rowspan'],
+    col: ['span'],
+    colgroup: ['span'],
+    time: ['datetime'],
+    details: ['open'],
+    abbr: ['title'],
+    iframe: ['src', 'width', 'height', 'title', 'allowfullscreen', 'loading', 'referrerpolicy', 'sandbox', 'allow'],
+    '*': ['style', 'class', 'id', 'title', 'lang', 'dir', 'role', 'aria-label', 'aria-hidden'],
+  },
+  allowedStyles: { '*': BLOCK_STYLES },
+  allowedClasses: { '*': [/^[a-z_-][\w-]{0,60}$/i] },
+  allowedSchemes: ['http', 'https', 'mailto', 'tel'],
+  allowedSchemesByTag: {
+    img: ['http', 'https'],
+    source: ['http', 'https'],
+    video: ['http', 'https'],
+    audio: ['http', 'https'],
+    track: ['http', 'https'],
+  },
+  allowProtocolRelative: false,
+  allowedIframeHostnames: BLOCK_EMBED_HOSTS,
+  allowIframeRelativeUrls: false,
+  exclusiveFilter: (frame) => {
+    if (frame.tag !== 'iframe') return false;
+    try {
+      const u = new URL(frame.attribs.src);
+      const path = BLOCK_EMBED_PATH[u.hostname];
+      return u.protocol !== 'https:' || (path && !path.test(u.pathname));
+    } catch {
+      return true;
+    }
+  },
+  transformTags: {
+    a: (tagName, attribs) => ({ tagName, attribs: { ...attribs, rel: 'noopener noreferrer' } }),
+    '*': (tagName, attribs) => {
+      if (attribs.id && !BLOCK_ID.test(attribs.id)) {
+        const { id: _, ...rest } = attribs;
+        return { tagName, attribs: rest };
+      }
+      return { tagName, attribs };
+    },
+    iframe: (tagName, { id: _, ...attribs }) => ({
+      tagName,
+      attribs: {
+        ...attribs,
+        allow: 'fullscreen; encrypted-media; picture-in-picture',
+        sandbox: 'allow-scripts allow-same-origin allow-presentation allow-popups allow-forms',
+        referrerpolicy: 'strict-origin-when-cross-origin',
+        loading: 'lazy',
+      },
+    }),
+  },
+};
+/** Hand-written HTML for an HTML section block: layout and look, no scripts. */
+export const cleanBlockHtml = (html) => sanitizeHtml(html, BLOCK_CLEANER);
+
+/*
+ * Custom CSS from the Settings screen (admins). It changes how the site looks and nothing else: it cannot close its
+ * <style> tag, import other sheets, or load anything from another site (url() only to this site's own files).
+ */
+export const CSS_MAX = 100000;
+export function cleanCss(css) {
+  if (css === undefined || css === null) return '';
+  if (typeof css !== 'string' || css.length > CSS_MAX) fail(`Custom CSS must be text of at most ${CSS_MAX} characters`);
+  const v = css.replace(/\r\n?/g, '\n');
+  // eslint-disable-next-line no-control-regex -- control characters are refused
+  if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(v)) fail('Custom CSS must be plain text');
+  if (/<\/?\s*style|<!--|-->|<\/|<script/i.test(v)) fail('Custom CSS cannot contain HTML tags');
+  if (/@import/i.test(v)) fail('Custom CSS cannot use @import: paste the rules in instead');
+  if (/expression\s*\(|behavior\s*:|-moz-binding|javascript:/i.test(v)) fail('Custom CSS cannot run scripts');
+  // Escapes could spell any of the above in disguise.
+  if (/\\[0-9a-f]{1,6}/i.test(v.replace(/content\s*:\s*(['"])[^'"]*\1/gi, '')))
+    fail('Custom CSS cannot use \\ escapes outside content: "…"');
+  for (const m of v.matchAll(/url\s*\(\s*(['"]?)([^'")]*)\1\s*\)/gi)) {
+    const u = m[2].trim();
+    if (!/^\/(?!\/)[\w./%-]*$/.test(u)) fail('Custom CSS can only use url() with files on this site, like url(/cms/media/…)');
+  }
+  if (/url\s*\(/i.test(v.replace(/url\s*\(\s*(['"]?)\/(?!\/)[\w./%-]*\1\s*\)/gi, '')))
+    fail('Custom CSS can only use url() with files on this site');
+  return v.trim();
+}
+
 const str = (v, max) => (typeof v === 'string' && v.length <= max ? v : fail('Value is missing or too long'));
 
 export function cleanValue(type, value, opts) {
@@ -239,6 +441,8 @@ function cleanSection(b, opts) {
       return { type: 'quote', text: str(b.text ?? '', 5000), cite: str(b.cite ?? '', 300) };
     case 'divider':
       return { type: 'divider' };
+    case 'html':
+      return { type: 'html', html: cleanBlockHtml(str(b.html ?? '', 100000)) };
     default:
       return fail('Unknown section type');
   }
