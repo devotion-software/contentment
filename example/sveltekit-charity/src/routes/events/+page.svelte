@@ -24,7 +24,7 @@
     <h2 class="past-title">Recently</h2>
     <ul class="past">
       {#each data.past as e (e.id)}
-        <li><span>{e.title}</span> <span class="meta">{longDate(e.date)}</span></li>
+        <li data-cms-of="events" data-cms-id={e.id}><span>{e.title}</span> <span class="meta">{longDate(e.date)}</span></li>
       {/each}
     </ul>
   {/if}

@@ -1278,3 +1278,18 @@ dl.facts.code-facts { grid-template-columns: minmax(160px, 34%) minmax(0, 1fr); 
 dl.facts.code-facts dd { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
 @media (max-width: 640px) { dl.facts.code-facts { grid-template-columns: 1fr; } dl.facts.code-facts dd { margin-bottom: 6px; } }
 .settings-pic > .row { flex: 0 0 auto; margin: 0; }
+
+/* A nested collection's arrangement. */
+.arrange .arr-list { display: flex; flex-direction: column; gap: 4px; margin: 12px 0 16px; }
+.arr-row { display: flex; align-items: center; gap: 10px; margin-left: calc(var(--depth, 0) * 28px); padding: 6px 8px 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; position: relative; }
+.arr-row[draggable='true'] { cursor: grab; }
+.arr-row.dragging { opacity: .45; }
+.arr-row[data-drop='before'] { box-shadow: 0 -3px 0 var(--accent); }
+.arr-row[data-drop='after'] { box-shadow: 0 3px 0 var(--accent); }
+.arr-row[data-drop='inside'] { outline: 2px solid var(--accent); background: var(--accent-soft); }
+.arr-row .grip { color: var(--faint, #9aa3af); letter-spacing: -2px; user-select: none; }
+.arr-row .arr-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; overflow: hidden; }
+.arr-row .arr-title strong { font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.arr-row .arr-tools { display: flex; gap: 2px; }
+.arr-row .tool { min-height: 0; width: 30px; height: 30px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.arr-row .tool:disabled { opacity: .3; }

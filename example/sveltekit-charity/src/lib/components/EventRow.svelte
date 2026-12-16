@@ -5,7 +5,8 @@
   const d = $derived(badge(event.date));
 </script>
 
-<article class="event">
+<!-- Events are edited in the dashboard: data-cms-of and data-cms-id give editors an "Edit in dashboard" button here. -->
+<article class="event" data-cms-of="events" data-cms-id={event.id}>
   <div class="date" aria-hidden="true"><span>{d.month}</span><strong>{d.day}</strong><span>{d.weekday}</span></div>
   <div class="info">
     {#if event.kind}<span class="tag">{event.kind}</span>{/if}

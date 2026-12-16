@@ -6,15 +6,24 @@
 
   let { data, children } = $props();
   let menuOpen = $state(false);
+  let openDrop = $state(null); // the drop-down opened by click or keyboard
 
-  const nav = [
-    { href: '/adopt', label: 'Adopt' },
-    { href: '/appeals', label: 'Appeals' },
-    { href: '/news', label: 'News' },
-    { href: '/events', label: 'Events' },
-    { href: '/about', label: 'About us' },
+  // Until the Menu collection has items, the site keeps this menu.
+  const fallback = [
+    { href: '/adopt', label: 'Adopt', children: [] },
+    { href: '/appeals', label: 'Appeals', children: [] },
+    { href: '/news', label: 'News', children: [] },
+    { href: '/events', label: 'Events', children: [] },
+    { href: '/about', label: 'About us', children: [] },
   ];
-  const current = (href) => page.url.pathname === href || page.url.pathname.startsWith(href + '/');
+  const toNav = (node) => ({ id: node.id, href: node.link?.href || '#', label: node.label, children: node.children.map(toNav) });
+  const nav = $derived(data.menu?.length ? data.menu.map(toNav) : fallback);
+  const path = (href) => href.split(/[?#]/)[0];
+  const current = (href) => href !== '#' && (page.url.pathname === path(href) || page.url.pathname.startsWith(path(href) + '/'));
+  const close = () => {
+    menuOpen = false;
+    openDrop = null;
+  };
 </script>
 
 <svelte:head>
@@ -34,11 +43,37 @@
         <span>Hollowmere<small>Animal Rescue</small></span>
       </a>
       <button class="menu" aria-expanded={menuOpen} aria-controls="main-nav" onclick={() => (menuOpen = !menuOpen)}>Menu</button>
-      <nav id="main-nav" class:open={menuOpen}>
-        {#each nav as item}
-          <a href={item.href} aria-current={current(item.href) ? 'page' : undefined} onclick={() => (menuOpen = false)}>{item.label}</a>
-        {/each}
-        <a class="button" href="/get-involved" onclick={() => (menuOpen = false)}>Donate</a>
+      <nav id="main-nav" class:open={menuOpen} aria-label="Main">
+        <ul class="items">
+          {#each nav as item (item.id ?? item.href)}
+            <!-- Menu entries are edited in the dashboard: data-cms-of gives editors an "Edit in dashboard" button. -->
+            <li
+              class:drop={item.children.length}
+              class:shown={openDrop === item.label}
+              data-cms-of={item.id ? 'menu' : undefined}
+              data-cms-id={item.id}
+              onfocusout={(e) => !e.currentTarget.contains(e.relatedTarget) && openDrop === item.label && (openDrop = null)}
+            >
+              <a href={item.href} aria-current={current(item.href) ? 'page' : undefined} onclick={close}>{item.label}</a>
+              {#if item.children.length}
+                <button
+                  class="caret"
+                  aria-expanded={openDrop === item.label}
+                  aria-label="More under {item.label}"
+                  onclick={() => (openDrop = openDrop === item.label ? null : item.label)}
+                ></button>
+                <ul class="sub">
+                  {#each item.children as kid (kid.id ?? kid.href)}
+                    <li data-cms-of={kid.id ? 'menu' : undefined} data-cms-id={kid.id}>
+                      <a href={kid.href} aria-current={current(kid.href) && !kid.href.includes('?') ? 'page' : undefined} onclick={close}>{kid.label}</a>
+                    </li>
+                  {/each}
+                </ul>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+        <a class="button" href="/get-involved" onclick={close}>Donate</a>
       </nav>
     </div>
   </header>
@@ -85,15 +120,35 @@
   .brand span { font: 700 1.3rem/1 var(--serif); display: flex; flex-direction: column; }
   .brand small { font: 600 0.68rem/1.6 var(--sans); letter-spacing: 0.14em; text-transform: uppercase; color: var(--clay-dark); }
   nav { display: flex; align-items: center; gap: 26px; }
+  nav ul { list-style: none; margin: 0; padding: 0; }
+  .items { display: flex; align-items: center; gap: 26px; }
+  .items > li { position: relative; display: flex; align-items: center; gap: 2px; }
   nav a:not(.button) { color: var(--ink); text-decoration: none; font-weight: 500; padding: 6px 0; border-bottom: 2px solid transparent; }
-  nav a:not(.button):hover, nav a[aria-current='page'] { border-color: var(--clay); }
+  .items > li > a:hover, .items > li > a[aria-current='page'] { border-color: var(--clay); }
   nav .button { padding: 0.6em 1.3em; }
+  .caret { width: 22px; height: 22px; padding: 0; border: 0; background: none; color: var(--ink); cursor: pointer; border-radius: 4px; }
+  .caret::before { content: ''; display: block; width: 6px; height: 6px; margin: 4px auto 0; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform 0.15s; }
+  .shown .caret::before { transform: rotate(-135deg); margin-top: 8px; }
+  /* Drop-downs open on hover or focus on wide screens, and by the arrow button anywhere. */
+  .sub { position: absolute; top: 100%; left: -16px; min-width: 200px; padding: 8px; background: #fff; border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 14px 30px rgb(30 45 35 / 0.14); display: none; z-index: 20; }
+  .sub a { display: block; padding: 8px 10px !important; border: 0 !important; border-radius: 8px; white-space: nowrap; }
+  .sub a:hover, .sub a[aria-current='page'] { background: var(--oat); }
+  .shown > .sub { display: block; }
+  @media (min-width: 821px) and (hover: hover) {
+    .drop:hover > .sub, .drop:focus-within > .sub { display: block; }
+    .drop::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 10px; } /* keeps hover across the gap */
+  }
   .menu { display: none; font: inherit; font-weight: 600; background: none; border: 2px solid var(--forest); border-radius: 99px; padding: 6px 16px; color: var(--forest); }
   @media (max-width: 820px) {
     .menu { display: block; }
     nav { display: none; position: absolute; top: 76px; left: 0; right: 0; flex-direction: column; align-items: stretch; gap: 0; padding: 12px 20px 20px; background: var(--oat); border-bottom: 1px solid var(--line); }
     nav.open { display: flex; }
-    nav a:not(.button) { padding: 12px 0; border: 0; border-bottom: 1px solid var(--line); }
+    .items { flex-direction: column; align-items: stretch; gap: 0; }
+    .items > li { flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+    .items > li > a { flex: 1; }
+    nav a:not(.button) { padding: 12px 0; border: 0; }
+    .caret { width: 40px; height: 40px; }
+    .sub { position: static; width: 100%; box-shadow: none; border: 0; background: none; padding: 0 0 8px 14px; }
     nav .button { margin-top: 14px; text-align: center; }
   }
   .foot { background: var(--forest); color: #dfe8dc; padding: 64px 0 24px; margin-top: 0; }

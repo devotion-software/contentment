@@ -16,6 +16,18 @@ export default {
   // the site's own layout (src/routes/[...path]), so Contentment does not answer for their addresses itself.
   pages: { serve: false },
   collections: {
+    // The main menu. Nested: an item can hold others, which show as a drop-down. Publishers arrange it on the
+    // dashboard (Menu → Arrange); the layout reads it with cms.tree('menu').
+    menu: {
+      label: 'Menu',
+      icon: 'folder',
+      nested: { maxDepth: 2 },
+      titleField: 'label',
+      fields: {
+        label: { type: 'text', required: true, label: 'Label in the menu' },
+        link: { type: 'link', label: 'Goes to (the link text is not used)' },
+      },
+    },
     animals: {
       label: 'Animals for adoption',
       icon: 'paw',

@@ -69,6 +69,14 @@ export function defineCollections(config = {}) {
     if (c.icon !== undefined && !COLLECTION_ICONS.includes(c.icon))
       throw new TypeError(`Collection "${name}": icon must be one of ${COLLECTION_ICONS.join(', ')}`);
     const titleField = c.titleField ?? [...fields.values()].find((f) => f.type === 'text')?.name;
+    // nested: items can sit inside other items (menus, sections of a handbook), as deep as maxDepth (default 32).
+    let nested = null;
+    if (c.nested) {
+      const maxDepth = c.nested === true ? 32 : c.nested.maxDepth;
+      if (!Number.isInteger(maxDepth) || maxDepth < 1 || maxDepth > 32)
+        throw new TypeError(`Collection "${name}": nested.maxDepth must be a whole number from 1 to 32`);
+      nested = { maxDepth };
+    }
     out.set(name, {
       name,
       label: c.label ?? name[0].toUpperCase() + name.slice(1),
@@ -78,6 +86,7 @@ export function defineCollections(config = {}) {
       sort: c.sort ?? '-createdAt',
       seo: c.seo,
       previewUrl: c.previewUrl,
+      nested,
     });
   }
   for (const c of out.values()) {
@@ -337,4 +346,59 @@ export function queryInMemory(docs, q) {
     return order || compare(a.key, b.key);
   });
   return { keys: hits.slice(q.offset, q.offset + q.limit).map((h) => h.key), total: hits.length };
+}
+
+/**
+ * Checks a new arrangement of a nested collection: [{ id, parent }] in order, every id an existing item, every
+ * parent another listed item, no loops, no deeper than maxDepth. Returns it as [[id, parent], ...].
+ */
+export function checkTree(collection, nodes, existing) {
+  if (!Array.isArray(nodes) || nodes.length > 5000) fail('The arrangement must be a list of at most 5000 items');
+  const parents = new Map();
+  for (const n of nodes) {
+    const id = n?.id;
+    const parent = n?.parent ?? null;
+    if (typeof id !== 'string' || !ID.test(id) || !existing.has(id)) fail('The arrangement names an item that does not exist');
+    if (parents.has(id)) fail('An item is in the arrangement twice');
+    if (parent !== null && (typeof parent !== 'string' || parent === id)) fail('An item cannot be inside itself');
+    parents.set(id, parent);
+  }
+  for (const [id, parent] of parents) {
+    if (parent !== null && !parents.has(parent)) fail('An item is inside one that is not in the arrangement');
+    let depth = 1;
+    for (let p = parent; p !== null; p = parents.get(p)) {
+      // A loop elsewhere in the chain also ends here, by depth.
+      if (p === id) fail('An item cannot be inside one of its own children');
+      if (++depth > collection.nested.maxDepth) fail(`Items can be at most ${collection.nested.maxDepth} levels deep`);
+    }
+  }
+  return [...parents];
+}
+
+/**
+ * Nests items by an arrangement: [[id, parent], ...] in order. Items the arrangement does not mention go at the end
+ * of the top level, oldest first. An item inside one that is not shown is not shown either.
+ */
+export function nestItems(items, arrangement = []) {
+  const byId = new Map(items.map((it) => [it.id, it]));
+  const place = new Map(arrangement.map(([id, parent], i) => [id, { parent, i }]));
+  const shown = new Map();
+  const visible = (id, seen = new Set()) => {
+    if (shown.has(id)) return shown.get(id);
+    if (!byId.has(id) || seen.has(id)) return false; // missing, or a loop in an old arrangement
+    seen.add(id);
+    const parent = place.get(id)?.parent ?? null;
+    const ok = parent === null || visible(parent, seen);
+    shown.set(id, ok);
+    return ok;
+  };
+  const nodes = new Map(items.filter((it) => visible(it.id)).map((it) => [it.id, { ...it, children: [] }]));
+  const roots = [];
+  const order = (a, b) =>
+    (place.get(a.id)?.i ?? Infinity) - (place.get(b.id)?.i ?? Infinity) || a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1);
+  for (const node of [...nodes.values()].sort(order)) {
+    const parent = place.get(node.id)?.parent ?? null;
+    (parent === null ? roots : nodes.get(parent).children).push(node);
+  }
+  return roots;
 }

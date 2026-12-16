@@ -81,8 +81,8 @@
   <div class="wrap two">
     <div>
       <div class="section-head">
-        <h2>Coming up</h2>
-        <a href="/events">All events</a>
+        <Text key="home.events.title" as="h2" fallback="Coming up" />
+        <Link key="home.events.link" href="/events" text="All events" />
       </div>
       <div>
         {#each data.events as event (event.id)}
@@ -106,8 +106,8 @@
 <section class="section tint">
   <div class="wrap">
     <div class="section-head">
-      <h2>News from the yard</h2>
-      <a href="/news">All news</a>
+      <Text key="home.news.title" as="h2" fallback="News from the yard" />
+      <Link key="home.news.link" href="/news" text="All news" />
     </div>
     <div class="grid">
       {#each data.news as post (post.id)}

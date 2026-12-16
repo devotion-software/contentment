@@ -1,7 +1,9 @@
-// Fills an empty site with made-up animals, appeals, news and events, published, so the example looks alive.
+// Fills the empty collections of a site with made-up animals, appeals, news, events and a menu, published, so the example
+// looks alive.
 //   npm run seed
 // It goes through Contentment's own HTTP API in this process (no server needed), as a one-off "seed script" publisher
-// given by the `auth` option: there is no other way to write content, by design. It stops if anything is there already.
+// given by the `auth` option: there is no other way to write content, by design. Collections that already have items are
+// left as they are.
 import { createCMS } from 'contentment';
 import config from '../contentment.config.js';
 
@@ -27,6 +29,39 @@ async function api(method, path, body, csrf) {
 
 /** YYYY-MM-DD, `days` from today. */
 const day = (days) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+
+// The menu: each entry's `children` become a drop-down under it.
+const menu = [
+  {
+    label: 'Adopt',
+    href: '/adopt',
+    children: [
+      { label: 'Dogs', href: '/adopt?species=dog' },
+      { label: 'Cats', href: '/adopt?species=cat' },
+      { label: 'Rabbits', href: '/adopt?species=rabbit' },
+      { label: 'All animals', href: '/adopt' },
+    ],
+  },
+  { label: 'Appeals', href: '/appeals' },
+  {
+    label: 'What’s on',
+    href: '/events',
+    children: [
+      { label: 'Events', href: '/events' },
+      { label: 'News', href: '/news' },
+    ],
+  },
+  {
+    label: 'Get involved',
+    href: '/get-involved',
+    children: [
+      { label: 'Volunteer', href: '/get-involved#volunteer' },
+      { label: 'Foster', href: '/get-involved#foster' },
+      { label: 'Fundraise', href: '/get-involved#fundraise' },
+    ],
+  },
+  { label: 'About us', href: '/about' },
+];
 
 const content = {
   animals: [
@@ -233,20 +268,34 @@ const content = {
   ],
 };
 
+const add = async (name, value, csrf) => {
+  const created = await api('POST', `/collections/${name}/items`, { value }, csrf);
+  await api('POST', `/collections/${name}/items/${created.id}/publish`, { rev: created.rev }, csrf);
+  return created.id;
+};
+// Only collections that are still empty are filled, so running it again (after an update adds the menu) is safe.
+
 try {
-  for (const name of Object.keys(content)) {
-    if ((await cms.find(name, { limit: 1 }, { draft: true })).total > 0) {
-      console.log(`"${name}" already has items: nothing seeded. Seed only into an empty site.`);
-      process.exit(0);
-    }
-  }
   const { csrf } = await api('GET', '/me');
   for (const [name, items] of Object.entries(content)) {
-    for (const value of items) {
-      const created = await api('POST', `/collections/${name}/items`, { value }, csrf);
-      await api('POST', `/collections/${name}/items/${created.id}/publish`, { rev: created.rev }, csrf);
+    if ((await cms.find(name, { limit: 1 }, { draft: true })).total > 0) {
+      console.log(`"${name}" already has items: left as it is.`);
+      continue;
     }
+    for (const value of items) await add(name, value, csrf);
     console.log(`Published ${items.length} ${name}`);
+  }
+  if ((await api('GET', '/collections/menu/tree')).items.length) console.log('"menu" already has items: left as it is.');
+  else {
+    const nodes = [];
+    for (const { label, href, children = [] } of menu) {
+      const id = await add('menu', { label, link: { href, text: '' } }, csrf);
+      nodes.push({ id, parent: null });
+      for (const kid of children)
+        nodes.push({ id: await add('menu', { label: kid.label, link: { href: kid.href, text: '' } }, csrf), parent: id });
+    }
+    await api('PUT', '/collections/menu/tree', { nodes, rev: 0 }, csrf);
+    console.log(`Published the menu (${nodes.length} entries)`);
   }
   console.log('Done. Start the site with: npm run dev');
 } finally {

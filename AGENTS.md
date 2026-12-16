@@ -65,6 +65,7 @@ run before your routes. Do not hide or show pages unless asked.
 Admins change the site name, dashboard colour and logo, favicon, robots.txt and search-engine listing on the Settings screen
 (`GET/PUT /api/settings`, admin sessions only, never tokens): do not change them unless asked, and keep security settings in code.
 Reserved field names: `id slug createdAt publishedAt`. Names: collection `[a-z][a-z0-9_-]*`, field `[a-z]\w*`.
+`nested: true` (or `{ maxDepth }`) lets items sit inside each other (menus): read with `cms.tree(name)`; publishers arrange them in the dashboard (Arrange). Do not arrange items unless asked.
 Changing fields later is safe: the index rebuilds itself. Removing a field does not delete stored data.
 Query on the server with `await cms.find(name, { where, search, sort, limit, offset })` and `cms.findBySlug(name, slug)`.
 

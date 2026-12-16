@@ -368,6 +368,8 @@ export function createCMS({
     isHidden: ctx.isHidden,
     find: ctx.find,
     findBySlug: ctx.findBySlug,
+    /** A nested collection's published items as a tree: [{ ...item, children }]. */
+    tree: (name, options, mode) => ctx.tree(name, options, mode),
     reindex: ctx.reindexAll,
     renderPage: ctx.renderPage,
     metadata: ctx.metadata,

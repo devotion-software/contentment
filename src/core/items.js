@@ -14,6 +14,8 @@ import {
   relationIds,
   fieldsOut,
   richPaths,
+  checkTree,
+  nestItems,
 } from '../collections.js';
 import { HttpError, RANK, PAGE, liveOf, exists, itemPath, json, readJson, forTokens, COLLECTION_SCOPE } from './shared.js';
 import { ownerOf, draftsOf, personal, checkOwnRev, checkSeenRev, setOwnDraft, describeFor, visibleTo, previewValue } from './drafts.js';
@@ -211,6 +213,7 @@ export function setupItems(ctx) {
           titleField: c.titleField,
           fields: fieldsOut(c.fields),
           url: c.seo?.url ?? c.previewUrl,
+          nested: !!c.nested,
           ...(c.name === 'site-pages' && ctx.pagesOption && { served: true }),
         })),
     ),
@@ -367,5 +370,68 @@ export function setupItems(ctx) {
     return withRich(json(item), name);
   });
 
-  return { collectionFor, reindex, reindexAll, search, find, findBySlug, itemDoc, richSets };
+  // ---- Nested collections: one arrangement per collection (what sits inside what, in order) ----------------------
+  const treePath = (c) => `trees/${c.name}.json`;
+  const nestedFor = (name) => {
+    const c = collectionFor(name);
+    if (!c.nested) throw new HttpError(400, `${c.label} is not a nested collection`);
+    return c;
+  };
+  /** Published items as a tree: [{ ...item, children: [...] }]. tree('menu', { expand }, { draft }). */
+  async function tree(name, options = {}, { draft = false } = {}) {
+    const c = nestedFor(name);
+    const age = draft ? 0 : publicAge;
+    const rows = await records.list(`items/${c.name}/`, age);
+    const items = await expandItems(c, rows.map((r) => publicItem(r, draft)).filter(Boolean), options.expand, draft);
+    return nestItems(items, (await records.read(treePath(c), age))?.nodes);
+  }
+
+  // For the dashboard: every item (published or not) with its title, and the arrangement.
+  route('GET', '/collections/([a-z][a-z0-9_-]*)/tree', forTokens('editor', COLLECTION_SCOPE), async ({ user, params: [name] }) => {
+    const c = nestedFor(name);
+    const saved = await records.read(treePath(c));
+    const rows = (await records.list(`items/${c.name}/`)).filter(exists);
+    const me = ownerOf(user);
+    const items = rows.map((row) => {
+      const live = liveOf(row);
+      const mine = draftsOf(row)[me]?.value;
+      const title = String((live?.value ?? mine)?.[c.titleField] ?? '') || row.slug;
+      return { id: row.id, title, live: !!live, createdAt: row.createdAt };
+    });
+    return json({ nodes: saved?.nodes ?? [], rev: saved?.rev ?? 0, maxDepth: c.nested.maxDepth, items });
+  });
+
+  // Arranging is a publishing act: it changes the live site at once, like redirects.
+  route(
+    'PUT',
+    '/collections/([a-z][a-z0-9_-]*)/tree',
+    forTokens('publisher', COLLECTION_SCOPE),
+    async ({ req, user, ip, params: [name] }) => {
+      const c = nestedFor(name);
+      const { nodes, rev } = await readJson(req);
+      const existing = new Set((await records.list(`items/${c.name}/`)).filter(exists).map((r) => r.id));
+      const checked = checkTree(c, nodes, existing);
+      const saved = await records.update(treePath(c), (row) => {
+        if ((row?.rev ?? 0) !== rev) throw new HttpError(409, 'Someone else changed this arrangement. Reload to see it.');
+        return { nodes: checked, rev: (row?.rev ?? 0) + 1, at: Date.now(), by: user.email };
+      });
+      await ctx.audit(user, ip, 'Arranged', [c.name]);
+      return json({ nodes: saved.nodes, rev: saved.rev });
+    },
+  );
+
+  route('GET', '/trees/([a-z][a-z0-9_-]*)', null, async ({ url, params: [name] }) =>
+    withRich(
+      json(
+        await tree(
+          name,
+          { expand: url.searchParams.get('expand') ?? undefined },
+          { draft: await ctx.previewOk(url.searchParams.get('preview')) },
+        ),
+      ),
+      name,
+    ),
+  );
+
+  return { collectionFor, reindex, reindexAll, search, find, findBySlug, itemDoc, richSets, tree };
 }

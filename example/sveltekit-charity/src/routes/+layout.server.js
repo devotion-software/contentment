@@ -4,6 +4,8 @@ import { cms } from '#lib/server/cms.js';
 export async function load({ cookies }) {
   return {
     content: await cms.getContent(),
+    // The main menu, as publishers arranged it on the dashboard (Menu → Arrange). Empty until it is filled in.
+    menu: await cms.tree('menu'),
     // Contentment sets this hint cookie for signed-in editors (built-in logins).
     editor: cookies.get('contentment_editor') === '1',
   };

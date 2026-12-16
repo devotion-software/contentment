@@ -45,10 +45,10 @@
     </div>
     {#if data.adopted.length}
       <div>
-        <h2>Recently found homes</h2>
+        <Text key="adopt.adopted.title" as="h2" fallback="Recently found homes" />
         <ul class="adopted">
           {#each data.adopted as a (a.id)}
-            <li><a href="/adopt/{a.slug}">{a.name}</a> <span class="meta">{a.breed || a.species}</span></li>
+            <li data-cms-of="animals" data-cms-id={a.id}><a href="/adopt/{a.slug}">{a.name}</a> <span class="meta">{a.breed || a.species}</span></li>
           {/each}
         </ul>
       </div>

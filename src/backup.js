@@ -61,6 +61,7 @@ export async function* exportLines({ storage, collections, users, version, sha25
   yield* dump(await keysOf('redirects/'));
   yield* dump(await keysOf('hidden/'));
   yield* dump(await keysOf('settings/'));
+  yield* dump(await keysOf('trees/'));
   yield* dump(await keysOf('entries/'));
   for (const [, row] of seen.slice()) if (row.key) yield* historyOf(row.key)();
   for (const name of collections) {
@@ -201,6 +202,21 @@ export function checkLine(o, deps, state) {
       need(key === 'settings/site.json', 'bad settings');
       out = cleaned(() => deps.cleanSettings(row));
       break;
+    case 'trees': {
+      // A nested collection's arrangement: [[id, parent or null], ...]. Items it names that are gone are skipped when shown.
+      const name = (second ?? '').replace(/\.json$/, '');
+      need(deps.collections.has(name), 'arrangement of an unknown collection');
+      const pairs = row.nodes;
+      need(
+        Array.isArray(pairs) &&
+          pairs.length <= 5000 &&
+          pairs.every((p) => Array.isArray(p) && p.length === 2 && ID.test(p[0] ?? '') && (p[1] === null || ID.test(p[1] ?? ''))),
+        'bad arrangement',
+      );
+      need(Number.isInteger(row.rev) && row.rev >= 0, 'bad arrangement');
+      out = { nodes: pairs, rev: row.rev, at: Number(row.at) || 0, by: String(row.by ?? '').slice(0, 200) };
+      break;
+    }
     case 'meta':
       need(
         ID.test(row.id ?? '') && `${row.id}.json` === second && typeof row.file === 'string' && row.file.startsWith(`${row.id}.`),

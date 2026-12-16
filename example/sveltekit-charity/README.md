@@ -4,6 +4,8 @@ A small website for a made-up animal rescue charity, built with SvelteKit 3 and 
 
 - **Click-to-edit pages.** Headlines, text, pictures and links on every page, plus the footer.
 - **Four collections**, filled in from the dashboard: animals for adoption, appeals (with a fundraising bar), news and events.
+- **A menu with drop-downs** from a nested collection: publishers reorder it, and put entries inside others, on the
+  dashboard's Menu → Arrange view. The layout reads it with `cms.tree('menu')`.
 - **Server rendered.** Visitors and search engines get the published content, `<title>`, description, canonical address,
   social cards and structured data in the first response. Works with JavaScript turned off.
 - **Sitemap, robots.txt and redirects** from Contentment. Draft previews of items from the dashboard.
@@ -12,13 +14,13 @@ A small website for a made-up animal rescue charity, built with SvelteKit 3 and 
 
 ```bash
 npm install
-npm run seed      # publishes some made-up animals, appeals, news and events (only into an empty site)
+npm run seed      # publishes made-up animals, appeals, news, events and a menu (only into empty collections)
 CMS_PASSWORD='choose-one' npx contentment create-user you@example.com admin --config contentment.config.js
 npm run dev
 ```
 
 Open http://localhost:5173 for the site and http://localhost:5173/cms/admin to sign in. Back on the site, the
-**Edit page** bar appears at the bottom.
+editing bar (**View / Edit**) appears at the bottom.
 
 This example uses Contentment from this repository (`"contentment": "file:../.."`). In your own project, use
 `npm install contentment`.

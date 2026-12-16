@@ -139,6 +139,11 @@ export interface CollectionConfig {
   sort?: string;
   /** Address of an item's page, for previews from the dashboard, e.g. '/blog/{slug}'. */
   previewUrl?: string;
+  /**
+   * Items can sit inside other items (menus with drop-downs, a handbook's chapters). Publishers arrange them on the
+   * dashboard's Arrange view; read them with cms.tree(). maxDepth: 1 to 32 levels, default 32.
+   */
+  nested?: boolean | { maxDepth?: number };
   seo?: {
     /** Item page address, with {slug} once, e.g. '/blog/{slug}'. Puts items in the sitemap. */
     url: string;
@@ -426,6 +431,12 @@ export interface CMS {
     options?: Pick<FindOptions, 'expand'>,
     mode?: { draft?: false | { by: string } },
   ): Promise<T | null>;
+  /** A nested collection's published items as a tree, in the order publishers arranged them. */
+  tree<T = Item>(
+    collection: string,
+    options?: Pick<FindOptions, 'expand'>,
+    mode?: { draft?: false | { by: string } },
+  ): Promise<Array<T & { children: Array<T & { children: unknown[] }> }>>;
   /** Rebuilds the database search index (databases only; it also rebuilds itself when fields change). */
   reindex(): Promise<void>;
   /** Fills data-cms markup and the SEO head tags. Use `status` as the response code. */

@@ -238,6 +238,22 @@ const post = await cms.findBySlug('posts', 'hot-cross-buns');
 The browser can use `/cms/api/public/posts?where.category=news&sort=-date&limit=10` and
 `/cms/api/public/posts/<slug>`. Only published items are returned, and **all of them are public**.
 
+### Nested collections: menus, chapters, categories
+
+`nested: true` lets items sit inside other items, as deep as you like (`nested: { maxDepth: 2 }` limits it):
+
+```js
+collections: {
+  menu: { nested: { maxDepth: 3 }, fields: { label: { type: 'text', required: true }, link: 'link' } },
+}
+const menu = await cms.tree('menu'); // [{ id, label, link, ..., children: [{ ..., children: [] }] }]
+```
+
+Publishers arrange the items on the collection's **Arrange** view in the dashboard: drag to reorder, drop on the right half
+of an item to put it inside, or use the arrow buttons. Saving changes the site at once (it is not a draft). Items the
+arrangement does not mention yet go at the end of the top level; an item inside one that is not published is hidden with it.
+The browser can read `/cms/api/trees/menu`. `find()` still lists every item, ignoring the arrangement.
+
 Filtering (exact match) and sorting work on `text`, `number`, `boolean`, `date` and `select` fields,
 plus `createdAt` and `publishedAt`. Search looks in `text`, `rich` and `select` fields. Text is compared
 ignoring case, and only its first 191 characters for filtering and sorting.

@@ -176,3 +176,71 @@ test('a blank filter on a number field is refused instead of matching 0', async 
   for (const blank of ['', '  ']) assert.throws(() => parseQuery(c, { where: { price: blank } }), /must be a number/);
   assert.equal(parseQuery(c, { where: { price: '0' } }).where[0].n, 0);
 });
+
+test('nested collections: an arrangement publishers save, shown as a tree', async (t) => {
+  const MENU = { menu: { nested: { maxDepth: 3 }, fields: { label: { type: 'text', required: true }, link: 'link' } } };
+  const { cms, call, as } = await setup(t, MENU);
+  const path = '/collections/menu/items';
+  const add = async (label, publish = true) => {
+    const made = (await call(path, 'POST', { value: { label } })).data;
+    if (publish) await call(`${path}/${made.id}/publish`, 'POST', { rev: made.rev });
+    return made.id;
+  };
+  const [about, team, history, people, hidden, secret, contact] = [
+    await add('About'),
+    await add('Team'),
+    await add('History'),
+    await add('People'),
+    await add('Hidden', false),
+    await add('Secret'),
+    await add('Contact'),
+  ];
+  const labels = (nodes) => nodes.map((n) => (n.children.length ? [n.label, labels(n.children)] : n.label));
+
+  // With no arrangement, everything published is at the top level, oldest first.
+  assert.deepEqual(labels(await cms.tree('menu')), ['About', 'Team', 'History', 'People', 'Secret', 'Contact']);
+  const tree = await call('/collections/menu/tree');
+  assert.equal(tree.data.items.length, 7);
+  assert.equal(tree.data.maxDepth, 3);
+
+  const save = (nodes, rev) => call('/collections/menu/tree', 'PUT', { nodes, rev });
+  const good = [
+    { id: contact, parent: null },
+    { id: about, parent: null },
+    { id: team, parent: about },
+    { id: people, parent: team },
+    { id: history, parent: about },
+    { id: hidden, parent: null },
+    { id: secret, parent: hidden },
+  ];
+  // Editors cannot arrange; publishers can.
+  as('editor');
+  assert.equal((await save(good, 0)).status, 403);
+  as('publisher');
+  const saved = await save(good, 0);
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  assert.equal(saved.data.rev, 1);
+  // An item inside an unpublished one is hidden with it.
+  assert.deepEqual(labels(await cms.tree('menu')), ['Contact', ['About', [['Team', ['People']], 'History']]]);
+  const pub = await cms.handle(new Request(`${ORIGIN}/cms/api/trees/menu`));
+  assert.deepEqual(labels(await pub.json()), ['Contact', ['About', [['Team', ['People']], 'History']]]);
+
+  // Refused: an old rev, loops, too deep, unknown items, a parent not in the list, a collection that is not nested.
+  assert.equal((await save(good, 0)).status, 409);
+  const loop = [
+    { id: about, parent: team },
+    { id: team, parent: about },
+  ];
+  assert.match((await save(loop, 1)).data.error, /own children/);
+  const deep = [
+    { id: about, parent: null },
+    { id: team, parent: about },
+    { id: people, parent: team },
+    { id: history, parent: people },
+  ];
+  assert.match((await save(deep, 1)).data.error, /at most 3 levels/);
+  assert.equal((await save([{ id: 'a'.repeat(24), parent: null }], 1)).status, 400);
+  assert.equal((await save([{ id: about, parent: team }], 1)).status, 400);
+  assert.equal((await save([{ id: about, parent: about }], 1)).status, 400);
+  await assert.rejects(cms.tree('products'), /not a nested collection|No such collection/);
+});
