@@ -35,6 +35,7 @@
   },
   "license": "MIT",
   "dependencies": {
+    "@simplewebauthn/server": "^14.2.1",
     "aws4fetch": "^1.0.20",
     "dom-serializer": "^3.2.0",
     "domutils": "^4.1.2",
@@ -74,6 +75,7 @@
     "eslint": "^10.17.0",
     "globals": "^17.15.0",
     "mariadb": "^3.5.5",
+    "nodemailer": "^10.6.7",
     "pg": "^8.23.1",
     "prettier": "^3.10.3",
     "sharp": "^0.35.6",
@@ -82,7 +84,8 @@
   "peerDependencies": {
     "mariadb": "^3",
     "pg": "^8",
-    "sharp": "^0.34 || ^0.35"
+    "sharp": "^0.34 || ^0.35",
+    "nodemailer": "^6 || ^7 || ^8 || ^9 || ^10"
   },
   "peerDependenciesMeta": {
     "mariadb": {
@@ -92,6 +95,9 @@
       "optional": true
     },
     "sharp": {
+      "optional": true
+    },
+    "nodemailer": {
       "optional": true
     }
   }

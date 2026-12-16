@@ -587,13 +587,31 @@ the person signs in, sees which app is asking, chooses **Read only / Edit / Edit
 `data-cms`, lists without a `<template>`, and unknown collections, fields, filters and sorts (with `--config`).
 All commands exit with code 1 when they find a problem.
 
-## Two-step sign-in and password reset (built-in logins)
+## Signing in: passkeys, email codes, two-step sign-in and password reset (built-in logins)
 
 **Two-step sign-in:** each person turns it on under **Account → Two-step sign-in**: scan a QR code with any
 authenticator app (Google Authenticator, 1Password, Authy…), confirm one code, and save the 10 one-time recovery
 codes. Sign-in then asks for a code after the password. A code works once, wrong guesses are limited (5 per 15
 minutes), and tokens cannot touch these settings. Lost phone? An admin can press **Reset two-step** on the Users
 tab, or run `contentment reset-2fa <email>`. The secret is stored in the user's record, so keep storage private.
+
+**Ways in:** built-in logins offer a password and passkeys by default. `signIn` chooses:
+
+```js
+createCMS({ signIn: { methods: ['password', 'email', 'passkey'] } });
+```
+
+- `password`: email and password (with the rules below).
+- `email`: a 6-digit code sent by email. It works once, for 10 minutes, with 5 guesses at most; the page answers the same
+  whether or not the address has an account. Needs `mail`. Without `password`, people are added without one and sign in
+  this way.
+- `passkey`: sign in with a fingerprint, face or device PIN (WebAuthn), with no email or password typed. People add
+  passkeys under **Account → Passkeys** (a recent sign-in, or the password again, is needed to add one). Passkeys are tied
+  to your site's address (`origin`), must check the person (not only the device), and skip the two-step code. Passkeys
+  cannot be the only way in: people need another way to sign in before they can add one. An admin can **Remove passkeys**
+  on the People screen, or run `contentment reset-passkeys <email>`.
+
+Two-step codes (below) still apply after a password or an email code. Single sign-on rules (`onlySso`) apply to every way.
 
 **Password rules:** new passwords need 12 or more characters unless you say otherwise. `passwords` sets the rules:
 
@@ -604,16 +622,18 @@ createCMS({ passwords: { minLength: 10, uppercase: true, numbers: true } }); // 
 `minLength` goes from 8 to 128. Existing passwords keep working; the rules apply when one is set or changed, and the
 dashboard says what is needed beside each new-password box.
 
-**Password reset by email:** Contentment does not send mail itself. Give it a function:
+**Email (sign-in codes and password reset):** give `mail` one of these, and `origin` (used in links):
 
 ```js
-import nodemailer from 'nodemailer';
-const transport = nodemailer.createTransport(process.env.SMTP_URL);
-createCMS({
-  origin: 'https://example.com',        // required: used in the link
-  mail: { send: ({ to, subject, text }) => transport.sendMail({ from: 'cms@example.com', to, subject, text }) },
-});
+import { mailFromEnv } from 'contentment';
+createCMS({ origin: 'https://example.com', mail: { from: 'Site <cms@example.com>', resend: { apiKey: process.env.RESEND_API_KEY } } });
+createCMS({ origin: 'https://example.com', mail: { from: 'cms@example.com', smtp: process.env.SMTP_URL } }); // npm install nodemailer
+createCMS({ origin: 'https://example.com', mail: { from: 'cms@example.com', smtp: { host, port: 587, secure: false, user, pass } } });
+createCMS({ origin: 'https://example.com', mail: { send: ({ to, subject, text }) => myProvider.send({ to, subject, text }) } });
+createCMS({ origin: 'https://example.com', mail: mailFromEnv() }); // CONTENTMENT_MAIL_FROM + _RESEND_API_KEY or _SMTP_URL
 ```
+
+SMTP on port 587 must upgrade to an encrypted connection (`requireTLS`). Keep keys and passwords in environment variables.
 
 The sign-in page then shows **Forgot password?**. The link works once, for an hour, and signing out everywhere
 follows. The page answers the same whether or not the address has an account. Without `mail`, an admin sets
@@ -725,7 +745,7 @@ The API: `PATCH /api/media/<id>` (`name`, `alt`, `path`), `PUT /api/media/<id>/f
 `storage`, `cacheMs` (how stale visitors' content may be: 5000 on S3, 0 on files), `basePath` (`/cms`),
 `branding` (`{ name, logo, color, message }` for the sign-in screen and dashboard: `logo` is an https:// address or a path on your site, `color` a hex colour dark enough for white text, the default accent colour that each person can change for themselves under **Account**, `message` a line under the sign-in heading; `name` defaults to `seo.siteName`),
 `adminPath` (the dashboard's address, default `/cms/admin`: for example `/editor`; the old address then answers 404), `origin`, `secureCookies` (`true`),
-`maxUploadBytes` (10 MB), `uploadTypes` (see above), `passwords` (rules for new passwords, see below), `trustProxy` (proxies in front of the site, for visitor addresses), `auth`, `richText` (`{ embeds: true }` lets editors add YouTube and Vimeo videos),
+`maxUploadBytes` (10 MB), `uploadTypes` (see above), `passwords` (rules for new passwords, see below), `signIn` (ways in: password, email codes, passkeys, see below), `trustProxy` (proxies in front of the site, for visitor addresses), `auth`, `richText` (`{ embeds: true }` lets editors add YouTube and Vimeo videos),
 `images` (`false` turns picture handling off), `languages` (`['en', 'fr']`), `webhooks`, `onPublish`, `audit`, `sso`,
 `mcp` (`true` offers the hosted MCP address), `cache` (a shared cache for several instances).
 

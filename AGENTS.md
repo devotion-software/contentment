@@ -110,7 +110,8 @@ signed-in publisher, or the dashboard; there is no unauthenticated write path by
 
 ## Account security
 
-2FA (TOTP) is per user in the dashboard. Password reset needs `mail` and `origin`. `contentment reset-password|reset-2fa <email>` recover locked-out accounts. Never log or print tokens, secrets or reset links.
+2FA (TOTP) is per user in the dashboard. Password reset and email sign-in codes need `mail` and `origin`. `contentment reset-password|reset-2fa|reset-passkeys <email>` recover locked-out accounts. Never log or print tokens, secrets, sign-in codes or reset links.
+Ways in are set in code: `signIn: { methods: ['password', 'email', 'passkey'] }` (default password and passkey; passkeys cannot be the only one). Password rules: `passwords: { minLength, uppercase, lowercase, numbers, symbols }` (minLength 8 to 128). Mail: `{ send }`, `{ from, resend: { apiKey } }` or `{ from, smtp }` (install `nodemailer`); keep keys in environment variables (`mailFromEnv()`). Do not loosen these unless asked.
 
 ## Known gaps (do not promise these to users)
 

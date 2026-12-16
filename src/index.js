@@ -3,6 +3,7 @@ import { createCMS } from './core.js';
 
 export { createCMS };
 export { storageFromEnv } from './storage.js';
+export { mailFromEnv } from './mail.js';
 export { sectionsHtml } from './sections.js';
 
 /**

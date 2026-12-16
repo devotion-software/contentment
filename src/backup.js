@@ -39,7 +39,7 @@ export async function* exportLines({ storage, collections, users, version, sha25
       if (!body) continue;
       let row = JSON.parse(body.toString('utf8'));
       if (key.startsWith('users/')) {
-        const { totp: _, pending: __, ...rest } = row;
+        const { totp: _, pending: __, pendingPasskey: ___, ...rest } = row;
         row = rest;
       }
       count++;

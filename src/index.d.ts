@@ -254,10 +254,16 @@ export interface AuthOption {
   logoutUrl?: string;
 }
 
-export interface MailOption {
-  /** Sends password reset emails. Needs the origin option too. */
-  send(message: { to: string; subject: string; text: string }): unknown;
-}
+/**
+ * Sends sign-in codes and password reset emails. Needs the origin option too. One of: your own send function,
+ * Resend's API, or any SMTP server (install nodemailer). Keep keys and passwords in environment variables.
+ */
+export type MailOption =
+  | { send(message: { to: string; subject: string; text: string }): unknown }
+  | { from: string; resend: { apiKey: string } }
+  | { from: string; smtp: string | { host: string; port?: number; secure?: boolean; user?: string; pass?: string } };
+/** The mail option from CONTENTMENT_MAIL_FROM with CONTENTMENT_RESEND_API_KEY or CONTENTMENT_SMTP_URL. */
+export function mailFromEnv(env?: Record<string, string | undefined>): MailOption | undefined;
 
 export type HookEventName = 'published' | 'unpublished' | 'deleted' | 'review_requested' | 'changes_requested';
 
@@ -333,6 +339,11 @@ export interface CMSOptions {
   /** Let your own site sign people in instead of the built-in logins. */
   auth?: AuthOption;
   mail?: MailOption;
+  /**
+   * Ways in for built-in logins. Default: password and passkey (password alone without origin). email sends a
+   * one-time code (needs mail); passkey needs origin. Passkeys cannot be the only way in.
+   */
+  signIn?: { methods?: Array<'password' | 'email' | 'passkey'> };
   collections?: Record<string, CollectionConfig>;
   seo?: SeoConfig;
   /** embeds: let editors add YouTube and Vimeo videos. */
@@ -430,6 +441,10 @@ export interface CMS {
   createUser(email: string, password: string, role?: Role): Promise<string>;
   setPassword(email: string, password: string): Promise<void>;
   resetTotp(email: string): Promise<void>;
+  resetPasskeys(email: string): Promise<number>;
+  /** What new passwords need, in words (the passwords option). */
+  passwordHint: string;
+  signInMethods: Array<'password' | 'email' | 'passkey'>;
   /** Checks storage can be reached and supports conditional writes. Throws if not. */
   checkStorage(): Promise<void>;
   /** Every entry, drafts included. */

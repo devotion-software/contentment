@@ -33,12 +33,13 @@ export const versionId = (at) => `${at.toString(36).padStart(10, '0')}-${randomB
 /** srcset for one of our own uploaded pictures, or undefined for anything else. */
 export const srcsetFor = (widths) => (src) =>
   widths.length && /\/media\/[\w-]+\.(png|jpg|webp)$/.test(src ?? '') ? widths.map((w) => `${src}?w=${w} ${w}w`).join(', ') : undefined;
-export const publicUser = ({ id, email, role, disabled, totp, scope, sso }) => ({
+export const publicUser = ({ id, email, role, disabled, totp, scope, sso, passkeys }) => ({
   id,
   email,
   role,
   disabled,
   totp: !!totp,
+  passkeys: passkeys?.length ?? 0,
   scope,
   sso: !!sso,
 });

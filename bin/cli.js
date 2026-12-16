@@ -4,6 +4,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { resolve, join, extname } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { randomBytes } from 'node:crypto';
 import { createCMS, storageFromEnv } from '../src/index.js';
 import { defineCollections, fieldsOut } from '../src/collections.js';
 import { scanHtml } from '../src/scan.js';
@@ -18,6 +19,7 @@ const USAGE = `Usage: contentment <command> [options]
   create-user <email> [role]     add a built-in login: admin | publisher | editor
   reset-password <email>         set a new password (signs them out everywhere)
   reset-2fa <email>              turn off two-step sign-in for someone who lost their device
+  reset-passkeys <email>         remove someone's passkeys (lost devices); they sign in another way
   export <file|->                write everything (content, uploads, history, accounts) to one file
                                  --without-users leaves out accounts and API tokens
   import <file>                  restore an export into an EMPTY store (--force merges over existing data)
@@ -36,6 +38,8 @@ Storage environment (default: files in ./cms-data):
                             _DB_USER, _DB_PASSWORD, _DB_NAME. Optional _DB_TABLE
   CONTENTMENT_STORAGE=sqlite  CONTENTMENT_DB_FILE
   CONTENTMENT_MEDIA=file | s3   keep uploads outside the database
+Mail environment (read by mailFromEnv() in your server code):
+  CONTENTMENT_MAIL_FROM with CONTENTMENT_RESEND_API_KEY or CONTENTMENT_SMTP_URL
 CMS_PASSWORD sets the password for create-user; otherwise you are asked.
 Exit code 1 means a problem was found. Output never includes secrets.`;
 
@@ -98,10 +102,20 @@ async function htmlFiles(paths) {
 }
 
 if (
-  !['scan', 'describe', 'doctor', 'list', 'check-storage', 'create-user', 'reset-password', 'reset-2fa', 'export', 'import'].includes(
-    command,
-  ) ||
-  (['create-user', 'reset-password', 'reset-2fa', 'export', 'import'].includes(command) && !rest[0])
+  ![
+    'scan',
+    'describe',
+    'doctor',
+    'list',
+    'check-storage',
+    'create-user',
+    'reset-password',
+    'reset-2fa',
+    'reset-passkeys',
+    'export',
+    'import',
+  ].includes(command) ||
+  (['create-user', 'reset-password', 'reset-2fa', 'reset-passkeys', 'export', 'import'].includes(command) && !rest[0])
 ) {
   console.log(USAGE);
   process.exit(command ? 1 : 0);
@@ -218,12 +232,18 @@ try {
         for (const c of report.checks) console.log(`${c.ok ? 'ok  ' : 'FAIL'} ${c.name}${c.detail ? ': ' + c.detail : ''}`);
       }
       process.exitCode = report.ok ? 0 : 1;
+    } else if (command === 'reset-passkeys') {
+      const n = await cms.resetPasskeys(rest[0]);
+      console.log(`Removed ${n} passkey${n === 1 ? '' : 's'} from ${rest[0]}`);
     } else if (command === 'reset-2fa') {
       // No password needed: this only removes the second step, so the person can set it up again.
       await cms.resetTotp(rest[0]);
       console.log(`Two-step sign-in turned off for ${rest[0]}`);
     } else if (command === 'create-user' || command === 'reset-password') {
       let password = process.env.CMS_PASSWORD;
+      // With password sign-in off, new accounts get a random password nobody knows; they sign in with an email code.
+      if (!password && command === 'create-user' && !cms.signInMethods.includes('password'))
+        password = randomBytes(24).toString('base64url');
       if (!password) {
         const rl = createInterface({ input: process.stdin, output: process.stdout });
         const asking = rl.question(`Password (${cms.passwordHint}, typing is hidden): `);

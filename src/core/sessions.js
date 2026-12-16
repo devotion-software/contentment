@@ -17,6 +17,7 @@ export function setupSessions(ctx) {
     collections,
     auth,
     mail,
+    signIn,
     origin,
     base,
     adminUrl,
@@ -102,7 +103,17 @@ export function setupSessions(ctx) {
     const u = await records.read(userPath(found.userId));
     // Raising a user's epoch ends all of their sessions at once.
     return u && !u.disabled && u.epoch === found.epoch
-      ? { id: u.id, email: u.email, role: u.role, csrf: found.csrf, tokenHash, totp: !!u.totp, scope: u.scope, accent: u.accent }
+      ? {
+          id: u.id,
+          email: u.email,
+          role: u.role,
+          csrf: found.csrf,
+          tokenHash,
+          totp: !!u.totp,
+          scope: u.scope,
+          accent: u.accent,
+          signedInAt: found.expires - SESSION_MS, // adding a passkey needs a recent sign-in
+        }
       : null;
   }
 
@@ -119,6 +130,8 @@ export function setupSessions(ctx) {
     await sweepSessions();
     return json({ ok: true }, 200, cookies(t, SESSION_MS / 1000));
   };
+  /** Whether this person may sign in other than through single sign-on (onlySso keeps everyone but, maybe, admins to it). */
+  const directAllowed = (u) => !ssoConfig?.onlySso || (!ssoConfig.admins && u.role === 'admin');
   const sign = async (text) =>
     createHmac('sha256', await csrfSecret())
       .update(text)
@@ -234,7 +247,8 @@ export function setupSessions(ctx) {
       brand: await ctx.brand(), // name, logo, colour and message for the sign-in screen and dashboard (Settings over code)
       embeds: !!richText?.embeds,
       direct: !!storage.presign,
-      canReset: !!mail,
+      canReset: !!mail && signIn.has('password'),
+      methods: [...signIn], // the ways in: password, email (codes), passkey
       password: ctx.passwordRules && { minLength: ctx.passwordRules.minLength, hint: ctx.passwordRules.hint },
       external: !!auth,
       loginUrl: auth?.loginUrl,
@@ -250,6 +264,7 @@ export function setupSessions(ctx) {
       .toLowerCase()
       .slice(0, 200);
     const password = String(body.password ?? '').slice(0, 200);
+    if (!signIn.has('password')) throw new HttpError(403, 'Password sign-in is off on this site');
     // Counted before the slow hash so parallel guesses cannot slip past.
     await limits.hit(`ip:${ip}`, 50);
     await limits.hit(`pair:${ip}:${email}`, 5);
@@ -260,7 +275,7 @@ export function setupSessions(ctx) {
     const u = await records.read(userPath(s.sha256(email)));
     const ok = await s.verifyPassword(password, u?.hash ?? (await dummyHash));
     if (!ok || !u || u.disabled) throw new HttpError(401, 'Wrong email or password');
-    if (adminsOnly && u.role !== 'admin') throw new HttpError(403, 'Sign in with single sign-on');
+    if (!directAllowed(u)) throw new HttpError(403, 'Sign in with single sign-on');
     await limits.clear(`pair:${ip}:${email}`);
     // The password was right; a short-lived ticket lets the code step follow without it.
     if (u.totp) return json({ needs2fa: true, ticket: await twoStepTicket(u) });
@@ -320,7 +335,8 @@ export function setupSessions(ctx) {
     const { password, code } = await readJson(req);
     await limits.hit(`2fa-off:${user.id}`, 5);
     const row = await records.read(userPath(user.id));
-    if (!(await s.verifyPassword(String(password), row.hash))) throw new HttpError(403, 'Password is wrong');
+    // Without password sign-in, the current code alone is enough (it proves the app is in hand).
+    if (signIn.has('password') && !(await s.verifyPassword(String(password), row.hash))) throw new HttpError(403, 'Password is wrong');
     const given = String(code ?? '')
       .replace(/[\s-]/g, '')
       .toLowerCase();
@@ -332,7 +348,7 @@ export function setupSessions(ctx) {
 
   // Password reset by email. The answer is identical whether or not the address has an account.
   const RESET_MS = 60 * 60 * 1000;
-  if (mail) {
+  if (mail && signIn.has('password')) {
     builtIn('POST', '/password/forgot', null, async ({ req, ip }) => {
       const email = String((await readJson(req)).email ?? '')
         .trim()
@@ -358,6 +374,7 @@ export function setupSessions(ctx) {
   }
   builtIn('POST', '/password/reset', null, async ({ req, ip }) => {
     const { token, password } = await readJson(req);
+    if (!signIn.has('password')) throw new HttpError(403, 'Password sign-in is off on this site');
     await limits.hit(`reset-ip:${ip}`, 20);
     s.checkPassword(password, ctx.passwordRules);
     const path = `resets/${s.sha256(String(token))}.json`;
@@ -381,7 +398,7 @@ export function setupSessions(ctx) {
     swept = Date.now();
     const old = (await storage.list('sessions/')).filter((x) => x.modified < Date.now() - SESSION_MS);
     for (const { key } of old) await records.remove(key);
-    for (const prefix of ['limits/', 'resets/']) {
+    for (const prefix of ['limits/', 'resets/', 'logincodes/', 'challenges/']) {
       for (const { key, modified } of await storage.list(prefix)) if (modified < Date.now() - 2 * RESET_MS) await records.remove(key);
     }
     // Expired tokens (OAuth refreshes make a new access token every hour), tokens whose connection was removed,
@@ -418,6 +435,7 @@ export function setupSessions(ctx) {
 
   builtIn('POST', '/password', 'editor', async ({ req, user }) => {
     const { current, next } = await readJson(req);
+    if (!signIn.has('password')) throw new HttpError(403, 'Password sign-in is off on this site');
     await limits.hit(`pw:${user.id}`, 5);
     if (!(await s.verifyPassword(String(current), (await records.read(userPath(user.id))).hash)))
       throw new HttpError(403, 'Current password is wrong');
@@ -428,5 +446,5 @@ export function setupSessions(ctx) {
     return json({ ok: true });
   });
 
-  return { csrfSecret, bearer, session, externalSession };
+  return { csrfSecret, bearer, session, externalSession, startSession, twoStepTicket, directAllowed };
 }

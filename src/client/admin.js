@@ -225,6 +225,65 @@
   // The site's password rules (the passwords option), for the boxes where a new password is chosen.
   const pwMin = me.password?.minLength ?? 12;
   const pwHint = me.password?.hint ?? '12+ characters';
+  // The ways in this site offers (the signIn option).
+  const methods = new Set(me.methods ?? ['password']);
+
+  // Passkeys (WebAuthn): the server sends options as JSON with base64url bytes; browsers want ArrayBuffers.
+  const fromB64 = (v) => Uint8Array.from(atob(v.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)).buffer;
+  const toB64 = (buf) =>
+    btoa(String.fromCharCode(...new Uint8Array(buf)))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+  const withIds = (list) => (list ?? []).map((c) => ({ ...c, id: fromB64(c.id) }));
+  const passkey = {
+    supported: !!window.PublicKeyCredential && window.isSecureContext,
+    async create(o) {
+      const publicKey = PublicKeyCredential.parseCreationOptionsFromJSON
+        ? PublicKeyCredential.parseCreationOptionsFromJSON(o)
+        : {
+            ...o,
+            challenge: fromB64(o.challenge),
+            user: { ...o.user, id: fromB64(o.user.id) },
+            excludeCredentials: withIds(o.excludeCredentials),
+          };
+      const c = await navigator.credentials.create({ publicKey });
+      if (c.toJSON) return c.toJSON();
+      return {
+        id: c.id,
+        rawId: toB64(c.rawId),
+        type: c.type,
+        authenticatorAttachment: c.authenticatorAttachment,
+        clientExtensionResults: c.getClientExtensionResults(),
+        response: {
+          clientDataJSON: toB64(c.response.clientDataJSON),
+          attestationObject: toB64(c.response.attestationObject),
+          transports: c.response.getTransports?.() ?? [],
+        },
+      };
+    },
+    async get(o, extra = {}) {
+      const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON
+        ? PublicKeyCredential.parseRequestOptionsFromJSON(o)
+        : { ...o, challenge: fromB64(o.challenge), allowCredentials: withIds(o.allowCredentials) };
+      const c = await navigator.credentials.get({ publicKey, ...extra });
+      if (!c) return null;
+      if (c.toJSON) return c.toJSON();
+      return {
+        id: c.id,
+        rawId: toB64(c.rawId),
+        type: c.type,
+        authenticatorAttachment: c.authenticatorAttachment,
+        clientExtensionResults: c.getClientExtensionResults(),
+        response: {
+          clientDataJSON: toB64(c.response.clientDataJSON),
+          authenticatorData: toB64(c.response.authenticatorData),
+          signature: toB64(c.response.signature),
+          userHandle: c.response.userHandle ? toB64(c.response.userHandle) : undefined,
+        },
+      };
+    },
+  };
   setCsrf(me.csrf);
   // branding: the site's own name, logo, accent colour and sign-in message, when the site sets them.
   const brand = me.brand ?? {};
@@ -290,8 +349,44 @@
     return;
   }
   if (!me.user) {
-    const email = input({ type: 'email', autocomplete: 'username', required: true });
+    const usePasskeys = methods.has('passkey') && passkey.supported;
+    const usePassword = methods.has('password');
+    const useCode = methods.has('email');
+    // "webauthn" lets the browser offer saved passkeys right in the email box.
+    const email = input({ type: 'email', autocomplete: usePasskeys ? 'username webauthn' : 'username', required: true });
     const password = input({ type: 'password', autocomplete: 'current-password', required: true });
+    // Passkeys: the browser checks the person (fingerprint, face or device PIN), so no email or password is typed.
+    let quiet = null;
+    const passkeySignIn = async (extra = {}) => {
+      const options = await api('/login/passkey/options', { method: 'POST', body: {} });
+      const response = await passkey.get(options, extra);
+      if (!response) return;
+      await api('/login/passkey', { method: 'POST', body: { response }, busy: 'Signing in' });
+      location.reload();
+    };
+    const passkeyButton = usePasskeys
+      ? button(
+          'Sign in with a passkey',
+          guard(async () => {
+            quiet?.abort();
+            try {
+              await passkeySignIn();
+            } catch (e) {
+              // Closing the browser's own window is not an error worth showing.
+              if (e.name === 'NotAllowedError' || e.name === 'AbortError') return;
+              throw e;
+            }
+          }),
+        )
+      : null;
+    const sendCode = async () => {
+      if (!email.checkValidity()) {
+        email.focus();
+        throw new Error('Type your email address first');
+      }
+      await api('/login/code', { method: 'POST', body: { email: email.value }, busy: 'Sending' });
+      codeStep(email.value);
+    };
     const form = el(
       'form',
       { className: 'card' },
@@ -301,11 +396,42 @@
             el('div', { className: 'or', textContent: 'or' }),
           ]
         : []),
+      ...(passkeyButton ? [passkeyButton, el('div', { className: 'or', textContent: 'or' })] : []),
       field('Email', email),
-      field('Password', password),
-      el('button', { className: 'primary', textContent: 'Sign in' }),
+      usePassword ? field('Password', password) : null,
+      el('button', { className: 'primary', textContent: usePassword ? 'Sign in' : 'Email me a sign-in code' }),
+      usePassword && useCode ? button('Email me a code instead', guard(sendCode)) : null,
       notice,
     );
+    const codeStep = (address) => {
+      const code = input({ autocomplete: 'one-time-code', inputMode: 'numeric', required: true, maxLength: 12, pattern: '[0-9 ]*' });
+      const step = el(
+        'form',
+        { className: 'card' },
+        field('Code', code),
+        el('button', { className: 'primary', textContent: 'Continue' }),
+        notice,
+      );
+      step.onsubmit = guard(async () => {
+        const r = await api('/login/code/check', { method: 'POST', body: { email: address, code: code.value }, busy: 'Checking' });
+        if (!r.needs2fa) return location.reload();
+        twoStep(r.ticket);
+      });
+      const again = el(
+        'div',
+        { className: 'below' },
+        button(
+          'Send a new code',
+          guard(async () => {
+            await api('/login/code', { method: 'POST', body: { email: address } });
+            toast('A new code is on its way.');
+          }),
+        ),
+        button('Use another address', () => location.reload()),
+      );
+      gate('Check your email', `If ${address} has an account, we sent it a 6-digit code. It works for 10 minutes.`, step, again);
+      code.focus();
+    };
     const twoStep = (ticket) => {
       const code = input({ autocomplete: 'one-time-code', inputMode: 'numeric', required: true, maxLength: 40 });
       const second = el(
@@ -323,6 +449,7 @@
       code.focus();
     };
     form.onsubmit = guard(async () => {
+      if (!usePassword) return sendCode();
       const r = await api('/login', { method: 'POST', body: { email: email.value, password: password.value } });
       if (!r.needs2fa) return location.reload();
       twoStep(r.ticket);
@@ -367,6 +494,13 @@
         }[problem] ?? 'Sign-in failed.';
     gate(`Sign in to ${siteName}`, brand.message || 'Edit your site’s content.', form, below);
     email.focus();
+    // Offer saved passkeys in the email box's suggestions, where the browser can.
+    if (usePasskeys && (await PublicKeyCredential.isConditionalMediationAvailable?.())) {
+      quiet = new AbortController();
+      passkeySignIn({ mediation: 'conditional', signal: quiet.signal }).catch((e) => {
+        if (e.name !== 'AbortError' && e.name !== 'NotAllowedError') notice.textContent = e.message;
+      });
+    }
     return;
   }
 
@@ -3327,11 +3461,14 @@
         el('h3', { textContent: 'Add a person' }),
         el('p', { textContent: 'Editors write drafts, publishers also publish, admins also manage people.' }),
         el('div', { className: 'stack two' }, field('Email', email), field('Role', newRole)),
-        field(`Temporary password (${pwHint})`, password),
+        methods.has('password')
+          ? field(`Temporary password (${pwHint})`, password)
+          : el('p', { className: 'muted', textContent: 'They sign in with a code sent to this email address.' }),
         el('button', { className: 'primary', textContent: 'Add person' }),
       );
       form.onsubmit = guard(async () => {
-        await api('/users', { method: 'POST', body: { email: email.value, password: password.value, role: newRole.value } });
+        const body = { email: email.value, role: newRole.value, ...(methods.has('password') && { password: password.value }) };
+        await api('/users', { method: 'POST', body });
         await open('Users');
         toast('Person added.');
       });
@@ -3379,29 +3516,45 @@
                         }),
                       )
                     : null,
-                  button(
-                    'Set password…',
-                    guard(async () => {
-                      const pw = await modal(`New password for ${u.email}`, (done) => {
-                        const p = input({ type: 'password', autocomplete: 'new-password', minLength: pwMin });
-                        return [
-                          field(`Password (${pwHint}). They are signed out everywhere.`, p),
-                          el(
-                            'div',
-                            { className: 'row' },
-                            button('Cancel', () => done(null)),
-                            button('Set', () => done(p.value), 'primary'),
-                          ),
-                        ];
-                      });
-                      if (pw) await patch(u, { password: pw }, 'Password set.');
-                    }),
-                  ),
+                  methods.has('password')
+                    ? button(
+                        'Set password…',
+                        guard(async () => {
+                          const pw = await modal(`New password for ${u.email}`, (done) => {
+                            const p = input({ type: 'password', autocomplete: 'new-password', minLength: pwMin });
+                            return [
+                              field(`Password (${pwHint}). They are signed out everywhere.`, p),
+                              el(
+                                'div',
+                                { className: 'row' },
+                                button('Cancel', () => done(null)),
+                                button('Set', () => done(p.value), 'primary'),
+                              ),
+                            ];
+                          });
+                          if (pw) await patch(u, { password: pw }, 'Password set.');
+                        }),
+                      )
+                    : null,
                   u.totp
                     ? button(
                         'Reset two-step…',
                         guard(async () => {
                           if (await confirmBox(`Turn off two-step sign-in for ${u.email}?`, 'Reset')) await patch(u, { resetTotp: true });
+                        }),
+                      )
+                    : null,
+                  u.passkeys
+                    ? button(
+                        'Remove passkeys…',
+                        guard(async () => {
+                          if (
+                            await confirmBox(
+                              `Remove ${u.email}’s ${u.passkeys === 1 ? 'passkey' : `${u.passkeys} passkeys`}? They sign in another way and can add new ones.`,
+                              'Remove',
+                            )
+                          )
+                            await patch(u, { resetPasskeys: true }, 'Passkeys removed.');
                         }),
                       )
                     : null,
@@ -3451,7 +3604,7 @@
                 const password = input({ type: 'password', autocomplete: 'current-password' });
                 const code = input({ autocomplete: 'one-time-code' });
                 return [
-                  field('Password', password),
+                  methods.has('password') ? field('Password', password) : null,
                   field('Current code (or a recovery code)', code),
                   el(
                     'div',
@@ -3637,7 +3790,117 @@
           ),
         ),
       );
-      return me.external ? [top, accent, form] : [top, form, accent, twoFactor, create, el('h2', { textContent: 'Your tokens' }), list];
+      // Passkeys: sign in with a fingerprint, face or device PIN instead of typing anything.
+      const keys = el('div', { className: 'card' }, el('h3', { textContent: 'Passkeys' }));
+      const drawKeys = async (rows) => {
+        rows ??= await api('/passkeys');
+        const add = button(
+          'Add a passkey',
+          guard(async () => {
+            if (!passkey.supported) throw new Error('This browser cannot make passkeys');
+            let options;
+            try {
+              options = await api('/passkeys/options', { method: 'POST', body: {} });
+            } catch (e) {
+              // Signed in a while ago: the password again will do, where the site uses passwords.
+              if (!methods.has('password') || !/sign out and in/.test(e.message)) throw e;
+              const password = await modal('Confirm it is you', (done) => {
+                const p = input({ type: 'password', autocomplete: 'current-password' });
+                return [
+                  field('Your password', p),
+                  el(
+                    'div',
+                    { className: 'row' },
+                    button('Cancel', () => done(null)),
+                    button('Continue', () => done(p.value), 'primary'),
+                  ),
+                ];
+              });
+              if (password === null) return;
+              options = await api('/passkeys/options', { method: 'POST', body: { password } });
+            }
+            let response;
+            try {
+              response = await passkey.create(options);
+            } catch (e) {
+              if (e.name === 'NotAllowedError' || e.name === 'AbortError') return;
+              if (e.name === 'InvalidStateError') throw new Error('This device already has a passkey for your account', { cause: e });
+              throw e;
+            }
+            const guess = /Mac|iPhone|iPad/.test(navigator.userAgent)
+              ? 'Apple device'
+              : /Android/.test(navigator.userAgent)
+                ? 'Android device'
+                : /Windows/.test(navigator.userAgent)
+                  ? 'Windows device'
+                  : 'Passkey';
+            const name = await modal('Name this passkey', (done) => {
+              const n = input({ value: guess, maxLength: 60 });
+              return [
+                el('p', { className: 'muted', textContent: 'So you can tell your passkeys apart, for example “Work laptop”.' }),
+                field('Name', n),
+                el(
+                  'div',
+                  { className: 'row' },
+                  button('Save', () => done(n.value), 'primary'),
+                ),
+              ];
+            });
+            await drawKeys(await api('/passkeys', { method: 'POST', body: { response, name: name ?? guess } }));
+            toast('Passkey added.');
+          }),
+          rows.length ? '' : 'primary',
+        );
+        keys.replaceChildren(
+          ...[
+            el('h3', {}, 'Passkeys ', rows.length ? badge(String(rows.length), 'ok') : badge('None', 'muted')),
+            el('p', {
+              className: 'muted',
+              textContent:
+                'Sign in with your fingerprint, face or device PIN instead of typing anything. Passkeys cannot be guessed or phished, and they skip the two-step code.',
+            }),
+            rows.length
+              ? listOf(
+                  rows.map((k) =>
+                    row({
+                      title: k.name,
+                      meta: [
+                        `Added ${new Date(k.createdAt).toLocaleDateString()}`,
+                        k.lastUsed ? `last used ${ago(k.lastUsed)}` : 'not used yet',
+                      ],
+                      actions: [
+                        button(
+                          'Remove',
+                          guard(async () => {
+                            if (!(await confirmBox(`Remove the passkey “${k.name}”? It stops working for this site.`, 'Remove'))) return;
+                            await drawKeys(await api(`/passkeys/${k.id}`, { method: 'DELETE' }));
+                            toast('Passkey removed.');
+                          }),
+                          'danger',
+                        ),
+                      ],
+                    }),
+                  ),
+                  '',
+                )
+              : null,
+            passkey.supported ? add : el('p', { className: 'muted', textContent: 'This browser cannot make passkeys.' }),
+          ].filter(Boolean),
+        );
+      };
+      if (!me.external && methods.has('passkey')) await drawKeys();
+      // Host-site logins: passwords and two-step sign-in belong to the site, not here.
+      if (me.external) return [top, accent];
+      return [
+        top,
+        methods.has('password') ? form : null,
+        methods.has('passkey') ? keys : null,
+        twoFactor,
+        accent,
+        create,
+        el('h2', { textContent: 'Your tokens' }),
+        list,
+      ].filter(Boolean);
     },
   };
 

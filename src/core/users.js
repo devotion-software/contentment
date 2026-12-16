@@ -136,14 +136,15 @@ export function setupUsers(ctx) {
     if (user.tokenId) throw new HttpError(403, 'An API token cannot add people. Use the dashboard');
     const { email, password, role, scope } = await readJson(req);
     const wanted = scope === undefined ? undefined : scopeOf(scope);
-    const id = await createUser(email, password, role);
+    // With password sign-in off, the account still gets one: long, random and never told to anyone.
+    const id = await createUser(email, ctx.signIn.has('password') ? password : s.token() + s.token(), role);
     if (wanted && role !== 'admin') await records.update(userPath(id), (row) => ({ ...row, scope: wanted }));
     return json(await allUsers(), 201);
   });
   builtIn('PATCH', '/users/([a-f0-9]{64})', forTokens('admin'), async ({ req, user, params: [id] }) => {
-    const { role, disabled, password, resetTotp, scope } = await readJson(req);
+    const { role, disabled, password, resetTotp, resetPasskeys, scope } = await readJson(req);
     // An admin-level API token may manage people, but never hand out admin rights, set passwords, touch two-step sign-in or edit itself.
-    if (user.tokenId && (password !== undefined || resetTotp || role === 'admin' || id === user.id))
+    if (user.tokenId && (password !== undefined || resetTotp || resetPasskeys || role === 'admin' || id === user.id))
       throw new HttpError(403, 'An API token cannot do that. Use the dashboard');
     const newScope = scope === undefined ? undefined : scopeOf(scope);
     if (role !== undefined && !Object.hasOwn(RANK, role)) throw new HttpError(400, 'Unknown role');
@@ -165,6 +166,7 @@ export function setupUsers(ctx) {
       hash: hash ?? row.hash,
       epoch: row.epoch + 1,
       ...(resetTotp && { totp: undefined }),
+      ...(resetPasskeys && { passkeys: undefined, pendingPasskey: undefined }),
       ...(scope !== undefined && { scope: newScope }),
       // Admins are never limited.
       ...((role ?? row.role) === 'admin' && { scope: undefined }),

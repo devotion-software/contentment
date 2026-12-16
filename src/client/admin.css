@@ -944,10 +944,15 @@ textarea {
 .gate .card {
   padding: 28px;
 }
-.gate form > button.primary,
+.gate form > button,
 .gate .card > a.button {
   width: 100%;
   min-height: 42px;
+  justify-content: center;
+}
+/* "Email me a code instead" sits just under Sign in. */
+.gate form > button.primary + button {
+  margin-top: 8px;
 }
 .gate .or {
   display: flex;

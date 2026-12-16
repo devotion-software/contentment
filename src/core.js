@@ -23,12 +23,31 @@ import { setupHosted } from './core/hosted.js';
 import { setupPages, PAGES } from './core/pages.js';
 import { setupHidden } from './core/hidden.js';
 import { setupSettings } from './core/settings.js';
+import { setupSignIn } from './core/signin.js';
+import { defineMail } from './mail.js';
 
 /** The uploadTypes option: a non-empty list of upload families (images, pdf, text, video). */
 function checkUploadTypes(list) {
   if (!Array.isArray(list) || !list.length || list.some((t) => !s.UPLOAD_GROUPS.includes(t)))
     throw new TypeError(`uploadTypes must list some of: ${s.UPLOAD_GROUPS.join(', ')}`);
   return new Set(list);
+}
+
+/**
+ * The signIn option: which ways in built-in logins offer. Passkeys need an account to be added to, so a password or
+ * email codes must be on as well; email codes need mail; passkeys need origin (they are tied to the site's address).
+ */
+const SIGN_IN = ['password', 'email', 'passkey'];
+function defineSignIn(option, { mail, origin }) {
+  if (option != null && (typeof option !== 'object' || Array.isArray(option))) throw new TypeError('signIn must be an object');
+  const methods = option?.methods ?? (origin ? ['password', 'passkey'] : ['password']);
+  if (!Array.isArray(methods) || !methods.length || methods.some((m) => !SIGN_IN.includes(m)))
+    throw new TypeError(`signIn.methods must list some of: ${SIGN_IN.join(', ')}`);
+  if (!methods.includes('password') && !methods.includes('email'))
+    throw new TypeError('signIn.methods needs password or email too, so people can sign in before they add a passkey');
+  if (methods.includes('email') && !mail) throw new TypeError('Email sign-in codes need the mail option');
+  if (methods.includes('passkey') && !origin) throw new TypeError('Passkeys need the origin option (your public address)');
+  return new Set(methods);
 }
 
 /** The dashboard's own screens, as their addresses name them (admin.js SLUGS). */
@@ -67,7 +86,8 @@ export function createCMS({
   passwords,
   trustProxy = 0,
   auth,
-  mail,
+  mail: mailOption,
+  signIn: signInOption,
   collections: collectionConfig,
   seo: seoConfig,
   richText,
@@ -100,8 +120,8 @@ export function createCMS({
     if (typeof auth.getUser !== 'function') throw new TypeError('auth.getUser must be a function');
     for (const u of [auth.loginUrl, auth.logoutUrl]) if (u !== undefined) s.safeUrl(u);
   }
-  if (mail && (typeof mail.send !== 'function' || !origin))
-    throw new TypeError('mail needs a send function and the origin option (your public address, used in reset links)');
+  const mail = defineMail(mailOption, origin);
+  const signIn = auth ? new Set() : defineSignIn(signInOption, { mail, origin });
   const storage = createStorage(storageConfig);
   const records = createRecords(storage, cache);
   const imagesReady = createImages(imageOption);
@@ -141,6 +161,7 @@ export function createCMS({
     ssoConfig,
     auth,
     mail,
+    signIn,
     origin,
     base,
     adminUrl,
@@ -173,7 +194,9 @@ export function createCMS({
       signIn: auth ? 'site' : 'built-in',
       singleSignOn: ssoConfig?.label ?? null,
       passwordRules: auth ? null : s.passwordRules(passwords).hint,
-      passwordResetEmail: !!mail,
+      signInMethods: [...signIn],
+      mail: mail?.kind ?? null,
+      passwordResetEmail: !!mail && signIn.has('password'),
       hostedMcp: !!mcpOption,
       webhooks: Array.isArray(webhookConfig) ? webhookConfig.length : 0,
       secureCookies,
@@ -189,6 +212,7 @@ export function createCMS({
   for (const setup of [
     setupBundle,
     setupSessions,
+    setupSignIn,
     setupSeo,
     setupDocuments,
     setupUsers,
@@ -363,7 +387,11 @@ export function createCMS({
     setPassword: ctx.setPassword,
     /** What new passwords need, in words (the passwords option). */
     passwordHint: ctx.passwordRules.hint,
+    /** The ways in built-in logins offer (the signIn option): password, email, passkey. */
+    signInMethods: [...signIn],
     resetTotp: ctx.resetTotp,
+    /** Removes every passkey of an account (when someone loses their devices). Resolves to how many there were. */
+    resetPasskeys: (email) => ctx.resetPasskeys(email),
     close,
     basePath: base,
     adminPath: adminUrl,
