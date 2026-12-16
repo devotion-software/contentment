@@ -159,6 +159,23 @@ test('user management', async (t) => {
   assert.equal(weak.status, 400);
 });
 
+test('each person can keep their own accent colour', async (t) => {
+  const { call, login, done } = await setup();
+  t.after(done);
+  const ed = await login('editor'),
+    pub = await login('publisher');
+  const accent = async (who) => (await call('/api/me', { as: who })).data.accent;
+  assert.equal(await accent(ed), undefined);
+  assert.equal((await call('/api/me/accent', { method: 'PUT', as: ed, body: { color: '#AA3366' } })).status, 200);
+  assert.equal(await accent(ed), '#aa3366');
+  assert.equal(await accent(pub), undefined);
+  for (const color of ['red', '#abc', 'url(x)', '#aa3366; x'])
+    assert.equal((await call('/api/me/accent', { method: 'PUT', as: ed, body: { color } })).status, 400, color);
+  assert.equal((await call('/api/me/accent', { method: 'PUT', as: ed, body: { color: null } })).status, 200);
+  assert.equal(await accent(ed), undefined);
+  assert.equal((await call('/api/me/accent', { method: 'PUT', body: { color: '#000000' } })).status, 401);
+});
+
 test('host-provided logins', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'contentment-'));
   const users = { a: { id: 7, email: 'h@x.test', role: 'publisher' }, bad: { id: 8, role: 'superuser' } };

@@ -102,7 +102,7 @@ export function setupSessions(ctx) {
     const u = await records.read(userPath(found.userId));
     // Raising a user's epoch ends all of their sessions at once.
     return u && !u.disabled && u.epoch === found.epoch
-      ? { id: u.id, email: u.email, role: u.role, csrf: found.csrf, tokenHash, totp: !!u.totp, scope: u.scope }
+      ? { id: u.id, email: u.email, role: u.role, csrf: found.csrf, tokenHash, totp: !!u.totp, scope: u.scope, accent: u.accent }
       : null;
   }
 
@@ -228,6 +228,7 @@ export function setupSessions(ctx) {
       csrf: user?.csrf,
       cap: user?.cap,
       totp: user?.totp,
+      accent: user?.accent, // the person's own dashboard colour, over the site's
       sso: ssoConfig && { label: ssoConfig.label },
       admin: adminUrl,
       brand: branding, // name, logo, colour and message for the sign-in screen and dashboard
@@ -401,6 +402,17 @@ export function setupSessions(ctx) {
   builtIn('POST', '/logout', 'editor', async ({ user }) => {
     await records.remove(sessionPath(user.tokenHash));
     return json({ ok: true }, 200, cookies('', 0));
+  });
+
+  // A person's own accent colour for the dashboard (null: the site's colour).
+  builtIn('PUT', '/me/accent', 'editor', async ({ req, user }) => {
+    const { color } = await readJson(req);
+    if (color != null && !/^#[0-9a-f]{6}$/i.test(String(color))) throw new HttpError(400, 'Colour must look like #2456d6');
+    await records.update(userPath(user.id), (row) => {
+      const { accent: _, ...rest } = row;
+      return color ? { ...rest, accent: String(color).toLowerCase() } : rest;
+    });
+    return json({ ok: true });
   });
 
   builtIn('POST', '/password', 'editor', async ({ req, user }) => {

@@ -222,12 +222,21 @@
   // branding: the site's own name, logo, accent colour and sign-in message, when the site sets them.
   const brand = me.brand ?? {};
   const siteName = brand.name || location.host;
-  if (brand.color) {
+  // The accent colour: the person's own (Account), else the site's (branding.color), else the default.
+  // People signed in through the site's own login have no record here, so theirs stays in this browser.
+  const ACCENT_KEY = 'contentment-accent';
+  const ownAccent = () => me.accent || (me.external ? localStorage.getItem(ACCENT_KEY) : null) || null;
+  const applyAccent = (color) => {
     const root = document.documentElement.style;
-    root.setProperty('--accent', brand.color);
-    root.setProperty('--accent-ink', `color-mix(in srgb, ${brand.color} 78%, black)`);
-    root.setProperty('--accent-soft', `color-mix(in srgb, ${brand.color} 10%, white)`);
-  }
+    if (!color) {
+      for (const p of ['--accent', '--accent-ink', '--accent-soft']) root.removeProperty(p);
+      return;
+    }
+    root.setProperty('--accent', color);
+    root.setProperty('--accent-ink', `color-mix(in srgb, ${color} 78%, black)`);
+    root.setProperty('--accent-soft', `color-mix(in srgb, ${color} 10%, white)`);
+  };
+  applyAccent(ownAccent() || brand.color);
   const logo = () =>
     brand.logo
       ? el('img', { className: 'logo picture', src: brand.logo, alt: siteName })
@@ -2038,7 +2047,49 @@
       });
       if (!me.external) await showTokens();
       const top = head('Account', `${me.user.email} · ${role}`);
-      return me.external ? [top, form] : [top, form, twoFactor, create, el('h2', { textContent: 'Your tokens' }), list];
+      // Accent colour, just for this person. Changes show at once; Save keeps them.
+      const fallback = brand.color || getComputedStyle(document.body).getPropertyValue('--accent').trim() || '#2456d6';
+      const picker = input({ type: 'color', value: ownAccent() || (/^#[0-9a-f]{6}$/i.test(fallback) ? fallback : '#2456d6') });
+      picker.oninput = () => applyAccent(picker.value);
+      const keepAccent = async (color) => {
+        if (me.external) {
+          if (color) localStorage.setItem(ACCENT_KEY, color);
+          else localStorage.removeItem(ACCENT_KEY);
+        } else await api('/me/accent', { method: 'PUT', body: { color } });
+        me.accent = me.external ? undefined : (color ?? undefined);
+        applyAccent(color || brand.color);
+      };
+      const accent = el(
+        'div',
+        { className: 'card' },
+        el('h3', { textContent: 'Accent colour' }),
+        el('p', {
+          className: 'muted',
+          textContent: `The colour of buttons and highlights in the dashboard, just for you. ${brand.color ? 'Without one you see the site’s colour.' : ''}`,
+        }),
+        el(
+          'div',
+          { className: 'row start' },
+          field('Colour', picker),
+          button(
+            'Save',
+            guard(async () => {
+              await keepAccent(picker.value);
+              toast('Accent colour saved.');
+            }),
+            'primary',
+          ),
+          button(
+            brand.color ? 'Use the site’s colour' : 'Use the default',
+            guard(async () => {
+              await keepAccent(null);
+              picker.value = /^#[0-9a-f]{6}$/i.test(fallback) ? fallback : '#2456d6';
+              toast('Accent colour reset.');
+            }),
+          ),
+        ),
+      );
+      return me.external ? [top, accent, form] : [top, form, accent, twoFactor, create, el('h2', { textContent: 'Your tokens' }), list];
     },
   };
 

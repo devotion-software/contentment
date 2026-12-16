@@ -1142,3 +1142,6 @@ main#app:not(.shell) h1 {
 @media (max-width: 760px) {
   .pages-body > .page-detail { flex-basis: 100%; }
 }
+.row.start { justify-content: flex-start; align-items: flex-end; }
+.row.start label { margin: 0; }
+.row.start input[type='color'] { width: 64px; height: 36px; padding: 2px; }
