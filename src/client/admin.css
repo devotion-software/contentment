@@ -619,7 +619,7 @@ img.logo.picture {
   padding: 32px 40px 64px;
 }
 .content > .inner {
-  max-width: 1000px;
+  max-width: none;
 }
 .head {
   display: flex;
