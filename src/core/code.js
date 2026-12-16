@@ -107,7 +107,8 @@ export function setupCode(ctx) {
     const path = new URL(String(url), 'http://x').pathname;
     const out = { head: '', bodyStart: '', bodyEnd: '' };
     const { css } = await ctx.siteSettings();
-    if (css) out.head = `<style data-contentment-css${nonce ? ` nonce="${escapeHtml(nonce)}"` : ''}>\n${css}\n</style>`;
+    // Marked !important, so what admins write always wins over the site's own styles.
+    if (css) out.head = `<style data-contentment-css${nonce ? ` nonce="${escapeHtml(nonce)}"` : ''}>\n${s.importantCss(css)}\n</style>`;
     if (!customCode) return out;
     const code = await stored();
     if (code.off) return out;

@@ -2,6 +2,7 @@ import { scrypt, randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { isIP } from 'node:net';
 import sanitizeHtml from 'sanitize-html';
+import postcss from 'postcss';
 
 const kdf = promisify(scrypt);
 const COST = { N: 2 ** 15, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
@@ -395,7 +396,31 @@ export function cleanCss(css) {
   }
   if (/url\s*\(/i.test(v.replace(/url\s*\(\s*(['"]?)\/(?!\/)[\w./%-]*\1\s*\)/gi, '')))
     fail('Custom CSS can only use url() with files on this site');
+  try {
+    postcss.parse(v);
+  } catch (e) {
+    fail(`Custom CSS could not be read${e.line ? ` (line ${e.line})` : ''}: ${e.reason ?? 'check the brackets and semicolons'}`);
+  }
   return v.trim();
+}
+
+// At-rules whose declarations are not style rules: !important is not allowed in them (a keyframe with it is dropped).
+const NOT_STYLES = /^(-\w+-)?(keyframes|font-face|page|property|counter-style|font-palette-values|font-feature-values)$/i;
+let lastImportant = ['', ''];
+/**
+ * The custom CSS as pages get it: every declaration marked !important, so it wins over the site's own styles and inline
+ * style attributes whatever their selectors. What admins wrote is stored as it is; this is done when it is sent.
+ */
+export function importantCss(css) {
+  if (!css) return '';
+  if (lastImportant[0] === css) return lastImportant[1];
+  const root = postcss.parse(css);
+  root.walkDecls((d) => {
+    for (let p = d.parent; p && p.type !== 'root'; p = p.parent) if (p.type === 'atrule' && NOT_STYLES.test(p.name)) return;
+    d.important = true;
+  });
+  lastImportant = [css, root.toString()];
+  return lastImportant[1];
 }
 
 const str = (v, max) => (typeof v === 'string' && v.length <= max ? v : fail('Value is missing or too long'));

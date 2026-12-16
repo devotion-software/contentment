@@ -2831,7 +2831,7 @@
       el('p', {
         className: 'hint',
         textContent:
-          'Added to every page after the site’s own styles. It can change how things look, not run code: @import, other sites’ url() and HTML tags are refused.',
+          'Added to every page, and it always wins over the site’s own styles: every rule is made !important on the page, so you do not need to. It can change how things look, not run code: @import, other sites’ url() and HTML tags are refused.',
       }),
       css,
       el(

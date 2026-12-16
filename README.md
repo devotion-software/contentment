@@ -411,7 +411,9 @@ Add `Sitemap: https://example.com/sitemap.xml` to your `robots.txt`, or let the 
 
 The dashboard's **Code** screen (`/cms/admin/code`, admins only) has two parts.
 
-**Custom CSS** goes on every page after the site's own styles. It is cleaned: it cannot close its `<style>` tag, use
+**Custom CSS** goes on every page and always wins: when it is sent, every rule is marked `!important`, so it beats the
+site's own styles and `style` attributes whatever their selectors (only the site's own `!important` rules can compete).
+What admins wrote is kept as written. Rules in `@keyframes` and `@font-face` are left alone. It is cleaned: it cannot close its `<style>` tag, use
 `@import`, load anything from another site (`url()` only to files on this site, such as `/cms/media/…`), or use escapes
 or old script tricks. It changes how the site looks, nothing else.
 

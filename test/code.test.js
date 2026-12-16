@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setup } from './helpers.js';
 import { coversPath, insertCode, cleanSnippets } from '../src/core/code.js';
-import { cleanBlockHtml, cleanCss } from '../src/security.js';
+import { cleanBlockHtml, cleanCss, importantCss } from '../src/security.js';
 import { sectionsHtml } from '../src/sections.js';
 
 const PAGE = '<!doctype html><html><head><title>T</title></head><body class="x"><main>Hi</main></body></html>';
@@ -30,7 +30,13 @@ test('custom CSS: admins save it, it is cleaned, and pages get it', async (t) =>
   const ok = await api('PUT', '/settings', { css: 'h1 { color: tomato; background: url(/cms/media/x.png) }' });
   assert.equal(ok.status, 200, JSON.stringify(ok.data));
   const { html } = await cms.renderPage(PAGE, { url: '/' });
-  assert.match(html, /<style data-contentment-css>\nh1 \{ color: tomato;[^<]*\n<\/style>\n<\/head>/);
+  // Every rule is marked important on the page, so it wins over the site's own styles; what was saved stays as written.
+  assert.match(
+    html,
+    /<style data-contentment-css>\nh1 \{ color: tomato !important; background: url\(\/cms\/media\/x.png\) !important \}\n<\/style>\n<\/head>/,
+  );
+  assert.equal((await api('GET', '/settings')).data.settings.css, 'h1 { color: tomato; background: url(/cms/media/x.png) }');
+  assert.equal((await api('PUT', '/settings', { css: 'a { color: red' })).status, 400);
   assert.match(await cms.headTags('/'), /data-contentment-css/);
   assert.match((await cms.siteCode('/', { nonce: 'abcdefgh123' })).head, /nonce="abcdefgh123"/);
 });
@@ -118,7 +124,7 @@ test('code snippets: customCode false turns them off in code, CSS still works', 
   assert.equal((await api('PUT', '/code', { snippets: [snippet()], rev: 0 })).status, 403);
   assert.equal((await api('GET', '/code')).data.enabled, false);
   await api('PUT', '/settings', { css: 'p{color:red}' });
-  assert.match((await cms.renderPage(PAGE, { url: '/' })).html, /p\{color:red\}/);
+  assert.match((await cms.renderPage(PAGE, { url: '/' })).html, /p\{color:red !important\}/);
 });
 
 test('code snippets come back from a backup switched off', async (t) => {
@@ -141,4 +147,10 @@ test('helpers: pages, insertion and checks', () => {
   assert.equal(insertCode('<p>x</p>', { head: 'H', bodyStart: 'S', bodyEnd: 'E' }), '<p>x</p>\nE');
   assert.throws(() => cleanSnippets([{ name: 'x', place: 'head', code: 'a'.repeat(50001) }]));
   assert.equal(cleanCss('  a { color: red }  '), 'a { color: red }');
+  assert.equal(
+    importantCss(
+      'a{color:red;margin:0 !important} @media (x){.b{display:none}} @keyframes k{from{opacity:0}} @font-face{font-family:x} .x{&:hover{color:blue}}',
+    ),
+    'a{color:red !important;margin:0 !important} @media (x){.b{display:none !important}} @keyframes k{from{opacity:0}} @font-face{font-family:x} .x{&:hover{color:blue !important}}',
+  );
 });
