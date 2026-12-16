@@ -159,16 +159,18 @@ Blocks get the classes `cms-block` plus `cms-text`, `cms-image`, `cms-columns cm
 sanitised like `rich`, addresses are checked like links. `renderPage` fills them on the server; frameworks turn a stored
 value into HTML with `import { sectionsHtml } from 'contentment'` and render it with `{@html}` / `dangerouslySetInnerHTML`.
 
-**Phones and tablets.** The bar's **Desktop / Tablet / Phone** switch (in View and Edit alike) picks the screen size
-being viewed and edited. Desktop is what every size shows; a change made with Tablet or Phone chosen becomes that size's own version
-(the key `home.title@phone`), for a shorter headline, a shorter button label or a taller picture on phones. Fields with
-their own version for the chosen size are outlined in purple; publishers remove one with **Use the desktop version**.
-Each section block also has **Show on** ticks: Phone, Tablet, Desktop.
+**Phones and tablets.** The bar's **Screen sizes** button shows a second bar beside it, with a **Desktop / Tablet /
+Phone** switch (in View and Edit alike; the browser remembers whether it is shown). Desktop is what every size shows; a
+change made with Tablet or Phone chosen becomes that size's own version (the key `home.title@phone`), for a shorter
+headline, a shorter button label or a taller picture on phones. Fields with their own version for the chosen size are
+outlined in purple; publishers remove one with **Use the desktop version**. Each section block also has **Show on**
+ticks: Phone, Tablet, Desktop.
 
 Choosing Tablet or Phone shows the page in a frame of that width (390 and 820 pixels to start), so the site's own
 layout for that size applies, and you edit in it. Drag the handles beside it, or type a width, to try other widths:
 the width stays within the size's range (phones 320 to 639 pixels, tablets 640 to 1023, following `breakpoints`).
-Desktop (or Escape) closes the frame. A page whose own headers refuse to be framed (`X-Frame-Options`,
+While it is open, the page's own bar sits beside the size bar as usual. Desktop, Escape or **Screen sizes** closes the
+frame. A page whose own headers refuse to be framed (`X-Frame-Options`,
 `frame-ancestors`) cannot be shown this way: narrow the browser window instead, as the editor follows its width.
 
 - `renderPage` draws every version and the rules that show the right one, so it works without JavaScript and search

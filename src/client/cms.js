@@ -135,7 +135,9 @@
 
   const UI_CSS = `
     :host, .cms-ui { font: 14px/1.4 system-ui, sans-serif; color: #17202a; }
-    .bar { position: fixed; z-index: 2147483000; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; flex-wrap: wrap; gap: 4px; align-items: center; justify-content: center; width: max-content; max-width: 94vw; padding: 6px; box-sizing: border-box; background: rgba(255, 255, 255, .78); -webkit-backdrop-filter: blur(16px) saturate(1.6); backdrop-filter: blur(16px) saturate(1.6); border: 1px solid rgba(23, 32, 42, .12); border-radius: 14px; box-shadow: 0 10px 34px rgba(16, 24, 40, .22), 0 1px 2px rgba(16, 24, 40, .08); }
+    .dock { position: fixed; z-index: 2147483002; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; justify-content: center; width: max-content; max-width: 96vw; }
+    .dock > [hidden] { display: none; }
+    .bar { position: relative; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; justify-content: center; width: max-content; max-width: 94vw; padding: 6px; box-sizing: border-box; background: rgba(255, 255, 255, .78); -webkit-backdrop-filter: blur(16px) saturate(1.6); backdrop-filter: blur(16px) saturate(1.6); border: 1px solid rgba(23, 32, 42, .12); border-radius: 14px; box-shadow: 0 10px 34px rgba(16, 24, 40, .22), 0 1px 2px rgba(16, 24, 40, .08); }
     @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .bar { background: rgba(255, 255, 255, .96); } }
     .bar .group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
     .bar .group[hidden] { display: none; }
@@ -183,11 +185,12 @@
     .sec-code { width: 100%; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; tab-size: 2; }
     .sec-img { max-height: 90px; max-width: 160px; border-radius: 6px; object-fit: cover; }
     .device { position: fixed; inset: 0; z-index: 2147483001; display: flex; flex-direction: column; background: #e7eaef; font: 13px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif; color: #343a46; }
-    /* The preview's controls float at the bottom, where the editing bar is, so the size switch stays in the same place. */
-    .device-controls { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: center; width: max-content; max-width: 94vw; padding: 6px 12px 6px 6px; box-sizing: border-box; background: #fff; border: 1px solid rgba(23, 32, 42, .12); border-radius: 14px; box-shadow: 0 10px 34px rgba(16, 24, 40, .22), 0 1px 2px rgba(16, 24, 40, .08); }
-    .device-controls label { display: inline-flex; align-items: center; gap: 6px; }
-    .device-controls input { width: 5.5em; margin: 0; padding: 4px 6px; }
-    .device-controls .muted { color: #5d6573; }
+    .sizebar { padding-right: 12px; column-gap: 10px; }
+    .sizebar label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #343a46; }
+    .sizebar label[hidden], .sizebar .muted[hidden] { display: none; }
+    .sizebar input { width: 5.5em; margin: 0; padding: 4px 6px; }
+    .sizebar .muted { font-size: 13px; color: #5d6573; }
+    .bar button[aria-pressed='true'].ghost { background: rgba(36, 86, 214, .1); color: #2456d6; }
     .device-stage { flex: 1; min-height: 0; overflow: auto; display: flex; justify-content: center; padding: 16px 32px 84px; }
     .device-box { position: relative; flex: none; height: 100%; border-radius: 12px; background: #fff; box-shadow: 0 8px 30px rgba(16, 24, 40, .25); }
     .device-box iframe { display: block; width: 100%; height: 100%; border: 0; border-radius: 12px; background: #fff; }
@@ -279,6 +282,13 @@
     shadow = host.attachShadow({ mode: 'open' });
     shadow.append(el('style', { textContent: UI_CSS }));
     return shadow;
+  }
+
+  /** The bottom of the screen, where the editing bar (and the screen size bar beside it) sit. */
+  let dockEl = null;
+  function dock() {
+    if (!dockEl?.isConnected) dockEl = root().appendChild(el('div', { className: 'dock' }));
+    return dockEl;
   }
 
   /** A clear confirmation above the editing bar that goes away by itself. */
@@ -1998,164 +2008,190 @@
       'seg',
     );
     const modes = el('span', { className: 'modes', role: 'group', ariaLabel: 'Mode' }, viewMode, editMode);
-    // Which screen size's version to see and edit. Starts at the window's own size; desktop is what every size shows
-    // until it is given a version of its own.
+    // Which screen size's version to see and edit. Desktop is what every size shows until a size has a version of its
+    // own. The sizes have a bar of their own beside the main one, shown or hidden with the main bar's Screen sizes button.
     const SIZE_NAMES = { desktop: 'Desktop', tablet: 'Tablet', phone: 'Phone' };
     const sizeButtons = Object.entries(SIZE_NAMES).map(([size, label]) => {
       const b = button(
         label,
         guard(async () => {
           if (current) await finish(current);
-          if (size === 'desktop') {
-            chooseSize(deskSize());
-            if (editing) say('Editing what every size shows, unless a size has its own version');
-          } else await openDevice(size);
+          if (size !== 'desktop') return openDevice(size);
+          if (device) return closeDevice();
+          chooseSize(deskSize());
+          if (editing) say('Editing what every size shows, unless a size has its own version');
         }),
         'seg',
       );
       b.dataset.size = size;
-      b.title = size === 'desktop' ? 'What every screen size shows' : `A version for ${label.toLowerCase()}s only`;
+      b.title = size === 'desktop' ? 'What every screen size shows' : `See and edit the page as on a ${label.toLowerCase()}`;
       return b;
     });
-    // Shown in View and Edit alike (not in a preview frame, whose size is set from outside).
-    const sizes = el('span', { className: 'modes sizes', role: 'group', ariaLabel: 'Screen size', hidden: framed }, ...sizeButtons);
+    const widthInput = el('input', { type: 'number', step: 1, ariaLabel: 'Width in pixels' });
+    widthInput.onchange = () => device && setWidth(Number(widthInput.value) || widths[device.size]);
+    const widthBox = el('label', { title: 'Or drag the handles beside the page', hidden: true }, 'Width', widthInput, 'px');
+    const rangeNote = el('span', { className: 'muted', hidden: true });
+    const sizeBar = el(
+      'div',
+      { className: 'bar sizebar', role: 'group', ariaLabel: 'Screen size', hidden: true },
+      el('span', { className: 'modes' }, ...sizeButtons),
+      widthBox,
+      rangeNote,
+    );
+    sizeBar.onmousedown = (e) => {
+      if (e.target !== widthInput) e.preventDefault(); // keeps an edit under way going
+    };
+    // The main bar's button for the size bar. In a preview frame it closes the preview (the frame's bar is docked
+    // beside the size bar outside, in the main bar's place).
+    const sizesToggle = button('Screen sizes', () => (framed ? outside()?.off() : guard(() => showSizes(sizeBar.hidden))()), 'ghost');
+    sizesToggle.title = 'Show or hide the Desktop, Tablet and Phone bar';
+    sizesToggle.setAttribute('aria-pressed', String(framed));
+    async function showSizes(on) {
+      if (!on && device) await closeDevice();
+      if (!on && device) return; // still open: the person chose to keep unsaved changes
+      sizeBar.hidden = !on;
+      sizesToggle.setAttribute('aria-pressed', String(on));
+      try {
+        localStorage.setItem('contentment-sizes', on ? '1' : '0');
+      } catch {
+        // storage refused: only this visit remembers it
+      }
+      if (!on) chooseSize(editing ? windowSize() : null);
+    }
     // Desktop: in View on a desktop window, simply the window's own size; otherwise the desktop version, chosen.
     const deskSize = () => (editing || windowSize() !== 'desktop' ? 'desktop' : null);
     function chooseSize(size) {
       chosenSize = size;
-      for (const b of sizeButtons) b.setAttribute('aria-pressed', String(b.dataset.size === (size ?? windowSize())));
+      markSize(size ?? windowSize());
       paintAll();
       syncField();
     }
+    function markSize(size) {
+      for (const b of sizeButtons) b.setAttribute('aria-pressed', String(b.dataset.size === size));
+    }
 
     // Tablet and Phone show the page in a frame of that width, so the site's own layout for that size applies. Its width
-    // can be dragged, or typed, within the size's range; the editor runs inside the frame.
+    // can be dragged, or typed, within the size's range. The editor runs inside the frame, and its bar is docked here.
     const RANGES = { phone: [320, BREAKPOINTS.phone - 1], tablet: [BREAKPOINTS.phone, BREAKPOINTS.tablet - 1] };
     const widths = { phone: 390, tablet: 820 }; // what each size starts at (kept while the page is open)
-    let device = null; // { size, box, overlay, frame, input, handles }
+    let device = null; // { size, box, overlay, frame, handles, docked }
     const clampTo = (size, w) => Math.round(Math.min(RANGES[size][1], Math.max(RANGES[size][0], w)));
     function setWidth(w) {
       if (!device) return;
       const width = (widths[device.size] = clampTo(device.size, w));
       device.box.style.width = `${width}px`;
-      device.input.value = String(width);
+      widthInput.value = String(width);
       for (const h of device.handles) h.setAttribute('aria-valuenow', String(width));
     }
+    // What the frame's editor calls to put its bar here, beside the size bar (same site, so it may).
+    const DOCK = Symbol.for('contentment.dock');
+    if (!framed)
+      window[DOCK] = {
+        take(childBar) {
+          if (!device) return false;
+          device.docked?.remove();
+          device.docked = document.adoptNode(childBar);
+          dock().insertBefore(device.docked, sizeBar);
+          return true;
+        },
+        off: () => guard(() => showSizes(false))(),
+      };
+    const outside = () => {
+      try {
+        return window.parent[DOCK] ?? null;
+      } catch {
+        return null;
+      }
+    };
     async function openDevice(size) {
       const label = SIZE_NAMES[size];
-      if (device) {
-        // Already showing one: only the width changes (the page in the frame follows it).
-        device.size = size;
-        device.input.min = String(RANGES[size][0]);
-        device.input.max = String(RANGES[size][1]);
-        device.range.textContent = `${label}s: ${RANGES[size][0]} to ${RANGES[size][1]} px`;
-        for (const h of device.handles) {
-          h.setAttribute('aria-valuemin', String(RANGES[size][0]));
-          h.setAttribute('aria-valuemax', String(RANGES[size][1]));
-        }
-        markDevice(size);
-        setWidth(widths[size]);
-        return;
-      }
-      const buttons = Object.entries(SIZE_NAMES).map(([s, l]) => {
-        const b = button(
-          l,
-          guard(() => (s === 'desktop' ? closeDevice() : openDevice(s))),
-          'seg',
-        );
-        b.dataset.size = s;
-        return b;
-      });
-      const input = el('input', { type: 'number', step: 1, ariaLabel: 'Width in pixels' });
-      input.onchange = () => setWidth(Number(input.value) || widths[device.size]);
-      const range = el('span', { className: 'muted' });
-      const frame = el('iframe', {
-        // The frame opens in the same mode (View or Edit) as this page.
-        name: `contentment-frame:${size}:${editing ? 'edit' : 'view'}`,
-        src: location.href.split('#')[0],
-        title: `${label} preview of this page`,
-      });
-      const handle = (side) => {
-        const h = el('div', {
-          className: `device-handle ${side}`,
-          tabIndex: 0,
-          role: 'slider',
-          ariaLabel: 'Width',
-          title: 'Drag to change the width',
+      if (!device) {
+        const frame = el('iframe', {
+          // The frame opens in the same mode (View or Edit) as this page.
+          name: `contentment-frame:${size}:${editing ? 'edit' : 'view'}`,
+          src: location.href.split('#')[0],
+          title: `${label} preview of this page`,
         });
-        h.setAttribute('aria-orientation', 'horizontal');
-        let start = null;
-        h.addEventListener('pointerdown', (e) => {
-          h.setPointerCapture(e.pointerId);
-          h.classList.add('dragging');
-          frame.style.pointerEvents = 'none';
-          start = { x: e.clientX, w: widths[device.size] };
-        });
-        h.addEventListener('pointermove', (e) => {
-          // The page stays centred, so each side moves by half the change.
-          if (start) setWidth(start.w + (e.clientX - start.x) * 2 * (side === 'left' ? -1 : 1));
-        });
-        const stop = () => {
-          start = null;
-          h.classList.remove('dragging');
-          frame.style.pointerEvents = '';
+        const handle = (side) => {
+          const h = el('div', {
+            className: `device-handle ${side}`,
+            tabIndex: 0,
+            role: 'slider',
+            ariaLabel: 'Width',
+            title: 'Drag to change the width',
+          });
+          h.setAttribute('aria-orientation', 'horizontal');
+          let start = null;
+          h.addEventListener('pointerdown', (e) => {
+            h.setPointerCapture(e.pointerId);
+            h.classList.add('dragging');
+            frame.style.pointerEvents = 'none';
+            start = { x: e.clientX, w: widths[device.size] };
+          });
+          h.addEventListener('pointermove', (e) => {
+            // The page stays centred, so each side moves by half the change.
+            if (start) setWidth(start.w + (e.clientX - start.x) * 2 * (side === 'left' ? -1 : 1));
+          });
+          const stop = () => {
+            start = null;
+            h.classList.remove('dragging');
+            frame.style.pointerEvents = '';
+          };
+          h.addEventListener('pointerup', stop);
+          h.addEventListener('pointercancel', stop);
+          h.addEventListener('keydown', (e) => {
+            const step = e.shiftKey ? 10 : 1;
+            const by = { ArrowRight: step, ArrowUp: step, ArrowLeft: -step, ArrowDown: -step }[e.key];
+            if (e.key === 'Home' || e.key === 'End') setWidth(RANGES[device.size][e.key === 'Home' ? 0 : 1]);
+            else if (by) setWidth(widths[device.size] + by);
+            else return;
+            e.preventDefault();
+          });
+          return h;
         };
-        h.addEventListener('pointerup', stop);
-        h.addEventListener('pointercancel', stop);
-        h.addEventListener('keydown', (e) => {
-          const step = e.shiftKey ? 10 : 1;
-          const by = { ArrowRight: step, ArrowUp: step, ArrowLeft: -step, ArrowDown: -step }[e.key];
-          if (e.key === 'Home' || e.key === 'End') setWidth(RANGES[device.size][e.key === 'Home' ? 0 : 1]);
-          else if (by) setWidth(widths[device.size] + by);
-          else return;
-          e.preventDefault();
+        const handles = [handle('left'), handle('right')];
+        const box = el('div', { className: 'device-box' }, handles[0], frame, handles[1]);
+        const stage = el('div', { className: 'device-stage' }, box);
+        const overlay = el('div', { className: 'device', role: 'dialog', ariaLabel: 'Screen size preview' }, stage);
+        // A page that refuses to be shown in a frame (its own X-Frame-Options or frame-ancestors) cannot be previewed this way.
+        frame.addEventListener('load', () => {
+          let ok;
+          try {
+            ok = frame.contentWindow.location.href !== 'about:blank';
+          } catch {
+            ok = false;
+          }
+          if (!ok) {
+            stage.replaceChildren(
+              el('p', {
+                className: 'device-note',
+                textContent:
+                  'This page cannot be shown in a frame (the site’s own security headers refuse it). Make the browser window narrower instead: the editor follows its width.',
+              }),
+            );
+            bar.hidden = false;
+          }
         });
-        return h;
-      };
-      const handles = [handle('left'), handle('right')];
-      const box = el('div', { className: 'device-box' }, handles[0], frame, handles[1]);
-      const stage = el('div', { className: 'device-stage' }, box);
-      const overlay = el(
-        'div',
-        { className: 'device', role: 'dialog', ariaLabel: 'Screen size preview' },
-        stage,
-        el(
-          'div',
-          { className: 'device-controls' },
-          el('span', { className: 'modes', role: 'group', ariaLabel: 'Screen size' }, ...buttons),
-          el('label', { title: 'Or drag the handles beside the page' }, 'Width', input, 'px'),
-          range,
-        ),
-      );
-      // A page that refuses to be shown in a frame (its own X-Frame-Options or frame-ancestors) cannot be previewed this way.
-      frame.addEventListener('load', () => {
-        let ok;
-        try {
-          ok = frame.contentWindow.location.href !== 'about:blank';
-        } catch {
-          ok = false;
-        }
-        if (!ok)
-          stage.replaceChildren(
-            el('p', {
-              className: 'device-note',
-              textContent:
-                'This page cannot be shown in a frame (the site’s own security headers refuse it). Make the browser window narrower instead: the editor follows its width.',
-            }),
-          );
-      });
-      device = { size, box, overlay, frame, input, range, handles, buttons };
-      overlay.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') guard(closeDevice)();
-      });
-      bar.hidden = true;
-      document.documentElement.style.setProperty('overflow', 'hidden');
-      root().append(overlay);
-      await openDevice(size); // sets the range, width and buttons
-      buttons.find((b) => b.dataset.size === size)?.focus();
-    }
-    function markDevice(size) {
-      for (const b of [...(device?.buttons ?? []), ...sizeButtons]) b.setAttribute('aria-pressed', String(b.dataset.size === size));
+        overlay.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') guard(closeDevice)();
+        });
+        device = { size, box, overlay, frame, handles, docked: null };
+        bar.hidden = true; // the frame's own bar takes its place once it has loaded
+        document.documentElement.style.setProperty('overflow', 'hidden');
+        root().append(overlay);
+      }
+      // Showing one already: only the width changes (the page in the frame follows it).
+      device.size = size;
+      widthInput.min = String(RANGES[size][0]);
+      widthInput.max = String(RANGES[size][1]);
+      rangeNote.textContent = `${label}s: ${RANGES[size][0]} to ${RANGES[size][1]} px`;
+      widthBox.hidden = rangeNote.hidden = false;
+      for (const h of device.handles) {
+        h.setAttribute('aria-valuemin', String(RANGES[size][0]));
+        h.setAttribute('aria-valuemax', String(RANGES[size][1]));
+      }
+      markSize(size);
+      setWidth(widths[size]);
     }
     /** Back to the page itself: the frame finishes its edit first, then this page shows what was saved there. */
     async function closeDevice() {
@@ -2179,9 +2215,11 @@
       });
       if (answer.pending && !(await confirmBox('Some changes in the preview are not saved. Leave it without saving them?', 'Leave')))
         return;
+      device.docked?.remove();
       device.overlay.remove();
       device = null;
       bar.hidden = false;
+      widthBox.hidden = rangeNote.hidden = true;
       document.documentElement.style.removeProperty('overflow');
       await reload();
       // Carry on in the mode the preview was left in.
@@ -2475,7 +2513,7 @@
       ),
       signOut,
     );
-    bar.append(state, sep(), modes, sizes, fieldTools, rich, sep(), group('publish', mainButton), tools, sep(), leave, msg);
+    bar.append(state, sep(), modes, sizesToggle, fieldTools, rich, sep(), group('publish', mainButton), tools, sep(), leave, msg);
     syncField();
     chooseSize(chosenSize); // marks the size shown, before editing starts
     const names = new Set(
@@ -2557,7 +2595,17 @@
     addEventListener('resize', placeSoon);
     new MutationObserver(placeSoon).observe(document.body, { childList: true, subtree: true });
     bar.onmousedown = (e) => e.preventDefault();
-    root().append(bar);
+    if (!(framed && outside()?.take(bar))) dock().append(bar);
+    if (!framed) {
+      dock().append(sizeBar);
+      let wanted = false;
+      try {
+        wanted = localStorage.getItem('contentment-sizes') === '1';
+      } catch {
+        // storage refused
+      }
+      if (wanted) await showSizes(true);
+    }
     if (framed) {
       // The bar outside asks for the edit under way to be finished before it closes this preview.
       addEventListener('message', async (e) => {
