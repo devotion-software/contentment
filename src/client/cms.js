@@ -101,6 +101,10 @@
     .bar .richtools button { min-width: 30px; justify-content: center; }
     .bar .field button { padding: 4px 9px; font-size: 13px; background: #fff; border-color: rgba(36, 86, 214, .25); }
     .bar .field button.danger:hover { background: #fdecea; }
+    .bar .field button[hidden] { display: none; }
+    .thumb { display: block; max-height: 72px; max-width: 160px; border-radius: 6px; object-fit: cover; }
+    .choice { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+    .choice input { width: auto; margin: 0; }
     button { font: inherit; padding: 6px 11px; border-radius: 7px; border: 1px solid #c8ced8; background: #fff; color: inherit; cursor: pointer; }
     button.primary { background: #2456d6; border-color: #2456d6; color: #fff; }
     button:disabled { background: #f3f4f6; border-color: #e3e6eb; color: #8b919c; cursor: default; }
@@ -1034,7 +1038,8 @@
       await load('/entries', (list) => {
         for (const e of list) {
           entries.set(e.key, e);
-          putContent(e.key, { type: e.type, value: e.value });
+          // Nothing live and no draft of your own (only someone else's, shared with you): the page keeps its HTML.
+          if (e.value !== null) putContent(e.key, { type: e.type, value: e.value });
         }
       });
       paintAll();
@@ -1074,7 +1079,7 @@
 
     const refresh = (e) => {
       entries.set(e.key, e);
-      putContent(e.key, { type: e.type, value: e.value });
+      if (e.value !== null) putContent(e.key, { type: e.type, value: e.value });
       paintAll();
       syncPublish();
     };
@@ -1190,7 +1195,7 @@
       }
       const todo = pageKeys()
         .map((k) => entries.get(k))
-        .filter((e) => e && e.status !== 'published');
+        .filter((e) => e?.mine); // your own drafts: other people's are theirs to send
       if (!todo.length) return say('Nothing to review');
       const note = await modal('Ask for a review', (done) => {
         const text = el('textarea', { rows: 4, maxLength: 1000, placeholder: 'What should the reviewer look at?' });
@@ -1250,7 +1255,7 @@
       }
       const todo = pageKeys()
         .map((k) => entries.get(k))
-        .filter((e) => e && (at || e.status !== 'published'));
+        .filter((e) => e?.mine); // your own drafts; drafts shared with you are published from the field
       if (!todo.length) return say('Nothing to publish');
       const ok = await modal(
         at ? `Schedule ${changes(todo.length)} for ${new Date(at).toLocaleString()}?` : `Publish ${changes(todo.length)} on this page?`,
@@ -1365,6 +1370,17 @@
       if (n && !n.contains(e.relatedTarget) && e.relatedTarget?.id !== 'contentment-root') guard(() => finish(n))();
     });
 
+    const scheduleButton =
+      user.role !== 'editor'
+        ? button(
+            'Schedule',
+            guard(async () => {
+              const at = await askTime();
+              if (at) await publish(at);
+            }),
+            'outline',
+          )
+        : null;
     const toggle = button(
       'Edit page',
       guard(async () => {
@@ -1416,8 +1432,10 @@
       const docs = pageKeys()
         .map((k) => entries.get(k))
         .filter(Boolean);
-      const waiting = docs.filter((e) => e.status !== 'published');
+      const waiting = docs.filter((e) => e.mine);
+      const sharedHere = docs.filter((e) => e.shared?.length).length;
       mainButton.disabled = !pending && !waiting.length;
+      if (scheduleButton) scheduleButton.disabled = mainButton.disabled;
       mainButton.title = mainButton.disabled ? 'Everything on this page is already published' : '';
       const times = docs.flatMap((e) => e.scheduled ?? []).map((v) => v.at);
       const reviews = docs.filter((e) => e.review?.state === 'requested').length;
@@ -1426,10 +1444,15 @@
         waiting.length ? `${waiting.length === 1 ? '1 unpublished change' : `${waiting.length} unpublished changes`}` : null,
         times.length ? `scheduled ${new Date(Math.min(...times)).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}` : null,
         reviews ? `${reviews} awaiting review` : null,
+        sharedHere ? `${sharedHere} shared with you` : null,
       ].filter(Boolean);
       state.textContent = parts.length ? parts.join(' · ') : 'All published';
       state.className = `state ${unsaved.size ? 'bad' : waiting.length || times.length ? 'draft' : 'live'}`;
-      state.title = waiting.length ? 'Drafts are saved. Visitors see them only once they are published.' : '';
+      state.title = waiting.length
+        ? 'Your drafts are saved, and only you see them until you share or publish them.'
+        : sharedHere
+          ? 'Other people shared drafts with you: select a field to see them.'
+          : '';
       syncField();
     };
     syncPublish();
@@ -1439,46 +1462,143 @@
     const group = (cls, ...kids) => el('span', { className: `group ${cls}` }, ...kids.filter((k) => k != null));
     const sep = () => el('span', { className: 'sep', ariaHidden: 'true' });
     const what = el('span', { className: 'what' });
-    const fieldTools = group(
-      'field',
-      what,
-      button(
-        'History',
-        guard(async () => {
-          if (current) await finish(current);
-          const e = selected();
-          if (e && (await history(e))) {
-            await reload();
-            say('Updated');
-          }
-        }),
-      ),
-      button(
-        'Discard draft',
-        guard(async () => {
-          if (current) await finish(current);
-          const e = selected();
-          if (!e || !(await confirmBox(`Discard the draft of "${e.key}"?`, 'Discard'))) return;
-          const r = await api(`/entries/${encodeURIComponent(e.key)}/discard`, { method: 'POST', body: { rev: e.rev } });
-          if (r.removed) return location.reload();
-          refresh(r);
-          say('');
-          toast('Draft discarded');
-        }),
-        'danger',
-      ),
+    const historyButton = button(
+      'History',
+      guard(async () => {
+        if (current) await finish(current);
+        const e = selected();
+        if (e && (await history(e))) {
+          await reload();
+          say('Updated');
+        }
+      }),
     );
+    // Drafts are personal: share yours with everyone or with chosen people, or keep it to yourself.
+    const shareButton = button(
+      'Share…',
+      guard(async () => {
+        if (current) await finish(current);
+        const e = selected();
+        if (!e?.mine) return;
+        const chosen = await modal(`Share your draft of "${e.key}"`, (done) => {
+          const now = e.share === 'all' ? 'all' : Array.isArray(e.share) ? 'some' : 'none';
+          const radio = (value, label) =>
+            el('label', { className: 'choice' }, el('input', { type: 'radio', name: 'share', value, checked: now === value }), ` ${label}`);
+          const emails = el('textarea', {
+            rows: 2,
+            placeholder: 'name@example.com, other@example.com',
+            value: Array.isArray(e.share) ? e.share.join(', ') : '',
+          });
+          return [
+            el('p', { className: 'muted', textContent: 'Only you see your draft until you share or publish it.' }),
+            radio('none', 'Only me'),
+            radio('all', 'Everyone who edits this site'),
+            radio('some', 'These people:'),
+            emails,
+            el(
+              'div',
+              { className: 'row' },
+              button('Cancel', () => done(null)),
+              button(
+                'Save',
+                () => {
+                  const pick = emails.closest('dialog').querySelector('input[name=share]:checked')?.value;
+                  const list = emails.value.split(/[\s,;]+/).filter(Boolean);
+                  done(pick === 'all' ? 'all' : pick === 'some' && list.length ? list : 'none');
+                },
+                'primary',
+              ),
+            ),
+          ];
+        });
+        if (!chosen) return;
+        refresh(await api(`/entries/${encodeURIComponent(e.key)}/share`, { method: 'POST', body: { with: chosen } }));
+        toast(chosen === 'none' ? 'Only you see this draft' : chosen === 'all' ? 'Shared with everyone' : `Shared with ${chosen.length}`);
+      }),
+    );
+    // Other people's drafts shared with you: look at them, take one as your own draft, or (publishers) publish it.
+    const sharedButton = button(
+      'Shared drafts',
+      guard(async () => {
+        if (current) await finish(current);
+        const e = selected();
+        if (!e?.shared?.length) return;
+        const picked = await modal(`Drafts of "${e.key}" shared with you`, (done) => [
+          el(
+            'div',
+            { className: 'changes' },
+            ...e.shared.map((d) =>
+              el(
+                'div',
+                { className: 'item' },
+                el(
+                  'span',
+                  {},
+                  e.type === 'image' && d.value?.src
+                    ? el('img', { src: d.value.src, alt: d.value.alt ?? '', className: 'thumb' })
+                    : el('strong', { textContent: preview(e.type, d.value) || '(empty)' }),
+                  el('br'),
+                  el('small', { textContent: `${d.by} · ${new Date(d.at).toLocaleString()}${d.review ? ' · asked for a review' : ''}` }),
+                ),
+                el(
+                  'span',
+                  { className: 'row start' },
+                  button('Use as my draft', () => done({ use: d })),
+                  canPublish ? button('Publish', () => done({ publish: d }), 'primary') : null,
+                ),
+              ),
+            ),
+          ),
+          el(
+            'div',
+            { className: 'row' },
+            button('Close', () => done(null)),
+          ),
+        ]);
+        if (picked?.use) {
+          await save(e.key, e.type, picked.use.value);
+          await reload();
+          toast(`Copied ${picked.use.by}'s draft into yours`);
+        } else if (picked?.publish) {
+          const d = picked.publish;
+          if (!(await confirmBox(`Publish ${d.by}'s draft of "${e.key}"?`, 'Publish'))) return;
+          await api(`/entries/${encodeURIComponent(e.key)}/publish`, { method: 'POST', body: { rev: d.rev, from: d.by } });
+          await reload();
+          toast('Published');
+        }
+      }),
+    );
+    const discardButton = button(
+      'Discard draft',
+      guard(async () => {
+        if (current) await finish(current);
+        const e = selected();
+        if (!e?.mine || !(await confirmBox(`Discard your draft of "${e.key}"?`, 'Discard'))) return;
+        const r = await api(`/entries/${encodeURIComponent(e.key)}/discard`, { method: 'POST', body: { rev: e.rev } });
+        if (r.removed) return location.reload();
+        refresh(r);
+        say('');
+        toast('Draft discarded');
+      }),
+      'danger',
+    );
+    const fieldTools = group('field', what, historyButton, sharedButton, shareButton, discardButton);
     fieldTools.setAttribute('role', 'group');
     fieldTools.setAttribute('aria-label', 'Selected field');
     rich.classList.add('group', 'field');
     syncField = () => {
       const e = current && entries.get(storeKey(current.dataset.cms));
-      // History and Discard only mean something for a field with saved changes.
+      // These only mean something for a field with saved content.
       fieldTools.hidden = !(editing && current && current.isConnected && e);
       what.textContent = current?.dataset.cms ?? '';
       what.title = what.textContent;
-      const discard = fieldTools.querySelector('.danger');
-      discard.hidden = !e || e.status === 'published';
+      historyButton.hidden = !e || (e.value === null && !e.mine);
+      shareButton.hidden = !e?.mine;
+      shareButton.textContent = e?.share ? (e.share === 'all' ? 'Shared with everyone' : `Shared with ${e.share.length}`) : 'Share…';
+      sharedButton.hidden = !e?.shared?.length;
+      sharedButton.textContent =
+        e?.shared?.length === 1 ? `${e.shared[0].by.split('@')[0]}'s draft` : `${e?.shared?.length ?? 0} shared drafts`;
+      discardButton.hidden = !e?.mine;
     };
     toggle.classList.add('mode');
     mainButton.classList.add('primary');
@@ -1510,20 +1630,7 @@
       fieldTools,
       rich,
       sep(),
-      group(
-        'publish',
-        mainButton,
-        canPublish
-          ? button(
-              'Schedule',
-              guard(async () => {
-                const at = await askTime();
-                if (at) await publish(at);
-              }),
-              'outline',
-            )
-          : null,
-      ),
+      group('publish', mainButton, scheduleButton),
       tools,
       sep(),
       group(

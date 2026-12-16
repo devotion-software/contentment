@@ -65,16 +65,23 @@ test('draft, publish, schedule, history, restore', async (t) => {
   const ed = await login('editor'),
     pub = await login('publisher');
   const save = (value, rev, as = ed) => call('/api/entries/title', { method: 'PUT', as, body: { type: 'text', value, rev } });
+  const publish = (body, as = pub) => call('/api/entries/title/publish', { method: 'POST', as, body });
   assert.equal((await save('One', 0)).data.status, 'unpublished');
   assert.deepEqual((await call('/api/content')).data, {});
-  assert.equal((await call('/api/entries/title/publish', { method: 'POST', as: ed, body: { rev: 1 } })).status, 403);
-  await call('/api/entries/title/publish', { method: 'POST', as: pub, body: { rev: 1 } });
+  assert.equal((await publish({ rev: 1 }, ed)).status, 403);
+  // The editor's draft is theirs: a publisher can publish it once it is shared with them (here by asking for a review).
+  assert.equal((await publish({ rev: 1 })).status, 400);
+  assert.equal((await publish({ rev: 1, from: 'editor@x.test' })).status, 400);
+  await call('/api/entries/title/review', { method: 'POST', as: ed, body: { rev: 1 } });
+  assert.equal((await publish({ rev: 1, from: 'editor@x.test' })).status, 200);
   assert.equal((await call('/api/content')).data.title.value, 'One');
+  const two = await save('Two', 0);
+  assert.equal(two.data.status, 'changed');
   assert.equal((await save('stale', 0)).status, 409);
-  await save('Two', 1);
+  await call('/api/entries/title/share', { method: 'POST', as: ed, body: { with: 'all' } });
   // Wide enough that a slow disk (each write is flushed) cannot reach the scheduled time before the first check.
   const at = Date.now() + 400;
-  await call('/api/entries/title/publish', { method: 'POST', as: pub, body: { rev: 2, at } });
+  assert.equal((await publish({ rev: two.data.rev, at, from: 'editor@x.test' })).status, 200);
   assert.equal((await call('/api/content')).data.title.value, 'One');
   await new Promise((r) => setTimeout(r, at - Date.now() + 30));
   assert.equal((await call('/api/content')).data.title.value, 'Two');
@@ -83,9 +90,71 @@ test('draft, publish, schedule, history, restore', async (t) => {
     versions.map((v) => v.state),
     ['live', 'old'],
   );
-  const restored = await call('/api/entries/title/restore', { method: 'POST', as: ed, body: { rev: 2, versionId: versions[1].id } });
+  const restored = await call('/api/entries/title/restore', { method: 'POST', as: ed, body: { rev: 0, versionId: versions[1].id } });
   assert.equal(restored.data.value, 'One');
   assert.equal(restored.data.status, 'changed');
+});
+
+test('drafts are personal until shared or published', async (t) => {
+  const { call, login, config, done } = await setup();
+  t.after(done);
+  const ed = await login('editor'),
+    pub = await login('publisher'),
+    adm = await login('admin');
+  const put = (as, value, rev = 0) => call('/api/entries/home', { method: 'PUT', as, body: { type: 'text', value, rev } });
+  const seen = async (as) => (await call('/api/entries?keys=home', { as })).data[0];
+  const shared = async (as) => (await seen(as))?.shared.map((d) => [d.by, d.value]);
+  await put(pub, 'Live');
+  await call('/api/entries/home/publish', { method: 'POST', as: pub, body: { rev: 1 } });
+
+  // Two people edit the same text: each sees their own, visitors see what is live.
+  await put(ed, 'Editor draft');
+  await put(pub, 'Publisher draft');
+  assert.deepEqual([(await seen(ed)).value, (await seen(ed)).mine, (await seen(ed)).status], ['Editor draft', true, 'changed']);
+  assert.equal((await seen(pub)).value, 'Publisher draft');
+  assert.deepEqual([(await seen(adm)).value, (await seen(adm)).mine, (await seen(adm)).otherDrafts], ['Live', false, 2]);
+  assert.deepEqual(await shared(adm), []);
+  assert.equal((await call('/api/content')).data.home.value, 'Live');
+
+  // Sharing: with chosen people, with everyone, or nobody again.
+  const share = (as, body) => call('/api/entries/home/share', { method: 'POST', as, body });
+  assert.equal((await share(adm, { with: 'all' })).status, 400, 'nothing of theirs to share');
+  assert.equal((await share(ed, { with: ['not an email'] })).status, 400);
+  assert.equal((await share(ed, { with: ['ADMIN@x.test'] })).data.share[0], 'admin@x.test');
+  assert.deepEqual(await shared(adm), [['editor@x.test', 'Editor draft']]);
+  assert.deepEqual(await shared(pub), []);
+  await share(ed, { with: 'all' });
+  assert.deepEqual(await shared(pub), [['editor@x.test', 'Editor draft']]);
+  // Sharing outlives further edits.
+  await put(ed, 'Editor draft 2', (await seen(ed)).rev);
+  assert.deepEqual(await shared(pub), [['editor@x.test', 'Editor draft 2']]);
+  await share(ed, { with: 'none' });
+  assert.deepEqual(await shared(pub), []);
+
+  // Publishing one person's draft leaves the other's alone; discarding takes only your own.
+  const mine = await seen(pub);
+  await call('/api/entries/home/publish', { method: 'POST', as: pub, body: { rev: mine.rev } });
+  assert.equal((await call('/api/content')).data.home.value, 'Publisher draft');
+  assert.deepEqual([(await seen(pub)).mine, (await seen(ed)).value], [false, 'Editor draft 2']);
+  const gone = await call('/api/entries/home/discard', { method: 'POST', as: ed, body: { rev: (await seen(ed)).rev } });
+  assert.deepEqual([gone.data.value, gone.data.mine], ['Publisher draft', false]);
+  assert.equal((await call('/api/entries/home/discard', { method: 'POST', as: ed, body: { rev: 0 } })).status, 400);
+
+  // A draft saved as your own value disappears: nothing is waiting.
+  assert.equal((await put(ed, 'Publisher draft')).data.mine, false);
+
+  // Rows saved before personal drafts: the single draft belongs to whoever saved it last, shared with everyone.
+  const storage = createStorage(config);
+  t.after(() => storage.close?.());
+  const sha = (await import('node:crypto')).createHash('sha256').update('legacy').digest('hex');
+  const legacy = { key: 'legacy', type: 'text', rev: 3, draft: 'Old draft', updatedBy: 'editor@x.test', updatedAt: 1, releases: [] };
+  await storage.put(`entries/${sha}.json`, JSON.stringify(legacy), { type: 'application/json' });
+  const old = (await call('/api/entries?keys=legacy', { as: pub })).data[0];
+  assert.deepEqual([old.value, old.shared[0].by, old.shared[0].value], [null, 'editor@x.test', 'Old draft']);
+  const theirs = (await call('/api/entries?keys=legacy', { as: ed })).data[0];
+  assert.deepEqual([theirs.value, theirs.mine, theirs.rev], ['Old draft', true, 3]);
+  assert.equal((await call('/api/entries/legacy', { method: 'PUT', as: ed, body: { type: 'text', value: 'Newer', rev: 3 } })).status, 200);
+  assert.equal((await call('/api/entries?keys=legacy', { as: pub })).data[0].shared[0].value, 'Newer');
 });
 
 test('authentication, CSRF and rate limiting', async (t) => {

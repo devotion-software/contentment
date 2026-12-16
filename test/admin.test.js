@@ -95,16 +95,20 @@ test('review: editors ask, publishers approve or send back; comments', async (t)
   await editor('PUT', '/entries/about', { type: 'text', value: 'Draft 2', rev: draft.rev });
   assert.equal((await api('GET', '/reviews')).data[0].stale, true);
   assert.equal((await editor('POST', '/entries/about/review/decline', {})).status, 403);
-  const sent = (await api('POST', '/entries/about/review/decline', { note: 'Dates are wrong' })).data;
+  assert.equal((await api('POST', '/entries/about/review/decline', { note: 'Dates are wrong' })).status, 200);
+  const sent = (await editor('GET', '/entries?keys=about')).data[0];
   assert.deepEqual([sent.review.state, sent.review.response], ['changes', 'Dates are wrong']);
   assert.equal((await api('GET', '/reviews')).data.length, 0);
-  // Ask again, then approve by publishing; the request is cleared.
+  // Ask again, then approve by publishing the editor's draft; the request goes with it.
   const now = (await editor('GET', '/entries/about/versions')).status;
   assert.equal(now, 200);
-  const rev = (await api('GET', '/entries?keys=about')).data[0].rev;
+  const rev = (await editor('GET', '/entries?keys=about')).data[0].rev;
   await editor('POST', '/entries/about/review', { rev });
-  const pub = await api('POST', '/entries/about/publish', { rev });
-  assert.equal(pub.data.review, undefined);
+  const shown = (await api('GET', '/entries?keys=about')).data[0];
+  assert.deepEqual([shown.mine, shown.shared[0].by, shown.shared[0].value], [false, 'editor@x.test', 'Draft 2']);
+  const pub = await api('POST', '/entries/about/publish', { rev, from: 'editor@x.test' });
+  assert.equal(pub.status, 200);
+  assert.equal((await editor('GET', '/entries?keys=about')).data[0].review, undefined);
   assert.deepEqual(events, ['review_requested', 'changes_requested', 'review_requested', 'published']);
   // Items work the same way, and comments belong to their author.
   const post = (await editor('POST', '/collections/posts/items', { value: { title: 'Hi' } })).data;

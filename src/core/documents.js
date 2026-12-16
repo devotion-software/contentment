@@ -21,11 +21,15 @@ import {
   COLLECTION_SCOPE,
 } from './shared.js';
 import { ITEMS } from './items.js';
+import { ownerOf, draftsOf, personal, canSee, checkOwnRev, setOwnDraft, empty, describeFor, describeAll, parseShare } from './drafts.js';
 
 export function setupDocuments(ctx) {
   const { route, storage, records, collections, languages, hooks, richOpts, publicAge } = ctx;
 
-  /** Published content. Pass the keys you need to avoid reading everything. draft: true shows drafts (previews). */
+  /**
+   * Published content. Pass the keys you need to avoid reading everything.
+   * draft: a preview link's record ({ by }) shows the drafts of the person who made the link, over what is live.
+   */
   async function getContent(keys, { draft = false } = {}) {
     const age = draft ? 0 : publicAge;
     const rows = keys
@@ -33,7 +37,8 @@ export function setupDocuments(ctx) {
       : await records.list('entries/', age);
     const out = {};
     for (const row of rows.filter(exists)) {
-      const v = draft ? { value: row.draft } : liveOf(row);
+      const own = draft && draftsOf(row)[draft.by];
+      const v = own ? { value: own.value } : liveOf(row);
       if (v) out[row.key] = { type: row.type, value: v.value };
     }
     return out;
@@ -44,15 +49,17 @@ export function setupDocuments(ctx) {
   async function previewOk(token) {
     if (typeof token !== 'string' || !/^[\w-]{30,60}$/.test(token)) return false;
     const r = await records.read(previewPath(token));
-    return !!r && r.expires > Date.now();
+    return r && r.expires > Date.now() ? { by: r.by } : false;
   }
 
   route('GET', '/reviews', forTokens('publisher'), async ({ user }) => {
     const mine = user.role === 'admin';
     const out = [];
     for (const r of (await records.list('entries/')).filter(exists)) {
-      if (r.review?.state === 'requested' && (mine || allowsPage(user.scope, r.key)))
-        out.push({ kind: 'page', key: r.key, title: r.key, ...r.review, stale: r.review.rev !== r.rev });
+      if (!mine && !allowsPage(user.scope, r.key)) continue;
+      for (const [owner, d] of Object.entries(draftsOf(r)))
+        if (d.review?.state === 'requested')
+          out.push({ kind: 'page', key: r.key, title: r.key, ...d.review, by: owner, stale: d.review.rev !== d.rev });
     }
     for (const c of collections.values()) {
       if (!mine && !allowsCollection(user.scope, c.name)) continue;
@@ -83,7 +90,7 @@ export function setupDocuments(ctx) {
     if (!Number.isInteger(hours) || hours < 1 || hours > 168) throw new HttpError(400, 'Choose 1 to 168 hours');
     const token = s.token();
     const expires = Date.now() + hours * 3600000;
-    await records.create(previewPath(token), { expires, by: user.email });
+    await records.create(previewPath(token), { expires, by: ownerOf(user) });
     return json({ token, expires }, 201);
   });
   route('DELETE', '/previews', forTokens('publisher'), async () => {
@@ -97,7 +104,8 @@ export function setupDocuments(ctx) {
     return json(
       rows
         .filter(exists)
-        .map(describe)
+        .map((row) => describeFor(row, user))
+        .filter((e) => e.value !== null || e.shared.length)
         .filter((e) => user.role === 'admin' || allowsPage(user.scope, e.key))
         .sort((a, b) => a.key.localeCompare(b.key)),
     );
@@ -108,21 +116,38 @@ export function setupDocuments(ctx) {
   route('PUT', '/entries/([^/]+)', forTokens('editor', PAGE_SCOPE), async ({ req, user, params: [key] }) => {
     const { type, value, rev } = await readJson(req);
     return json(
-      describe(
-        await change(key, (row) => {
-          if (exists(row)) checkRev(row, rev);
-          else if (rev !== 0) throw new HttpError(409, 'This content no longer exists');
-          const t = exists(row) ? row.type : type;
+      describeFor(
+        await change(key, (old) => {
+          // Saving always changes the person's own draft, so only their own earlier saves can clash with it.
+          const row = exists(old) ? personal(old) : { key, type, rev: old?.rev ?? 0, releases: [], drafts: {} };
+          checkOwnRev(row, ownerOf(user), rev);
+          const t = row.type;
           const [base, lang] = key.split('@');
           if (lang !== undefined && !languages?.others.includes(lang)) throw new HttpError(400, 'That language is not set up');
           if ((t === 'seo') !== (base === 'seo-default' || base.startsWith('seo:')))
             throw new HttpError(400, 'Keys starting "seo" are for SEO settings');
-          const clean = s.cleanValue(t, value, richOpts);
-          // A discarded item keeps counting, so an old revision number can never match again.
-          return setDraft(exists(row) ? row : { key, type: t, rev: row?.rev ?? 0, releases: [] }, clean, user);
+          // A discarded entry keeps counting, so an old revision number can never match again.
+          return setOwnDraft(row, s.cleanValue(t, value, richOpts), user);
         }),
+        user,
       ),
     );
+  });
+
+  // Share your draft of a page entry: with everyone who edits ('all'), with chosen people (email addresses), or nobody.
+  route('POST', '/entries/([^/]+)/share', forTokens('editor', PAGE_SCOPE), async ({ req, user, params: [key] }) => {
+    const b = await readJson(req);
+    const share = parseShare(b.with);
+    const row = await change(key, (old) => {
+      mustExist(old);
+      const row = personal(old);
+      const d = row.drafts[ownerOf(user)];
+      if (!d) throw new HttpError(400, 'You have no draft of this to share');
+      if (share) d.share = share;
+      else delete d.share;
+      return row;
+    });
+    return json(describeFor(row, user));
   });
 
   /*
@@ -135,18 +160,42 @@ export function setupDocuments(ctx) {
         fn(rc, resolve(...rc.params.slice(0, params)), ...rc.params.slice(params)),
       );
     const change = (doc, fn) => records.update(doc.path, fn);
+    const out = (doc, row, user) => (doc.personal ? describeFor(row, user) : describe(row));
+    /** Personal drafts: the draft being acted on, `from` someone who shared it, or the person's own. */
+    const draftFor = (row, user, from) => {
+      const owner = from ? String(from).toLowerCase() : ownerOf(user);
+      const d = row.drafts[owner];
+      if (!d || !canSee(d, owner, user)) throw new HttpError(400, from ? 'That draft is not shared with you' : 'You have no draft of this');
+      return [owner, d];
+    };
 
     on('POST', '/publish', 'publisher', async ({ req, user }, doc) => {
-      const { rev, at } = await readJson(req);
-      const row = await change(doc, async (row) => {
-        mustExist(row);
-        checkRev(row, rev);
-        await doc.publishable?.(row.draft);
+      const { rev, at, from } = await readJson(req);
+      let published;
+      const row = await change(doc, async (old) => {
+        mustExist(old);
+        let row = old;
+        let value = row.draft;
+        if (doc.personal) {
+          row = personal(old);
+          const [owner, d] = draftFor(row, user, from);
+          if (rev !== d.rev) throw new HttpError(409, 'This draft was changed meanwhile. Reload to see the latest version');
+          value = d.value;
+          delete row.drafts[owner];
+          published = owner;
+        } else checkRev(row, rev);
+        await doc.publishable?.(value);
         const now = Date.now();
         if (at !== undefined && (!Number.isSafeInteger(at) || at <= now)) throw new HttpError(400, 'Scheduled time must be in the future');
         row.firstPublished ??= at ?? now;
-        if (at === undefined) delete row.review; // approved by publishing
-        row.releases.push({ id: versionId(at ?? now), value: row.draft, publishAt: at ?? now, by: user.email });
+        if (at === undefined && !doc.personal) delete row.review; // approved by publishing
+        row.releases.push({
+          id: versionId(at ?? now),
+          value,
+          publishAt: at ?? now,
+          by: user.email,
+          ...(published && published !== ownerOf(user) && { draftBy: published }),
+        });
         // The document keeps what is live or scheduled; replaced versions become history files.
         const [live, ...replaced] = row.releases.filter((v) => v.publishAt <= now).sort(newestFirst);
         for (const v of replaced) await records.create(`${doc.history}${v.id}.json`, v);
@@ -156,13 +205,24 @@ export function setupDocuments(ctx) {
       await prune(doc);
       await doc.changed?.();
       if (at === undefined) await hooks.emit({ event: 'published', ...doc.identify(row), by: user.email });
-      return json(describe(row));
+      return json(out(doc, row, user));
     });
 
     on('POST', '/discard', 'editor', async ({ req, user }, doc) => {
       const { rev } = await readJson(req);
-      const row = await change(doc, (row) => {
-        mustExist(row);
+      const row = await change(doc, (old) => {
+        mustExist(old);
+        if (doc.personal) {
+          // Throws away the person's own draft only; nobody else's.
+          const row = personal(old);
+          const [, d] = draftFor(row, user);
+          if (rev !== d.rev) throw new HttpError(409, 'This draft was changed meanwhile. Reload to see the latest version');
+          delete row.drafts[ownerOf(user)];
+          if (empty(row)) return { key: row.key, deleted: true, rev: row.rev };
+          row.rev += 1;
+          return row;
+        }
+        const row = old;
         checkRev(row, rev);
         const live = liveOf(row);
         if (live) return setDraft(row, live.value, user);
@@ -170,7 +230,10 @@ export function setupDocuments(ctx) {
         if (!doc.discardRemoves) throw new HttpError(400, 'There is no published version to go back to');
         return { key: row.key, deleted: true, rev: row.rev };
       });
-      return json(row.deleted ? { removed: true } : describe(row));
+      if (row.deleted) return json({ removed: true });
+      const shown = out(doc, row, user);
+      // Nothing of theirs left and nothing live: the page goes back to the text written in its HTML.
+      return json(doc.personal && shown.value === null ? { ...shown, removed: true } : shown);
     });
 
     // Asking a publisher to look at a draft. Editors cannot publish, so this is how their work goes live.
@@ -181,23 +244,42 @@ export function setupDocuments(ctx) {
     };
     on('POST', '/review', 'editor', async ({ req, user }, doc) => {
       const { rev, note: text } = await readJson(req);
-      const row = await change(doc, (row) => {
-        mustExist(row);
+      const row = await change(doc, (old) => {
+        mustExist(old);
+        if (doc.personal) {
+          // Asking for a review shows the person's draft to publishers.
+          const row = personal(old);
+          const [, d] = draftFor(row, user);
+          if (rev !== d.rev) throw new HttpError(409, 'This draft was changed meanwhile. Reload to see the latest version');
+          d.review = { state: 'requested', by: ownerOf(user), at: Date.now(), rev: d.rev, note: note(text) };
+          return row;
+        }
+        const row = old;
         checkRev(row, rev);
         return { ...row, review: { state: 'requested', by: user.email, at: Date.now(), rev: row.rev, note: note(text) } };
       });
       await hooks.emit({ event: 'review_requested', ...doc.identify(row), by: user.email });
-      return json(describe(row));
+      return json(out(doc, row, user));
     });
     on('POST', '/review/decline', 'publisher', async ({ req, user }, doc) => {
-      const { note: text } = await readJson(req);
-      const row = await change(doc, (row) => {
-        mustExist(row);
-        if (row.review?.state !== 'requested') throw new HttpError(400, 'Nobody has asked for a review');
-        return { ...row, review: { ...row.review, state: 'changes', decidedBy: user.email, decidedAt: Date.now(), response: note(text) } };
+      const { note: text, from } = await readJson(req);
+      const row = await change(doc, (old) => {
+        mustExist(old);
+        const decided = (review) => ({ ...review, state: 'changes', decidedBy: user.email, decidedAt: Date.now(), response: note(text) });
+        if (doc.personal) {
+          const row = personal(old);
+          // Without `from`, the only draft waiting for review is meant.
+          const waiting = Object.entries(row.drafts).filter(([, x]) => x.review?.state === 'requested');
+          const d = from ? row.drafts[String(from).toLowerCase()] : waiting.length === 1 ? waiting[0][1] : null;
+          if (d?.review?.state !== 'requested') throw new HttpError(400, 'Nobody has asked for a review');
+          d.review = decided(d.review);
+          return row;
+        }
+        if (old.review?.state !== 'requested') throw new HttpError(400, 'Nobody has asked for a review');
+        return { ...old, review: decided(old.review) };
       });
       await hooks.emit({ event: 'changes_requested', ...doc.identify(row), by: user.email });
-      return json(describe(row));
+      return json(out(doc, row, user));
     });
     on('POST', '/comments', 'editor', async ({ req, user }, doc) => {
       const { text } = await readJson(req);
@@ -211,7 +293,7 @@ export function setupDocuments(ctx) {
           ),
         };
       });
-      return json(describe(row), 201);
+      return json(out(doc, row, user), 201);
     });
     on('DELETE', '/comments/([\\w-]+)', 'editor', async ({ user }, doc, id) => {
       const row = await change(doc, (row) => {
@@ -221,7 +303,7 @@ export function setupDocuments(ctx) {
         if (mine.by !== user.email && user.role !== 'admin') throw new HttpError(403, 'Only the author or an admin can remove a comment');
         return { ...row, comments: row.comments.filter((c) => c.id !== id) };
       });
-      return json(describe(row));
+      return json(out(doc, row, user));
     });
 
     on('GET', '/versions', 'editor', async (rc, doc) => {
@@ -245,18 +327,17 @@ export function setupDocuments(ctx) {
     on('POST', '/restore', 'editor', async ({ req, user }, doc) => {
       const { rev, versionId: wanted } = await readJson(req);
       if (typeof wanted !== 'string' || !/^[\w-]{1,40}$/.test(wanted)) throw new HttpError(404, 'No such version');
-      return json(
-        describe(
-          await change(doc, async (row) => {
-            mustExist(row);
-            checkRev(row, rev);
-            const v = row.releases.find((x) => x.id === wanted) ?? (await records.read(`${doc.history}${wanted}.json`));
-            if (!v) throw new HttpError(404, 'No such version');
-            // Fields may have been added or removed since that version.
-            return setDraft(row, doc.restore(v.value, row), user);
-          }),
-        ),
-      );
+      const row = await change(doc, async (old) => {
+        mustExist(old);
+        const row = doc.personal ? personal(old) : old;
+        if (doc.personal) checkOwnRev(row, ownerOf(user), rev);
+        else checkRev(row, rev);
+        const v = row.releases.find((x) => x.id === wanted) ?? (await records.read(`${doc.history}${wanted}.json`));
+        if (!v) throw new HttpError(404, 'No such version');
+        // Fields may have been added or removed since that version. A restored version becomes the person's own draft.
+        return doc.personal ? setOwnDraft(row, doc.restore(v.value, row), user) : setDraft(row, doc.restore(v.value, row), user);
+      });
+      return json(out(doc, row, user));
     });
 
     on('DELETE', '/scheduled/([\\w-]+)', 'publisher', async (rc, doc, id) => {
@@ -284,17 +365,18 @@ export function setupDocuments(ctx) {
     path: entryPath(s.checkKey(key)),
     history: historyPrefix(key),
     discardRemoves: true,
+    personal: true,
     identify: () => ({ kind: 'page', key }),
     // Old versions are cleaned again on the way back, as the rules may have changed (or the file was imported).
     restore: (value, row) => s.cleanValue(row.type, value, richOpts),
   }));
   documentRoutes(`${ITEMS}/([\\w-]+)`, 2, COLLECTION_SCOPE, (name, id) => ctx.itemDoc(name, id));
 
-  /** Every content entry with its draft and status, for tools and scripts. */
+  /** Every content entry with everyone's drafts and its status, for tools and scripts. */
   const entries = async () =>
     (await records.list('entries/'))
       .filter(exists)
-      .map(describe)
+      .map(describeAll)
       .sort((a, b) => a.key.localeCompare(b.key));
 
   return { getContent, previewOk, entries };

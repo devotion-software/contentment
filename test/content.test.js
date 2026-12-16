@@ -160,6 +160,8 @@ test('preview links show drafts to people without accounts', async (t) => {
       }),
   );
   await add('posts', { title: 'Unpublished idea' }, false);
+  // A preview link shows the page drafts of the person who made it.
+  as('editor');
   await call('/entries/home', 'PUT', { type: 'text', value: 'Draft home', rev: 0 });
   const PAGE =
     '<head><title>T</title></head><body><h1 data-cms="home">x</h1><ul data-cms-collection="posts" data-cms-sort="title"><template><li data-field="title"></li></template></ul></body>';

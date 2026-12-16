@@ -632,7 +632,7 @@
       const keys = [...new Set(p.parts.filter((x) => x.kind === 'area').map((x) => x.key))];
       p.name = p.path === '/' ? 'Home' : (shared && p.title.endsWith(shared) ? p.title.slice(0, -shared.length) : p.title).trim() || p.path;
       p.keys = keys;
-      p.waiting = keys.filter((k) => entries.get(k) && entries.get(k).status !== 'published').length;
+      p.waiting = keys.filter((k) => entries.get(k)?.mine).length; // your own drafts on this page
       p.from = from.get(p.path) ?? [];
       p.to = p.links.filter((l) => byPath.has(l));
       p.orphan = p.path !== '/' && !p.from.length;
@@ -1071,12 +1071,7 @@
       return el(
         'div',
         { className: `blk t-${part.type}`, title: part.key },
-        el(
-          'span',
-          { className: 'what' },
-          el('span', { className: 'clip', textContent: text }),
-          e && e.status !== 'published' ? statusBadge(e) : null,
-        ),
+        el('span', { className: 'what' }, el('span', { className: 'clip', textContent: text }), e?.mine ? statusBadge(e) : null),
         el('span', { className: 'kind', textContent: TYPES[part.type] ?? part.type }),
       );
     };
@@ -1203,9 +1198,11 @@
     const entries = (await api('/entries')).filter(keep);
     const search = input({ placeholder: 'Search content', type: 'search', ariaLabel: 'Search content' });
     const list = el('div');
+    // Drafts are personal: yours, the ones others shared with you, and what is live.
     const kinds = [
       ['all', 'All', () => true],
-      ['draft', 'Not published', (e) => e.status !== 'published'],
+      ['draft', 'Your drafts', (e) => e.mine],
+      ['shared', 'Shared with you', (e) => e.shared?.length > 0],
       ['live', 'Published', (e) => e.status === 'published'],
     ];
     filters[tab] ??= 'all';
@@ -1213,7 +1210,8 @@
     const show = () => {
       const q = search.value.toLowerCase();
       const pass = kinds.find((k) => k[0] === filters[tab])[2];
-      const found = entries.filter((e) => pass(e) && `${label(e.key)} ${preview(e.type, e.value)}`.toLowerCase().includes(q));
+      const shownValue = (e) => e.value ?? e.shared?.[0]?.value;
+      const found = entries.filter((e) => pass(e) && `${label(e.key)} ${preview(e.type, shownValue(e))}`.toLowerCase().includes(q));
       seg.replaceChildren(
         ...kinds.map(([key, text, test]) => {
           const b = button(
@@ -1246,14 +1244,21 @@
                   'primary',
                 )
               : null;
-            if (publish && e.status === 'published') {
+            if (publish && !e.mine) {
               publish.disabled = true;
-              publish.title = 'Nothing new to publish';
+              publish.title = 'You have no draft of this to publish';
             }
             return row({
-              title: seo ? label(e.key) : preview(e.type, e.value) || label(e.key),
-              badges: [statusBadge(e), reviewBadge(e)],
-              text: seo ? preview(e.type, e.value) : null,
+              title: seo ? label(e.key) : preview(e.type, shownValue(e)) || label(e.key),
+              badges: [
+                e.value === null ? badge('Not published', 'muted') : statusBadge(e),
+                reviewBadge(e),
+                e.share ? badge(e.share === 'all' ? 'Shared with everyone' : `Shared with ${e.share.length}`, 'muted') : null,
+                e.shared?.length
+                  ? badge(e.shared.length === 1 ? `Draft from ${e.shared[0].by}` : `${e.shared.length} shared drafts`, 'warn')
+                  : null,
+              ],
+              text: seo ? preview(e.type, shownValue(e)) : null,
               meta: [
                 seo ? null : el('code', { textContent: e.key }),
                 TYPES[e.type] ?? e.type,
@@ -1272,7 +1277,23 @@
                 ),
                 publish,
                 more(`More actions for ${label(e.key)}`, [
-                  canPublish
+                  e.shared?.length
+                    ? button(
+                        'Shared drafts…',
+                        guard(async () => {
+                          if (await sharedDrafts(e, path)) await open(tab);
+                        }),
+                      )
+                    : null,
+                  e.mine
+                    ? button(
+                        'Share…',
+                        guard(async () => {
+                          if (await shareDraft(e, path)) await open(tab);
+                        }),
+                      )
+                    : null,
+                  canPublish && e.mine
                     ? button(
                         'Schedule…',
                         guard(async () => {
@@ -1321,6 +1342,95 @@
     });
 
   /** Review buttons for a page entry or item. path is its API path; again() reloads the screen. */
+  /** Who sees your draft: only you, everyone who edits, or chosen people. Resolves true when changed. */
+  async function shareDraft(e, path) {
+    const chosen = await modal(`Share your draft of "${label(e.key)}"`, (done) => {
+      const now = e.share === 'all' ? 'all' : Array.isArray(e.share) ? 'some' : 'none';
+      const radio = (value, text) =>
+        el('label', { className: 'choice' }, el('input', { type: 'radio', name: 'share', value, checked: now === value }), ` ${text}`);
+      const emails = el('textarea', {
+        rows: 2,
+        placeholder: 'name@example.com, other@example.com',
+        value: Array.isArray(e.share) ? e.share.join(', ') : '',
+      });
+      return [
+        el('p', { className: 'muted', textContent: 'Only you see your draft until you share or publish it.' }),
+        radio('none', 'Only me'),
+        radio('all', 'Everyone who edits this site'),
+        radio('some', 'These people:'),
+        emails,
+        el(
+          'div',
+          { className: 'row' },
+          button('Cancel', () => done(null)),
+          button(
+            'Save',
+            () => {
+              const pick = emails.closest('dialog').querySelector('input[name=share]:checked')?.value;
+              const list = emails.value.split(/[\s,;]+/).filter(Boolean);
+              done(pick === 'all' ? 'all' : pick === 'some' && list.length ? list : 'none');
+            },
+            'primary',
+          ),
+        ),
+      ];
+    });
+    if (!chosen) return false;
+    await api(path + '/share', { method: 'POST', body: { with: chosen } });
+    toast(chosen === 'none' ? 'Only you see this draft.' : chosen === 'all' ? 'Shared with everyone.' : `Shared with ${chosen.length}.`);
+    return true;
+  }
+
+  /** Other people's drafts shared with you: take one as your own, publish it, or send a review back. */
+  async function sharedDrafts(e, path) {
+    const picked = await modal(`Drafts of "${label(e.key)}" shared with you`, (done) => [
+      el(
+        'div',
+        { className: 'changes' },
+        ...e.shared.map((d) =>
+          el(
+            'div',
+            { className: 'item' },
+            el(
+              'span',
+              {},
+              el('strong', { textContent: preview(e.type, d.value) || '(empty)' }),
+              el('br'),
+              el('small', { textContent: `${d.by} · ${new Date(d.at).toLocaleString()}${d.review ? ' · asked for a review' : ''}` }),
+            ),
+            el(
+              'span',
+              { className: 'row start' },
+              button('Use as my draft', () => done({ use: d })),
+              canPublish && d.review ? button('Send back…', () => done({ decline: d })) : null,
+              canPublish ? button('Publish', () => done({ publish: d }), 'primary') : null,
+            ),
+          ),
+        ),
+      ),
+      el(
+        'div',
+        { className: 'row' },
+        button('Close', () => done(null)),
+      ),
+    ]);
+    if (picked?.use) {
+      await api(path, { method: 'PUT', body: { type: e.type, value: picked.use.value, rev: e.rev } });
+      toast(`Copied ${picked.use.by}'s draft into yours.`);
+    } else if (picked?.publish) {
+      const d = picked.publish;
+      if (!(await confirmBox(`Publish ${d.by}'s draft of "${label(e.key)}"?`, 'Publish'))) return false;
+      await api(path + '/publish', { method: 'POST', body: { rev: d.rev, from: d.by } });
+      toast('Published.');
+    } else if (picked?.decline) {
+      const note = await askNote('Send back with a note', 'Send back', 'What needs changing?');
+      if (note === null) return false;
+      await api(path + '/review/decline', { method: 'POST', body: { note, from: picked.decline.by } });
+      toast('Sent back.');
+    } else return false;
+    return true;
+  }
+
   function reviewButtons(doc, path, again) {
     const act = (label, fn, cls) =>
       button(
@@ -1332,7 +1442,8 @@
         cls,
       );
     const out = [];
-    if (!canPublish && doc.status !== 'published') {
+    // Page content (which has `mine`): only your own draft can be sent. Collection items have one shared draft.
+    if (!canPublish && (doc.mine ?? doc.status !== 'published')) {
       out.push(
         act(doc.review?.state === 'requested' && !doc.review.stale ? 'Review requested' : 'Ask for review…', async () => {
           const note = await askNote('Ask for a review', 'Send', 'What should the reviewer look at?');

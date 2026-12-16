@@ -212,7 +212,7 @@ export function setupSeo(ctx) {
       },
       draft ? { ...meta, referrer: 'no-referrer' } : meta,
     ); // the preview secret is in the address: never send it on
-    return { html: out, status: meta.status, preview: draft };
+    return { html: out, status: meta.status, preview: !!draft };
   }
 
   async function sitemap() {

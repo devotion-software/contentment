@@ -378,6 +378,7 @@ export interface CMS {
   /** Checks storage can be reached and supports conditional writes. Throws if not. */
   checkStorage(): Promise<void>;
   /** Every entry, drafts included. */
+  /** Every page content entry with what is live and everyone's drafts ({ by, value, at, share, review }). */
   entries(): Promise<unknown[]>;
   userCount(): Promise<number>;
   exportBundle(options?: { users?: boolean }): AsyncIterable<string>;

@@ -1,0 +1,138 @@
+/*
+ * Personal drafts for page content. Each person's unpublished edits are their own: others keep seeing what is
+ * published until the draft is published or its owner shares it (with everyone, or with chosen people). Asking for a
+ * review shares the draft with publishers.
+ *
+ * A row keeps `drafts: { [email]: { value, rev, at, share?, review? } }`. Rows written before personal drafts have a
+ * single `draft` everyone shared; it is read as a draft by whoever last saved it, shared with everyone, and converted
+ * the next time the row is written.
+ */
+import { HttpError, liveOf } from './shared.js';
+
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const RANK = { editor: 1, publisher: 2, admin: 3 };
+const canPublish = (user) => (RANK[user.role] ?? 0) >= RANK.publisher;
+/** Whose drafts a request works on: the person's, also when they act through an API token. */
+export const ownerOf = (user) => String(user.account ?? user.email).toLowerCase();
+
+/** The row's personal drafts, converting an old shared draft on the fly. */
+export function draftsOf(row) {
+  if (row.drafts) return row.drafts;
+  const live = liveOf(row);
+  if (row.draft === undefined || row.draft === null || (live && same(live.value, row.draft))) return {};
+  const review = row.review && { ...row.review };
+  return {
+    [row.updatedBy ?? 'unknown']: { value: row.draft, rev: row.rev, at: row.updatedAt ?? 0, share: 'all', ...(review && { review }) },
+  };
+}
+
+/** The same row in the new shape, ready to change (only inside records.update). */
+export function personal(row) {
+  const drafts = draftsOf(row);
+  const { draft: _d, review: _r, ...rest } = row;
+  return { ...rest, drafts: structuredClone(drafts) };
+}
+
+/** Whether `user` may see the draft `owner` keeps: shared with them, or waiting for review and they publish. */
+export function canSee(d, owner, user) {
+  const me = ownerOf(user);
+  if (owner === me) return true;
+  if (d.share === 'all' || (Array.isArray(d.share) && d.share.includes(me))) return true;
+  return d.review?.state === 'requested' && canPublish(user);
+}
+
+/** Checks the revision a person last saw of their own draft (or of the row, when they have none yet). */
+export function checkOwnRev(row, owner, rev) {
+  // Without a draft of their own there is nothing of theirs to overwrite, so any revision is fine.
+  const d = row.drafts[owner];
+  if (d && rev !== d.rev) throw new HttpError(409, 'This was changed meanwhile. Reload to see the latest version');
+}
+
+/** Saves `value` as `user`'s draft. A draft that is the same as what is live is dropped: nothing is waiting. */
+export function setOwnDraft(row, value, user) {
+  const live = liveOf(row);
+  const me = ownerOf(user);
+  const old = row.drafts[me];
+  row.rev += 1;
+  row.updatedAt = Date.now();
+  row.updatedBy = user.email;
+  if (live && same(live.value, value)) delete row.drafts[me];
+  // Sharing and a review request stay with the draft (the request then shows it changed since it was asked).
+  else
+    row.drafts[me] = {
+      value,
+      rev: row.rev,
+      at: row.updatedAt,
+      by: user.email,
+      ...(old?.share && { share: old.share }),
+      ...(old?.review && { review: old.review }),
+    };
+  return row;
+}
+
+/** Whether nothing is left of the row: nothing live, scheduled or drafted. */
+export const empty = (row) => !row.releases.length && !Object.keys(row.drafts).length;
+
+/** An entry as one person sees it: their own draft, or what is live, and the drafts shared with them. */
+export function describeFor(row, user) {
+  const drafts = draftsOf(row);
+  const me = ownerOf(user);
+  const mine = drafts[me];
+  const live = liveOf(row);
+  const scheduled = row.releases
+    .filter((v) => v.publishAt > Date.now())
+    .sort((a, b) => a.publishAt - b.publishAt)
+    .map((v) => ({ id: v.id, at: v.publishAt }));
+  const others = Object.entries(drafts).filter(([owner]) => owner !== me);
+  return {
+    key: row.key,
+    type: row.type,
+    value: mine ? mine.value : (live?.value ?? null),
+    rev: mine ? mine.rev : row.rev,
+    mine: !!mine,
+    share: mine?.share ?? null,
+    updatedAt: mine?.at ?? row.updatedAt,
+    updatedBy: mine ? (mine.by ?? me) : row.updatedBy,
+    status: !live ? 'unpublished' : mine ? 'changed' : 'published',
+    scheduled,
+    review: mine?.review && { ...mine.review, stale: mine.review.rev !== mine.rev },
+    comments: (row.comments ?? []).slice(-50),
+    // Other people's drafts this person may see, and how many more there are (never whose or what).
+    shared: others
+      .filter(([owner, d]) => canSee(d, owner, user))
+      .map(([by, d]) => ({ by, value: d.value, rev: d.rev, at: d.at, review: d.review?.state === 'requested' ? d.review : undefined })),
+    otherDrafts: others.filter(([owner, d]) => !canSee(d, owner, user)).length,
+  };
+}
+
+/** Every draft of an entry, for scripts and the command line (`contentment list`). */
+export function describeAll(row) {
+  const live = liveOf(row);
+  const drafts = draftsOf(row);
+  return {
+    key: row.key,
+    type: row.type,
+    value: live?.value ?? null,
+    rev: row.rev,
+    updatedAt: row.updatedAt,
+    updatedBy: row.updatedBy,
+    status: !live ? 'unpublished' : Object.keys(drafts).length ? 'changed' : 'published',
+    drafts: Object.entries(drafts).map(([by, d]) => ({
+      by,
+      value: d.value,
+      at: d.at,
+      share: d.share ?? null,
+      review: d.review?.state ?? null,
+    })),
+  };
+}
+
+/** Who a draft is shared with: 'all', a list of email addresses, or nobody (null). */
+export function parseShare(v) {
+  if (v === null || v === undefined || v === 'none' || (Array.isArray(v) && !v.length)) return null;
+  if (v === 'all') return 'all';
+  if (!Array.isArray(v) || v.length > 50) throw new HttpError(400, 'Share with "all" or a list of up to 50 email addresses');
+  const out = [...new Set(v.map((e) => String(e).trim().toLowerCase()))];
+  if (out.some((e) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) || e.length > 200)) throw new HttpError(400, 'That is not an email address');
+  return out;
+}

@@ -144,6 +144,7 @@ export function setupItems(ctx) {
   }
 
   async function search(c, options, { draft = false } = {}) {
+    draft = !!draft; // a preview link's record: collection items still have one shared draft
     const q = parseQuery(c, options);
     let found;
     if (storage.index && !draft) {
@@ -167,6 +168,7 @@ export function setupItems(ctx) {
   /** Published items: find('posts', { where, search, sort, limit, offset, expand }). */
   const find = async (name, options = {}, mode) => search(collectionFor(name), options, mode);
   async function findBySlug(name, slug, options = {}, { draft = false } = {}) {
+    draft = !!draft; // a preview link's record: collection items still have one shared draft
     const c = collectionFor(name);
     const ref = await records.read(`slugs/${c.name}/${s.sha256(String(slug))}.json`, draft ? 0 : publicAge);
     const row = ref && (await records.read(itemPath(c.name, ref.id), draft ? 0 : publicAge));

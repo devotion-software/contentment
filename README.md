@@ -280,7 +280,7 @@ collections: {
 Single relations can be used in `data-cms-where`. `contentment scan` checks these paths.
 
 **Preview links.** In the dashboard, "Preview link" on an item makes an address (valid 1 to 7 days) that shows
-unpublished drafts to anyone holding it, with `noindex`. Revoke all links with `DELETE /cms/api/previews`.
+unpublished drafts to anyone holding it (for page content: the drafts of whoever made the link), with `noindex`. Revoke all links with `DELETE /cms/api/previews`.
 On an item page, editors see "Edit this …", which opens that item in the dashboard.
 
 ## SEO
@@ -368,6 +368,16 @@ See [docs/frameworks.md](docs/frameworks.md): Express, Hono, Next.js and SvelteK
 a person can work in and which page content they can touch: everything, nothing, or keys that start with certain text (`blog.`).
 Admins are never limited. API tokens can be limited too (and can only narrow their owner's limits). With host logins, return
 `scope: { collections: ['posts'], pages: ['blog.'] }` from `auth.getUser`; an unreadable scope means no access.
+
+**Drafts are personal.** Changes to page content are saved as the person's own draft: they see it on the page and in
+the dashboard, everyone else keeps seeing what is published. To show a draft to others, select the field and press
+**Share…** (or use Share… on Text content): with everyone who edits, or with chosen people by email. Drafts shared with
+you appear under the field and on Text content, where you can take one as your own draft or, as a publisher, publish it.
+Asking for a review shares the draft with publishers. Discarding throws away only your own draft. An API token works on
+the drafts of the person it belongs to. Preview links show the drafts of whoever made the link. Through the API:
+`POST /entries/<key>/share` with `{ "with": "all" | ["a@x.com"] | "none" }`, and `from: "<email>"` on publish (and on
+review/decline) to act on someone else's shared draft. Drafts saved before 0.14 were shared by everyone, so they carry
+over as drafts shared with everyone. Collection items still have one draft shared by everyone who can edit them.
 
 **Review.** Editors cannot publish. They press "Ask for review" (on a page, or on an item in the dashboard) with an optional note.
 Publishers see a Review tab, and either publish (which clears the request) or "Send back" with a note. Anyone who can edit can leave

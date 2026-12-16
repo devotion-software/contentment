@@ -83,6 +83,7 @@ export function setupSessions(ctx) {
     return {
       id: u.id,
       email: `${u.email} via ${rec.name}`.slice(0, 200),
+      account: u.email, // the person behind the token: their drafts are the token's
       role,
       csrf,
       cap: rec.cap,
