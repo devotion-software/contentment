@@ -79,14 +79,36 @@
 
   const UI_CSS = `
     :host, .cms-ui { font: 14px/1.4 system-ui, sans-serif; color: #17202a; }
-    .bar { position: fixed; z-index: 2147483000; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: center; width: max-content; max-width: 94vw; padding: 8px; background: #fff; border: 1px solid #d5d9e0; border-radius: 12px; box-shadow: 0 8px 30px #0003; }
+    .bar { position: fixed; z-index: 2147483000; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; flex-wrap: wrap; gap: 4px; align-items: center; justify-content: center; width: max-content; max-width: 94vw; padding: 6px; box-sizing: border-box; background: rgba(255, 255, 255, .78); -webkit-backdrop-filter: blur(16px) saturate(1.6); backdrop-filter: blur(16px) saturate(1.6); border: 1px solid rgba(23, 32, 42, .12); border-radius: 14px; box-shadow: 0 10px 34px rgba(16, 24, 40, .22), 0 1px 2px rgba(16, 24, 40, .08); }
+    @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .bar { background: rgba(255, 255, 255, .96); } }
+    .bar .group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+    .bar .group[hidden] { display: none; }
+    .bar .sep { width: 1px; align-self: stretch; margin: 4px 4px; background: rgba(23, 32, 42, .14); }
+    .bar .field { padding: 3px 3px 3px 10px; border-radius: 10px; background: rgba(36, 86, 214, .09); }
+    .bar .field .what { font-size: 12px; font-weight: 600; color: #2456d6; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .bar button { display: inline-flex; align-items: center; gap: 6px; border-radius: 9px; }
+    .bar button svg { flex: none; }
+    .bar button.ghost { border-color: transparent; background: transparent; color: #343a46; }
+    .bar button.ghost:hover:not(:disabled) { background: rgba(23, 32, 42, .07); }
+    .bar button.quiet { color: #5d6573; }
+    .bar button.mode { border-color: #2456d6; color: #2456d6; background: rgba(255, 255, 255, .7); font-weight: 600; }
+    .bar button.mode.on { background: #2456d6; color: #fff; }
+    .bar button.primary { font-weight: 600; box-shadow: 0 1px 2px rgba(36, 86, 214, .35); }
+    .bar button.primary:hover:not(:disabled) { background: #1d47b5; }
+    .bar button.outline:hover:not(:disabled) { background: #f3f5f9; }
+    .bar button.danger { color: #b3261e; }
+    .bar .richtools { order: -1; flex-basis: 100%; justify-content: center; padding: 4px; margin-bottom: 2px; }
+    .bar .richtools button { min-width: 30px; justify-content: center; }
+    .bar .field button { padding: 4px 9px; font-size: 13px; background: #fff; border-color: rgba(36, 86, 214, .25); }
+    .bar .field button.danger:hover { background: #fdecea; }
     button { font: inherit; padding: 6px 11px; border-radius: 7px; border: 1px solid #c8ced8; background: #fff; color: inherit; cursor: pointer; }
     button.primary { background: #2456d6; border-color: #2456d6; color: #fff; }
     button:disabled { background: #f3f4f6; border-color: #e3e6eb; color: #8b919c; cursor: default; }
     button.on { background: #e4ecff; border-color: #2456d6; }
-    .msg { padding: 0 6px; min-width: 80px; }
-    .msg.error { color: #b3261e; }
-    .state { display: inline-flex; align-items: center; gap: 6px; padding: 0 8px 0 4px; font-size: 13px; color: #343a46; }
+    .msg { position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); width: max-content; max-width: 90vw; padding: 6px 12px; border-radius: 9px; background: #1a1d23; color: #fff; font-size: 13px; box-shadow: 0 6px 20px #0003; pointer-events: none; }
+    .msg:empty { display: none; }
+    .msg.error { background: #b3261e; color: #fff; }
+    .state { display: inline-flex; align-items: center; gap: 6px; padding: 0 8px 0 6px; font-size: 13px; color: #343a46; white-space: nowrap; }
     .state::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #1f9d63; flex: none; }
     .state.draft::before { background: #d97706; }
     .state.bad::before { background: #c62828; }
@@ -1007,6 +1029,7 @@
     const ADMIN = me.admin || `${BASE}/admin`; // the dashboard's address (adminPath)
     const entries = new Map();
     let syncPublish = () => {}; // set once the bar exists
+    let syncField = () => {}; // likewise: shows what the selected field can do
     const loadEntries = async () => {
       await load('/entries', (list) => {
         for (const e of list) {
@@ -1257,6 +1280,7 @@
 
     async function activate(n) {
       current = n;
+      syncField();
       const key = storeKey(n.dataset.cms);
       const type = entries.get(key)?.type ?? entries.get(n.dataset.cms)?.type ?? typeOf(n);
       if (type === 'image' || type === 'link') {
@@ -1282,7 +1306,14 @@
       (e) => {
         if (!editing) return;
         const n = e.target.closest?.('[data-cms]');
-        if (!n) return;
+        if (!n) {
+          // A click on the page away from any field (not on the bar or a dialog) lets go of the selected one.
+          if (current && !current.isContentEditable && e.target.id !== 'contentment-root') {
+            current = null;
+            syncField();
+          }
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
         guard(() => activate(n))();
@@ -1344,6 +1375,7 @@
         document.documentElement.classList.toggle('contentment-editing', editing);
         placeItemButtons();
         focusable(editing);
+        syncField();
         say(editing ? 'Click anything outlined, or Tab to it and press Enter' : '');
       }),
     );
@@ -1398,15 +1430,88 @@
       state.textContent = parts.length ? parts.join(' · ') : 'All published';
       state.className = `state ${unsaved.size ? 'bad' : waiting.length || times.length ? 'draft' : 'live'}`;
       state.title = waiting.length ? 'Drafts are saved. Visitors see them only once they are published.' : '';
+      syncField();
     };
     syncPublish();
 
-    // Buttons a role does not get are null: leave them out (append would write the word "null").
+    // The bar, in groups: page status | editing mode | what the selected field can do (only while one is selected)
+    // | publishing | other tools | leaving. Buttons a role does not get are null and left out.
+    const group = (cls, ...kids) => el('span', { className: `group ${cls}` }, ...kids.filter((k) => k != null));
+    const sep = () => el('span', { className: 'sep', ariaHidden: 'true' });
+    const what = el('span', { className: 'what' });
+    const fieldTools = group(
+      'field',
+      what,
+      button(
+        'History',
+        guard(async () => {
+          if (current) await finish(current);
+          const e = selected();
+          if (e && (await history(e))) {
+            await reload();
+            say('Updated');
+          }
+        }),
+      ),
+      button(
+        'Discard draft',
+        guard(async () => {
+          if (current) await finish(current);
+          const e = selected();
+          if (!e || !(await confirmBox(`Discard the draft of "${e.key}"?`, 'Discard'))) return;
+          const r = await api(`/entries/${encodeURIComponent(e.key)}/discard`, { method: 'POST', body: { rev: e.rev } });
+          if (r.removed) return location.reload();
+          refresh(r);
+          say('');
+          toast('Draft discarded');
+        }),
+        'danger',
+      ),
+    );
+    fieldTools.setAttribute('role', 'group');
+    fieldTools.setAttribute('aria-label', 'Selected field');
+    rich.classList.add('group', 'field');
+    syncField = () => {
+      const e = current && entries.get(storeKey(current.dataset.cms));
+      // History and Discard only mean something for a field with saved changes.
+      fieldTools.hidden = !(editing && current && current.isConnected && e);
+      what.textContent = current?.dataset.cms ?? '';
+      what.title = what.textContent;
+      const discard = fieldTools.querySelector('.danger');
+      discard.hidden = !e || e.status === 'published';
+    };
+    toggle.classList.add('mode');
+    mainButton.classList.add('primary');
+    const ghost = (b) => {
+      b?.classList.add('ghost');
+      return b;
+    };
+    const signOut = signOutButton(me, guard);
+    signOut?.classList.add('ghost', 'quiet');
+    const tools = group(
+      'tools',
+      pageSeo
+        ? ghost(
+            button(
+              'SEO',
+              guard(async () => {
+                if (current) await finish(current);
+                const value = await editSeo(entries.get(pageSeo)?.value, 'SEO for this page');
+                if (value) await save(pageSeo, 'seo', value);
+              }),
+            ),
+          )
+        : null,
+    );
     bar.append(
-      ...[
-        state,
-        toggle,
-        rich,
+      state,
+      sep(),
+      toggle,
+      fieldTools,
+      rich,
+      sep(),
+      group(
+        'publish',
         mainButton,
         canPublish
           ? button(
@@ -1415,69 +1520,48 @@
                 const at = await askTime();
                 if (at) await publish(at);
               }),
+              'outline',
             )
           : null,
-        button(
-          'History',
-          guard(async () => {
-            if (current) await finish(current);
-            const e = selected();
-            if (e && (await history(e))) {
-              await reload();
-              say('Updated');
-            }
+      ),
+      tools,
+      sep(),
+      group(
+        'leave',
+        ghost(
+          button('Dashboard', () => {
+            location.href = ADMIN;
           }),
         ),
-        button(
-          'Discard',
-          guard(async () => {
-            if (current) await finish(current);
-            const e = selected();
-            if (!e || !(await confirmBox(`Discard the draft of "${e.key}"?`, 'Discard'))) return;
-            const r = await api(`/entries/${encodeURIComponent(e.key)}/discard`, { method: 'POST', body: { rev: e.rev } });
-            if (r.removed) return location.reload();
-            refresh(r);
-            say('');
-            toast('Draft discarded');
-          }),
-        ),
-        pageSeo
-          ? button(
-              'SEO',
-              guard(async () => {
-                if (current) await finish(current);
-                const value = await editSeo(entries.get(pageSeo)?.value, 'SEO for this page');
-                if (value) await save(pageSeo, 'seo', value);
-              }),
-            )
-          : null,
-        button('Dashboard', () => {
-          location.href = ADMIN;
-        }),
-        signOutButton(me, guard),
-        msg,
-      ].filter((x) => x != null),
+        signOut,
+      ),
+      msg,
     );
+    syncField();
     const names = new Set(
       [...document.querySelectorAll('[data-cms-collection], [data-cms-item]')].map((n) => n.dataset.cmsCollection || n.dataset.cmsItem),
     );
     for (const name of names)
-      msg.before(
-        button(`Manage ${name}`, () => {
-          location.href = `${ADMIN}#${encodeURIComponent(name)}`;
-        }),
+      tools.append(
+        ghost(
+          button(`Manage ${name}`, () => {
+            location.href = `${ADMIN}#${encodeURIComponent(name)}`;
+          }),
+        ),
       );
     // On an item page, editors can open that very item in the dashboard.
-    const itemLink = el('span', { hidden: true });
-    msg.before(itemLink);
+    const itemLink = el('span', { hidden: true, className: 'group' });
+    tools.append(itemLink);
     const showHere = () => {
       const n = document.querySelector('[data-cms-item][data-cms-id]');
       itemLink.replaceChildren(
         ...(n
           ? [
-              button('Edit this item', () => {
-                location.href = `${ADMIN}#${encodeURIComponent(n.dataset.cmsItem)}/${encodeURIComponent(n.dataset.cmsId)}`;
-              }),
+              ghost(
+                button('Edit this item', () => {
+                  location.href = `${ADMIN}#${encodeURIComponent(n.dataset.cmsItem)}/${encodeURIComponent(n.dataset.cmsId)}`;
+                }),
+              ),
             ]
           : []),
       );
