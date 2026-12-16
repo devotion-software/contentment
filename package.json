@@ -31,7 +31,8 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "types": "tsc -p types-check",
-    "check": "prettier --check . && eslint . && tsc -p types-check"
+    "check": "prettier --check . && eslint . && tsc -p types-check",
+    "test:browser": "playwright test"
   },
   "license": "MIT",
   "dependencies": {
@@ -73,6 +74,7 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@playwright/test": "^1.66.0",
     "@types/node": "^24.19.5",
     "eslint": "^10.17.0",
     "globals": "^17.15.0",

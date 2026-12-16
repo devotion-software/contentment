@@ -10,7 +10,8 @@ changing a project that uses it. The full reference is `README.md`.
 2. Make your change (markup or config).
 3. `npx contentment scan <html files or folders> --config contentment.config.js --json` : must report `"ok": true`.
 4. `npx contentment doctor --config contentment.config.js` : must exit 0 (the `secureCookies` failure is expected on local http only).
-5. `npm test` and `npm run check` (Prettier and ESLint) if you changed the library itself.
+5. `npm test` and `npm run check` (Prettier and ESLint) if you changed the library itself, and `npm run test:browser`
+   (Playwright, in `e2e/`) if you changed the dashboard or the page editor.
 
 If the project has no `contentment.config.js`, create one exporting the `createCMS` options as the default export, and
 import it in the server too so there is one source of truth:
