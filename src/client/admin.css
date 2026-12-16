@@ -1240,3 +1240,20 @@ dialog.viewer::backdrop { background: transparent; }
 .seo-row .what { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .seo-row code { color: var(--muted); font-size: 12px; }
 form.card:last-child { margin-top: 18px; }
+/* Video and text files in the media library and viewer. */
+.tile .pic video { width: 100%; height: 100%; object-fit: cover; display: block; background: #111; }
+.media-detail .media-video { width: 100%; max-height: 260px; border-radius: 10px; background: #111; }
+.viewer .stage video { width: min(960px, 100%); max-height: 100%; background: #000; }
+.viewer .doc { align-self: stretch; width: min(960px, 100%); margin: 0 auto; overflow: auto; background: #fff; color: #17202a; border-radius: 8px; padding: 24px 28px; box-sizing: border-box; }
+.viewer .doc pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.55; }
+.viewer .doc .md { line-height: 1.6; }
+.viewer .doc .md pre { background: #f3f4f6; padding: 10px 12px; border-radius: 6px; }
+.viewer .doc .md code { background: #f3f4f6; padding: 1px 4px; border-radius: 4px; }
+.viewer .doc .md pre code { background: none; padding: 0; }
+.viewer .doc .md blockquote { margin: 0 0 12px; padding-left: 12px; border-left: 3px solid #d4d8df; color: #4b5563; }
+.viewer .doc-toggle { float: right; margin: 0 0 8px 12px; }
+.viewer .doc-note { margin: 12px 0 0; color: #6b7280; font-size: 13px; }
+.viewer .doc-table { overflow: auto; }
+.viewer .doc-table table { border-collapse: collapse; font-size: 13px; }
+.viewer .doc-table th, .viewer .doc-table td { border: 1px solid #e3e6eb; padding: 5px 9px; text-align: left; vertical-align: top; white-space: pre-wrap; }
+.viewer .doc-table th { background: #f3f4f6; position: sticky; top: -24px; }

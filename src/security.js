@@ -215,15 +215,49 @@ function cleanSection(b, opts) {
 }
 
 /** Identify uploads by their bytes, never by the name or header the browser sent. */
-export function sniff(buf) {
-  const at = (s, o = 0) => buf.subarray(o, o + s.length).equals(Buffer.from(s, 'latin1'));
-  if (at('\x89PNG\r\n\x1a\n')) return { ext: 'png', mime: 'image/png' };
-  if (at('\xff\xd8\xff')) return { ext: 'jpg', mime: 'image/jpeg' };
-  if (at('GIF87a') || at('GIF89a')) return { ext: 'gif', mime: 'image/gif' };
-  if (at('RIFF') && at('WEBP', 8)) return { ext: 'webp', mime: 'image/webp' };
-  if (at('%PDF-')) return { ext: 'pdf', mime: 'application/pdf' };
+/**
+ * What an upload really is, from its bytes: { ext, mime, group } or null when it is not an allowed kind.
+ * Binary kinds are known by their signature only (a file's name or announced type is never trusted). Text has no
+ * signature, so .txt, .csv and .md files are accepted only when the name says so AND the bytes are clean UTF-8 text:
+ * no NUL or other control bytes, and nothing at the start that a browser could take for HTML, SVG or script.
+ * group is the kind's family, for the uploadTypes option: images, pdf, text or video.
+ */
+export function sniff(buf, name = '') {
+  const at = (s, o = 0) => buf.length >= o + s.length && buf.subarray(o, o + s.length).equals(Buffer.from(s, 'latin1'));
+  if (at('\x89PNG\r\n\x1a\n')) return { ext: 'png', mime: 'image/png', group: 'images' };
+  if (at('\xff\xd8\xff')) return { ext: 'jpg', mime: 'image/jpeg', group: 'images' };
+  if (at('GIF87a') || at('GIF89a')) return { ext: 'gif', mime: 'image/gif', group: 'images' };
+  if (at('RIFF') && at('WEBP', 8)) return { ext: 'webp', mime: 'image/webp', group: 'images' };
+  if (at('%PDF-')) return { ext: 'pdf', mime: 'application/pdf', group: 'pdf' };
+  // MP4: an "ftyp" box first, with an MP4 brand (not QuickTime or other ISO formats).
+  if (at('ftyp', 4) && MP4_BRANDS.has(buf.subarray(8, 12).toString('latin1')) && buf.readUInt32BE(0) >= 16)
+    return { ext: 'mp4', mime: 'video/mp4', group: 'video' };
+  // WebM: an EBML header whose document type is "webm" (not other Matroska files).
+  if (at('\x1a\x45\xdf\xa3') && /\x42\x82[\x84-\x88]webm/.test(buf.subarray(0, 64).toString('latin1')))
+    return { ext: 'webm', mime: 'video/webm', group: 'video' };
+  const ext = TEXT_EXT[/\.([a-z]{2,8})$/i.exec(String(name))?.[1]?.toLowerCase()];
+  if (ext && cleanText(buf)) return { ext, mime: TEXT_KINDS[ext], group: 'text' };
   return null;
 }
+const MP4_BRANDS = new Set(['isom', 'iso2', 'iso4', 'iso5', 'iso6', 'mp41', 'mp42', 'avc1', 'M4V ', 'dash']);
+/** The text kinds, by the extension they are kept under. */
+export const TEXT_KINDS = { txt: 'text/plain', csv: 'text/csv', md: 'text/markdown' };
+const TEXT_EXT = { txt: 'txt', text: 'txt', csv: 'csv', md: 'md', markdown: 'md' };
+/** Valid UTF-8 with only ordinary whitespace for control bytes, not starting like markup a browser might render. */
+function cleanText(buf) {
+  let text;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(buf);
+  } catch {
+    return false;
+  }
+  // eslint-disable-next-line no-control-regex -- finding control bytes is the point
+  if (/[\u0000-\u0008\u000b\u000e-\u001f\u007f]/.test(text)) return false;
+  return !/^\ufeff?\s*<(?:!doctype|html|head|body|script|svg|\?xml|iframe|object|embed|meta|link|style)\b/i.test(text);
+}
+
+/** The families of upload Contentment knows (the uploadTypes option picks from these). */
+export const UPLOAD_GROUPS = ['images', 'pdf', 'text', 'video'];
 
 /** Fixed-window counter. Per process: use a shared store if you run several instances. */
 export function rateLimiter(windowMs = 15 * 60 * 1000) {

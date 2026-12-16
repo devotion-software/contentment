@@ -71,7 +71,10 @@ function getOnce(u, { maxBytes, deadline, allowPrivate }) {
       u,
       {
         lookup: checkedLookup(allowPrivate),
-        headers: { accept: 'image/*,application/pdf;q=0.9', 'user-agent': 'contentment-media/1' },
+        headers: {
+          accept: 'image/*,application/pdf;q=0.9,video/mp4;q=0.8,video/webm;q=0.8,text/plain;q=0.7,text/csv;q=0.7,text/markdown;q=0.7',
+          'user-agent': 'contentment-media/1',
+        },
         timeout: Math.max(1, deadline - Date.now()),
       },
       (res) => {

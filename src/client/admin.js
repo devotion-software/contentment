@@ -791,8 +791,10 @@
       b.onclick = fn;
       return b;
     };
+    const sizeTool = tool('Fit / real size (Z)', () => ((actual = !actual), draw()), '⤢');
     const draw = () => {
       const m = list[at];
+      sizeTool.hidden = !m.mime.startsWith('image/');
       stage.classList.toggle('actual', actual);
       if (m.mime.startsWith('image/')) {
         const img = el('img', { src: m.url, alt: m.alt || m.name });
@@ -801,6 +803,11 @@
           draw();
         };
         stage.replaceChildren(img);
+      } else if (m.mime.startsWith('video/')) {
+        stage.replaceChildren(el('video', { src: m.url, controls: true, preload: 'metadata', ariaLabel: m.name }));
+      } else if (m.mime.startsWith('text/')) {
+        stage.replaceChildren(el('p', { className: 'muted', textContent: 'Opening…' }));
+        showText(m, stage, () => list[at] === m).catch((e) => stage.replaceChildren(el('p', { textContent: e.message })));
       } else
         stage.replaceChildren(
           el(
@@ -835,7 +842,7 @@
           { className: 'tools' },
           list.length > 1 ? tool('Previous (←)', () => step(-1), '←') : null,
           list.length > 1 ? tool('Next (→)', () => step(1), '→') : null,
-          tool('Fit / real size (Z)', () => ((actual = !actual), draw()), '⤢'),
+          sizeTool,
           tool('Close (Esc)', close, '✕'),
         ),
       ),
@@ -847,7 +854,7 @@
     d.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowLeft') step(-1);
       else if (e.key === 'ArrowRight') step(1);
-      else if (e.key === 'z' || e.key === 'Z') ((actual = !actual), draw());
+      else if ((e.key === 'z' || e.key === 'Z') && list[at].mime.startsWith('image/')) ((actual = !actual), draw());
       else return;
       e.preventDefault();
     });
@@ -856,6 +863,150 @@
     draw();
     document.body.append(d);
     d.showModal();
+  }
+
+  // ---- Text files in the viewer: shown as text, a table or formatted Markdown, always built from text nodes ------
+  const TEXT_LIMIT = 2 * 1024 * 1024; // characters shown; longer files say they were cut
+
+  /** Shows a text file in the viewer. still() says whether the viewer still shows this file. */
+  async function showText(m, stage, still) {
+    const r = await fetch(m.url, { credentials: 'same-origin' });
+    if (!r.ok) throw new Error('Could not open this file');
+    let text = await r.text();
+    const cut = text.length > TEXT_LIMIT;
+    if (cut) text = text.slice(0, TEXT_LIMIT);
+    if (!still()) return;
+    const doc = el('div', { className: 'doc' });
+    const note = (t) => el('p', { className: 'doc-note', textContent: t });
+    if (m.mime === 'text/csv') {
+      const { rows, more } = parseCsv(text, 1000);
+      const width = Math.max(0, ...rows.map((r) => r.length));
+      const [first = [], ...rest] = rows;
+      doc.append(
+        el(
+          'div',
+          { className: 'doc-table' },
+          el(
+            'table',
+            {},
+            el('thead', {}, el('tr', {}, ...Array.from({ length: width }, (_, i) => el('th', { textContent: first[i] ?? '' })))),
+            el(
+              'tbody',
+              {},
+              ...rest.map((r) => el('tr', {}, ...Array.from({ length: width }, (_, i) => el('td', { textContent: r[i] ?? '' })))),
+            ),
+          ),
+        ),
+      );
+      if (more || cut) doc.append(note('Only the first 1,000 rows are shown. Download the file to see all of it.'));
+    } else if (m.mime === 'text/markdown') {
+      const formatted = el('div', { className: 'md' }, ...markdownNodes(text));
+      const plain = el('pre', { textContent: text, hidden: true });
+      const toggle = el('button', { type: 'button', className: 'doc-toggle', textContent: 'Show as plain text' });
+      toggle.onclick = () => {
+        plain.hidden = !plain.hidden;
+        formatted.hidden = !plain.hidden;
+        toggle.textContent = plain.hidden ? 'Show as plain text' : 'Show formatted';
+      };
+      doc.append(toggle, formatted, plain);
+      if (cut) doc.append(note('The file is long: only its start is shown.'));
+    } else {
+      doc.append(el('pre', { textContent: text }));
+      if (cut) doc.append(note('The file is long: only its start is shown.'));
+    }
+    stage.replaceChildren(doc);
+  }
+
+  /** CSV (comma, semicolon or tab separated, with "quoted" cells) as rows of cells, at most max rows. */
+  function parseCsv(text, max) {
+    const head = text.split('\n', 1)[0];
+    const sep = [',', ';', '\t'].sort((a, b) => head.split(b).length - head.split(a).length)[0];
+    const rows = [];
+    let row = [];
+    let cell = '';
+    let quoted = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (quoted) {
+        if (c !== '"') cell += c;
+        else if (text[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else quoted = false;
+      } else if (c === '"' && cell === '') quoted = true;
+      else if (c === sep) {
+        row.push(cell);
+        cell = '';
+      } else if (c === '\n' || c === '\r') {
+        if (c === '\r' && text[i + 1] === '\n') i++;
+        row.push(cell);
+        rows.push(row);
+        row = [];
+        cell = '';
+        if (rows.length >= max) return { rows, more: i < text.length - 1 };
+      } else cell += c;
+    }
+    if (cell || row.length) rows.push([...row, cell]);
+    return { rows, more: false };
+  }
+
+  /**
+   * Markdown as page elements: headings, paragraphs, lists, quotes, code, rules, **bold**, *italic*, `code` and
+   * [links](https://…). Everything is made with text nodes, so HTML in the file shows as text and never runs; links
+   * are kept only for web, mail, page and #anchor addresses.
+   */
+  function markdownNodes(text) {
+    const inline = (s) => {
+      const nodes = [];
+      const re = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*|_[^_\s][^_]*_)|(\[([^\]]+)\]\(([^)\s]+)\))/g;
+      let last = 0;
+      for (let m; (m = re.exec(s)); last = re.lastIndex) {
+        if (m.index > last) nodes.push(document.createTextNode(s.slice(last, m.index)));
+        if (m[1]) nodes.push(el('code', { textContent: m[1].slice(1, -1) }));
+        else if (m[2]) nodes.push(el('strong', { textContent: m[2].slice(2, -2) }));
+        else if (m[3]) nodes.push(el('em', { textContent: m[3].slice(1, -1) }));
+        else if (/^(https?:|mailto:|\/(?!\/)|#)/i.test(m[6]))
+          nodes.push(el('a', { textContent: m[5], href: m[6], target: '_blank', rel: 'noopener noreferrer' }));
+        else nodes.push(document.createTextNode(m[0]));
+      }
+      if (last < s.length) nodes.push(document.createTextNode(s.slice(last)));
+      return nodes;
+    };
+    const lines = text.replace(/\r\n?/g, '\n').split('\n');
+    const LIST = /^\s*(?:[-*+]|\d+[.)])\s+/;
+    const BLOCK = /^(?:#{1,6}\s|```|>|\s*(?:[-*+]|\d+[.)])\s)/;
+    const out = [];
+    for (let i = 0; i < lines.length;) {
+      const line = lines[i];
+      const heading = /^(#{1,6})\s+(.*?)\s*#*$/.exec(line);
+      if (/^```/.test(line)) {
+        const code = [];
+        for (i++; i < lines.length && !/^```/.test(lines[i]); i++) code.push(lines[i]);
+        i++;
+        out.push(el('pre', {}, el('code', { textContent: code.join('\n') })));
+      } else if (heading) {
+        out.push(el(`h${Math.min(6, heading[1].length + 1)}`, {}, ...inline(heading[2])));
+        i++;
+      } else if (LIST.test(line)) {
+        const list = el(/^\s*\d/.test(line) ? 'ol' : 'ul');
+        for (; i < lines.length && LIST.test(lines[i]); i++) list.append(el('li', {}, ...inline(lines[i].replace(LIST, ''))));
+        out.push(list);
+      } else if (/^>/.test(line)) {
+        const quote = [];
+        for (; i < lines.length && /^>/.test(lines[i]); i++) quote.push(lines[i].replace(/^>\s?/, ''));
+        out.push(el('blockquote', {}, ...inline(quote.join(' '))));
+      } else if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+        out.push(el('hr'));
+        i++;
+      } else if (!line.trim()) i++;
+      else {
+        const para = [];
+        for (; i < lines.length && lines[i].trim() && !BLOCK.test(lines[i]); i++) para.push(lines[i]);
+        if (!para.length) para.push(lines[i++]);
+        out.push(el('p', {}, ...inline(para.join(' '))));
+      }
+    }
+    return out;
   }
 
   /** Draws the Pages screen again after a page was archived or deleted. */
@@ -2163,7 +2314,12 @@
       if (ui.open && !items.some((m) => m.id === ui.open)) ui.open = null;
       const redraw = () => open('Media', { push: false });
 
-      const file = input({ type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp,application/pdf', multiple: true });
+      const file = input({
+        type: 'file',
+        accept:
+          'image/png,image/jpeg,image/gif,image/webp,application/pdf,.txt,.csv,.md,text/plain,text/csv,text/markdown,video/mp4,video/webm',
+        multiple: true,
+      });
       file.onchange = guard(async () => {
         const n = file.files.length;
         let last;
@@ -2220,6 +2376,8 @@
         ...[
           ['all', 'All types'],
           ['image', 'Pictures'],
+          ['video', 'Videos'],
+          ['text', 'Text and data'],
           ['pdf', 'PDFs'],
         ].map(([v, t]) => el('option', { value: v, textContent: t })),
       );
@@ -2231,10 +2389,20 @@
       const size = (m) => (m.size >= 1048576 ? `${(m.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(m.size / 1024))} KB`);
       const dims = (m) => (m.width ? `${m.width} × ${m.height}` : null);
       const isPic = (m) => m.mime.startsWith('image/');
+      const isVideo = (m) => m.mime.startsWith('video/');
+      const kindOf = (m) => (isPic(m) ? 'image' : isVideo(m) ? 'video' : m.mime.startsWith('text/') ? 'text' : 'pdf');
+      const typeLabel = (m) => m.file.split('.').pop().toUpperCase();
+      // A tile's picture: the picture itself, a video's first frame, or the file's type.
+      const thumb = (m) =>
+        isPic(m)
+          ? el('img', { src: `${m.url}`, alt: m.alt || m.name, loading: 'lazy' })
+          : isVideo(m)
+            ? el('video', { src: `${m.url}#t=0.1`, preload: 'metadata', muted: true, ariaHidden: 'true' })
+            : el('span', { textContent: typeLabel(m) });
       const shown = () => {
         const q = ui.search.trim().toLowerCase();
         return items
-          .filter((m) => ui.kind === 'all' || (ui.kind === 'pdf' ? !isPic(m) : isPic(m)))
+          .filter((m) => ui.kind === 'all' || kindOf(m) === ui.kind)
           .filter((m) => !q || `${m.name} ${m.alt} ${m.path ?? ''}`.toLowerCase().includes(q))
           .sort(SORTS[ui.sort][1]);
       };
@@ -2261,11 +2429,7 @@
                 ariaLabel: `${m.name}: details`,
               },
               el('label', { className: 'pick' }, pick),
-              el(
-                'div',
-                { className: 'pic' },
-                isPic(m) ? el('img', { src: `${m.url}`, alt: m.alt || m.name, loading: 'lazy' }) : el('span', { textContent: 'PDF' }),
-              ),
+              el('div', { className: 'pic' }, thumb(m)),
               el(
                 'div',
                 { className: 'body' },
@@ -2399,7 +2563,7 @@
           }),
           'primary',
         );
-        const replace = input({ type: 'file', accept: m.mime, hidden: true });
+        const replace = input({ type: 'file', accept: `${m.mime},.${m.file.split('.').pop()}`, hidden: true });
         replace.onchange = guard(async () => {
           const f = replace.files[0];
           if (!f) return;
@@ -2478,16 +2642,18 @@
           }
         };
         detail.replaceChildren(
-          (() => {
-            // Pictures: the box fits the picture, and clicking it opens the viewer. PDFs: a plain tile.
-            const box = el(
-              'button',
-              { type: 'button', className: `media-preview${isPic(m) ? ' pic' : ''}`, title: 'View', ariaLabel: `View ${m.name}` },
-              isPic(m) ? el('img', { src: m.url, alt: m.alt || m.name }) : el('span', { textContent: 'PDF' }),
-            );
-            box.onclick = () => viewMedia(items, m);
-            return box;
-          })(),
+          isVideo(m)
+            ? el('video', { className: 'media-video', src: m.url, controls: true, preload: 'metadata', ariaLabel: m.name })
+            : (() => {
+                // Pictures: the box fits the picture, and clicking it opens the viewer. Other files: a tile with their type.
+                const box = el(
+                  'button',
+                  { type: 'button', className: `media-preview${isPic(m) ? ' pic' : ''}`, title: 'View', ariaLabel: `View ${m.name}` },
+                  isPic(m) ? el('img', { src: m.url, alt: m.alt || m.name }) : el('span', { textContent: typeLabel(m) }),
+                );
+                box.onclick = () => viewMedia(items, m);
+                return box;
+              })(),
           el('h2', { textContent: m.name }),
           facts,
           field('Name', name),
@@ -2552,7 +2718,7 @@
       return [
         head(
           'Media',
-          'Pictures and PDFs you can use on your pages. Choose one to rename it, give it an address, replace, resize or copy it.',
+          'Pictures, videos, PDFs and text files you can use on your pages. Choose one to view, rename, replace or copy it, or give it an address.',
           uploadButton,
           fromUrl,
         ),

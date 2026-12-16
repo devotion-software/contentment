@@ -12,12 +12,13 @@ import { PNG } from './fixtures.js';
 const ORIGIN = 'https://site.test';
 const PASS = 'correct horse battery';
 
-async function setup() {
+async function setup(options = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'contentment-media-'));
-  const cms = createCMS({ storage: { type: 'file', dir } });
+  const cms = createCMS({ storage: { type: 'file', dir }, ...options });
   for (const role of ['publisher', 'editor']) await cms.createUser(`${role}@x.test`, PASS, role);
-  const call = async (path, { method = 'GET', body, raw, as, type } = {}) => {
+  const call = async (path, { method = 'GET', body, raw, as, type, range } = {}) => {
     const headers = {};
+    if (range) headers.range = range;
     if (method !== 'GET') headers.origin = ORIGIN;
     if (body !== undefined) headers['content-type'] = 'application/json';
     if (type) headers['content-type'] = type;
@@ -172,3 +173,75 @@ test('fetchPublic follows redirects and limits the size', async (t) => {
   await assert.rejects(fetchPublic(`${base}/big`, { maxBytes: 1000, allowPrivate: true }), /too large/);
   await assert.rejects(fetchPublic(`${base}/pic.png`, { maxBytes: 100000 }), /public internet|standard web ports/);
 });
+
+const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypisom'), Buffer.alloc(64)]);
+
+test('text, CSV, Markdown and video files: checked strictly and served safely', async (t) => {
+  const { call, login, done } = await setup();
+  t.after(done);
+  const ed = await login('editor');
+  const up = (name, bytes) => call(`/api/media?name=${encodeURIComponent(name)}`, { method: 'POST', as: ed, raw: Buffer.from(bytes) });
+
+  const csv = await up('prices.csv', 'name,price\n"Big, red",3\n');
+  assert.equal(csv.status, 201);
+  assert.equal(csv.data.mime, 'text/csv');
+  assert.match(csv.data.url, /\.csv$/);
+  const md = await up('Notes.MD', '# Notes\n\n<script>alert(1)</script> is shown as text');
+  assert.equal(md.data.mime, 'text/markdown');
+  assert.equal((await up('readme.txt', 'Hello')).data.mime, 'text/plain');
+
+  // Served as plain text, never as HTML or anything a browser runs, and in a sandbox.
+  const got = await call(md.data.url.replace(/^\/cms/, ''));
+  assert.equal(got.status, 200);
+  assert.equal(got.headers.get('content-type'), 'text/plain; charset=utf-8');
+  assert.equal(got.headers.get('x-content-type-options'), 'nosniff');
+  assert.match(got.headers.get('content-security-policy'), /sandbox/);
+
+  // Refused: other names, markup at the start, control bytes, invalid UTF-8, text with no name.
+  for (const [name, bytes] of [
+    ['page.html', 'hello'],
+    ['icon.svg', 'hello'],
+    ['x.txt', '<!DOCTYPE html><p>hi'],
+    ['x.md', '  <svg onload=alert(1)>'],
+    ['x.csv', '\ufeff<script>1</script>'],
+    ['x.txt', 'a\u0000b'],
+    ['x.txt', Buffer.from([0xc3, 0x28])],
+    ['upload', 'plain words'],
+  ])
+    assert.equal((await up(name, bytes)).status, 415, `${name} should be refused`);
+  // A picture named .txt is still a picture: the bytes decide.
+  assert.equal((await up('sneaky.txt', PNG)).data.mime, 'image/png');
+
+  const video = await up('clip.mp4', mp4);
+  assert.equal(video.data.mime, 'video/mp4');
+  const quicktime = Buffer.from(mp4);
+  quicktime.write('qt  ', 8, 'latin1');
+  assert.equal((await up('clip.mov', quicktime)).status, 415);
+
+  // Parts of a video, so players can seek.
+  const path = video.data.url.replace(/^\/cms/, '');
+  const part = await cmsGet(call, path, 'bytes=4-11');
+  assert.equal(part.status, 206);
+  assert.equal(part.headers.get('content-range'), `bytes 4-11/${mp4.length}`);
+  assert.equal(part.data.toString('latin1'), 'ftypisom');
+  const tail = await cmsGet(call, path, 'bytes=-4');
+  assert.equal(tail.headers.get('content-range'), `bytes ${mp4.length - 4}-${mp4.length - 1}/${mp4.length}`);
+  assert.equal((await cmsGet(call, path, `bytes=${mp4.length}-`)).status, 416);
+  assert.equal((await cmsGet(call, path, 'bytes=0-1,4-5')).status, 200, 'several ranges: the whole file');
+});
+
+test('uploadTypes limits what can be uploaded', async (t) => {
+  assert.throws(() => createCMS({ storage: { type: 'file', dir: tmpdir() }, uploadTypes: ['images', 'exe'] }), /uploadTypes/);
+  assert.throws(() => createCMS({ storage: { type: 'file', dir: tmpdir() }, uploadTypes: [] }), /uploadTypes/);
+  const { call, login, done } = await setup({ uploadTypes: ['images'] });
+  t.after(done);
+  const ed = await login('editor');
+  assert.equal((await call('/api/media?name=a.png', { method: 'POST', as: ed, raw: PNG })).status, 201);
+  const no = await call('/api/media?name=a.mp4', { method: 'POST', as: ed, raw: mp4 });
+  assert.equal(no.status, 415);
+  assert.match(no.data.error, /^Only pictures \(PNG, JPEG, GIF, WebP\) can be uploaded$/);
+});
+
+async function cmsGet(call, path, range) {
+  return call(path, { range });
+}

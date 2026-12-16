@@ -12,7 +12,7 @@ import { databaseStorage, DATABASE_TYPES } from './database.js';
 
 export { Conflict };
 const KEY =
-  /^(csrf\.key|admins\.json|(entries|users|sessions|tokens|resets|limits|previews|redirects|hidden|audit|sso|oauth|meta|schema)\/[\w-]+\.json|(items|slugs)\/[a-z][a-z0-9_-]*\/[\w-]+\.json|history\/[a-f0-9]+\/[\w-]+\.json|media\/[\w-]+\.[a-z]+|probe\/[\w-]+)$/;
+  /^(csrf\.key|admins\.json|(entries|users|sessions|tokens|resets|limits|previews|redirects|hidden|audit|sso|oauth|meta|schema)\/[\w-]+\.json|(items|slugs)\/[a-z][a-z0-9_-]*\/[\w-]+\.json|history\/[a-f0-9]+\/[\w-]+\.json|media\/[\w-]+\.[a-z0-9]+|probe\/[\w-]+)$/;
 const PREFIX =
   /^(entries|users|sessions|tokens|resets|limits|previews|redirects|hidden|audit|sso|oauth|meta|items\/[a-z][a-z0-9_-]*|history\/[a-f0-9]+)\/$/;
 /** Whether a key is one the library itself would ever use. */

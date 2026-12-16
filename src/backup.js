@@ -109,8 +109,8 @@ export function checkLine(o, deps, state) {
   if (key.startsWith('media/')) {
     if (typeof o.b64 !== 'string' || o.b64.length > MAX_FILE * 1.4) bad('bad or oversized upload');
     const bytes = Buffer.from(o.b64, 'base64');
-    const kind = deps.sniff(bytes);
-    if (!kind || !/^media\/[\w-]+\.[a-z]+$/.test(key) || !key.endsWith(`.${kind.ext}`) || o.t !== kind.mime)
+    const kind = deps.sniff(bytes, key);
+    if (!kind || !/^media\/[\w-]+\.[a-z0-9]+$/.test(key) || !key.endsWith(`.${kind.ext}`) || o.t !== kind.mime)
       bad(`upload ${key} is not what it says`);
     return { key, body: bytes, type: kind.mime };
   }

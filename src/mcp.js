@@ -302,7 +302,7 @@ export function createTools(site, { uploadDir } = {}) {
   tool(
     'editor',
     'upload_media',
-    'Uploads an image (PNG, JPEG, GIF, WebP) or PDF. Give data_base64, or a path to a file inside the allowed upload folder (if one is configured). Returns the address to use.',
+    'Uploads an image (PNG, JPEG, GIF, WebP), PDF, text file (.txt, .csv, .md: give name with that ending) or video (MP4, WebM), as the site allows. Give data_base64, or a path to a file inside the allowed upload folder (if one is configured). Returns the address to use.',
     { filename: S.string, data_base64: S.string, path: S.string, alt: { type: 'string', description: 'Alt text for images' } },
     [],
     async ({ filename, data_base64, path, alt = '' }) => {

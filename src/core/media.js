@@ -4,12 +4,22 @@ import { Conflict } from '../storage.js';
 import { HttpError, BASE_HEADERS, readBody, json, readJson, forTokens } from './shared.js';
 import { fetchPublic } from '../fetchpublic.js';
 
-const EXT = 'png|jpg|gif|webp|pdf';
+const EXT = 'png|jpg|gif|webp|pdf|txt|csv|md|mp4|webm';
+const NAMES = {
+  images: 'pictures (PNG, JPEG, GIF, WebP)',
+  pdf: 'PDFs',
+  text: 'text files (.txt, .csv, .md)',
+  video: 'videos (MP4, WebM)',
+};
 // A readable address chosen for a file: up to five lower-case folders and a name, ending in the file's own extension.
 const PATH = new RegExp(`^(?:[a-z0-9][a-z0-9._-]{0,59}/){0,4}[a-z0-9][a-z0-9._-]{0,99}\\.(${EXT})$`);
 
 export function setupMedia(ctx) {
-  const { route, storage, records, base, maxUploadBytes, imagesReady, publicAge } = ctx;
+  const { route, storage, records, base, maxUploadBytes, imagesReady, publicAge, uploadTypes } = ctx;
+  const allowedText = () => {
+    const list = [...uploadTypes].map((g) => NAMES[g]);
+    return list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0];
+  };
 
   // url: the chosen address if there is one, else the file's own. ?v= changes when the file is replaced, so
   // browsers fetch the new one; addresses saved before still work, and catch up once their cached copy expires.
@@ -33,10 +43,13 @@ export function setupMedia(ctx) {
     return m;
   };
   const extOf = (m) => m.file.split('.').pop();
-  /** Checks an upload and returns { body, kind, size } (size: width and height for pictures). */
-  const checkFile = async (buf) => {
-    const kind = s.sniff(buf);
-    if (!kind) throw new HttpError(415, 'Only PNG, JPEG, GIF, WebP and PDF files are allowed');
+  /**
+   * Checks an upload and returns { body, kind, size } (size: width and height for pictures). name only tells text
+   * kinds apart (.txt, .csv, .md); the bytes decide everything else.
+   */
+  const checkFile = async (buf, name = '') => {
+    const kind = s.sniff(buf, name);
+    if (!kind || !uploadTypes.has(kind.group)) throw new HttpError(415, `Only ${allowedText()} can be uploaded`);
     const images = await imagesReady;
     if (images && kind.mime.startsWith('image/')) {
       try {
@@ -151,10 +164,10 @@ export function setupMedia(ctx) {
       await drop();
       throw new HttpError(413, 'The file is not the size that was announced, or is too big');
     }
-    const kind = s.sniff(object.body);
-    if (!kind) {
+    const kind = s.sniff(object.body, pending.name);
+    if (!kind || !uploadTypes.has(kind.group)) {
       await drop();
-      throw new HttpError(415, 'Only PNG, JPEG, GIF, WebP and PDF files are allowed');
+      throw new HttpError(415, `Only ${allowedText()} can be uploaded`);
     }
     const images = await imagesReady;
     let size = {};
@@ -176,7 +189,7 @@ export function setupMedia(ctx) {
   });
 
   route('POST', '/media', forTokens('editor'), async ({ req, url }) => {
-    const m = await addFile(await checkFile(await readBody(req, maxUploadBytes)), {
+    const m = await addFile(await checkFile(await readBody(req, maxUploadBytes), url.searchParams.get('name') ?? ''), {
       name: url.searchParams.get('name'),
       alt: url.searchParams.get('alt') ?? '',
     });
@@ -187,8 +200,8 @@ export function setupMedia(ctx) {
   route('POST', '/media/from-url', forTokens('editor'), async ({ req }) => {
     const b = await readJson(req);
     const { body, finalUrl } = await fetchPublic(b.url, { maxBytes: maxUploadBytes });
-    const checked = await checkFile(body);
     const last = decodeURIComponent(finalUrl.pathname.split('/').pop() || '').replace(/[^\w .()-]/g, '');
+    const checked = await checkFile(body, last);
     const m = await addFile(checked, { name: b.name || last || finalUrl.hostname, alt: b.alt ?? '' });
     return json(mediaRow(m), 201);
   });
@@ -228,7 +241,7 @@ export function setupMedia(ctx) {
   // Replace with a new upload of the same type: everything that shows it shows the new one.
   route('PUT', '/media/([\\w-]+)/file', forTokens('publisher'), async ({ req, params: [id] }) => {
     const m = await found(id);
-    const checked = await checkFile(await readBody(req, maxUploadBytes));
+    const checked = await checkFile(await readBody(req, maxUploadBytes), m.file);
     if (checked.kind.mime !== m.mime)
       throw new HttpError(415, `Replace it with another ${extOf(m).toUpperCase()} file, so its address stays right`);
     return json(mediaRow(await overwrite(m, checked)));
@@ -238,7 +251,7 @@ export function setupMedia(ctx) {
   route('PUT', '/media/([\\w-]+)/from-url', forTokens('publisher'), async ({ req, params: [id] }) => {
     const m = await found(id);
     const { body } = await fetchPublic((await readJson(req)).url, { maxBytes: maxUploadBytes });
-    const checked = await checkFile(body);
+    const checked = await checkFile(body, m.file);
     if (checked.kind.mime !== m.mime)
       throw new HttpError(
         415,
@@ -296,7 +309,7 @@ export function setupMedia(ctx) {
 
   /** GET <base>/media/<file>: the response, or null when the address is not a media file. */
   async function serveMedia(req, url, path) {
-    const media = /^\/media\/([\w-]+\.(png|jpg|gif|webp|pdf))$/.exec(path);
+    const media = new RegExp(`^/media/([\\w-]+\\.(${EXT}))$`).exec(path);
     const chosen = media ? null : /^\/media\/(.+)$/.exec(path);
     if (req.method !== 'GET' || !(media || (chosen && PATH.test(chosen[1])))) return null;
     // Served through here so the bucket or folder can stay private. A file is found by its own name, or by an
@@ -327,15 +340,29 @@ export function setupMedia(ctx) {
       }
       if (made) ({ body, mime } = { body: made.body, mime: 'image/webp' });
     }
-    return new Response(body, {
-      headers: {
-        ...BASE_HEADERS,
-        'content-type': mime,
-        'cache-control': 'public, max-age=86400',
-        'content-security-policy': "default-src 'none'; sandbox",
-        ...(m.mime === 'application/pdf' && { 'content-disposition': 'attachment' }),
-      },
-    });
+    const headers = {
+      ...BASE_HEADERS,
+      // Text of every kind is sent as plain text, so a browser never runs or renders it as anything else.
+      'content-type': mime.startsWith('text/') ? 'text/plain; charset=utf-8' : mime,
+      'cache-control': 'public, max-age=86400',
+      'content-security-policy': "default-src 'none'; sandbox",
+      'accept-ranges': 'bytes',
+      ...(m.mime === 'application/pdf' && { 'content-disposition': 'attachment' }),
+    };
+    // Part of a file (video players ask for parts to start quickly and to seek): one range only.
+    const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') ?? '');
+    if (range && (range[1] || range[2])) {
+      const total = body.length;
+      const start = range[1] ? Number(range[1]) : Math.max(0, total - Number(range[2]));
+      const end = range[1] && range[2] ? Math.min(Number(range[2]), total - 1) : total - 1;
+      if (start >= total || start > end)
+        return new Response(null, { status: 416, headers: { ...headers, 'content-range': `bytes */${total}` } });
+      return new Response(body.subarray(start, end + 1), {
+        status: 206,
+        headers: { ...headers, 'content-range': `bytes ${start}-${end}/${total}` },
+      });
+    }
+    return new Response(body, { headers });
   }
 
   return { serveMedia };

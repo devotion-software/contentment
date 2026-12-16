@@ -300,6 +300,21 @@ JPEGs are rotated and stripped of camera data such as location, and every pictur
 Pictures you place with `data-cms` or `data-field` get a `srcset` automatically. Without sharp everything
 works as before and pictures are served as uploaded. GIFs and PDFs are never changed.
 
+**Files that can be uploaded.** Each upload is identified from its bytes, never from its name or the type the
+browser claims, and anything else is refused:
+
+| Kind (`uploadTypes`) | Files | How they are checked and served |
+|---|---|---|
+| `images` | PNG, JPEG, GIF, WebP | file signature; decoded by sharp when installed |
+| `pdf` | PDF | file signature; always served as a download |
+| `text` | `.txt`, `.csv`, `.md` | must be named so, be valid UTF-8 with no control bytes, and not start like HTML, SVG or XML; always served as `text/plain` |
+| `video` | MP4, WebM | file signature and brand (QuickTime and other Matroska files are refused); served in parts so players can seek |
+
+Every file is served with `X-Content-Type-Options: nosniff` and a sandboxing `Content-Security-Policy`, so nothing in
+an upload can run on your site's address. All kinds are on by default; `uploadTypes: ['images', 'pdf']` limits them.
+SVG and HTML are never accepted. The dashboard's viewer shows pictures, plays videos, and shows text, CSV files as a
+table and Markdown formatted (built from plain text, so any HTML in the file is shown, not run).
+
 **Rich text** supports headings, lists, quotes, tables, alignment, links, pictures with captions, and (with
 `richText: { embeds: true }`) YouTube and Vimeo videos. Nothing else is allowed through.
 
@@ -679,7 +694,7 @@ The API: `PATCH /api/media/<id>` (`name`, `alt`, `path`), `PUT /api/media/<id>/f
 `storage`, `cacheMs` (how stale visitors' content may be: 5000 on S3, 0 on files), `basePath` (`/cms`),
 `branding` (`{ name, logo, color, message }` for the sign-in screen and dashboard: `logo` is an https:// address or a path on your site, `color` a hex colour dark enough for white text, the default accent colour that each person can change for themselves under **Account**, `message` a line under the sign-in heading; `name` defaults to `seo.siteName`),
 `adminPath` (the dashboard's address, default `/cms/admin`: for example `/editor`; the old address then answers 404), `origin`, `secureCookies` (`true`),
-`maxUploadBytes` (10 MB), `trustProxy` (proxies in front of the site, for visitor addresses), `auth`, `richText` (`{ embeds: true }` lets editors add YouTube and Vimeo videos),
+`maxUploadBytes` (10 MB), `uploadTypes` (see above), `trustProxy` (proxies in front of the site, for visitor addresses), `auth`, `richText` (`{ embeds: true }` lets editors add YouTube and Vimeo videos),
 `images` (`false` turns picture handling off), `languages` (`['en', 'fr']`), `webhooks`, `onPublish`, `audit`, `sso`,
 `mcp` (`true` offers the hosted MCP address), `cache` (a shared cache for several instances).
 

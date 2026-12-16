@@ -130,7 +130,10 @@ test('uploads only from the allowed folder; bad tokens and settings are refused'
   assert.equal((await a.call('list_media')).data[0].url, up.url);
   assert.equal((await a.call('upload_media', { data_base64: PNG.toString('base64'), filename: 'b.png' })).data.mime, 'image/png');
   for (const path of ['../secret.png', 'link.png', '/etc/passwd']) assert.equal((await a.call('upload_media', { path })).error, true, path);
-  assert.match((await a.call('upload_media', { data_base64: Buffer.from('<svg onload=1>').toString('base64') })).data, /Only PNG/);
+  assert.match(
+    (await a.call('upload_media', { data_base64: Buffer.from('<svg onload=1>').toString('base64') })).data,
+    /Only pictures \(PNG/,
+  );
   const noDir = await connect(await token('editor'));
   assert.match((await noDir.call('upload_media', { path: 'a.png' })).data, /Uploading from a path is off/);
 

@@ -23,6 +23,13 @@ import { setupHosted } from './core/hosted.js';
 import { setupPages, PAGES } from './core/pages.js';
 import { setupHidden } from './core/hidden.js';
 
+/** The uploadTypes option: a non-empty list of upload families (images, pdf, text, video). */
+function checkUploadTypes(list) {
+  if (!Array.isArray(list) || !list.length || list.some((t) => !s.UPLOAD_GROUPS.includes(t)))
+    throw new TypeError(`uploadTypes must list some of: ${s.UPLOAD_GROUPS.join(', ')}`);
+  return new Set(list);
+}
+
 /** The dashboard's own screens, as their addresses name them (admin.js SLUGS). */
 const SCREENS = new Set(['pages', 'text', 'seo', 'media', 'review', 'redirects', 'people', 'activity', 'backup', 'account']);
 
@@ -55,6 +62,7 @@ export function createCMS({
   origin,
   secureCookies = true,
   maxUploadBytes = 10 * 1024 * 1024,
+  uploadTypes = s.UPLOAD_GROUPS,
   trustProxy = 0,
   auth,
   mail,
@@ -137,6 +145,7 @@ export function createCMS({
     branding,
     secureCookies,
     maxUploadBytes,
+    uploadTypes: checkUploadTypes(uploadTypes),
     publicAge,
     imagesReady,
     richText,

@@ -314,6 +314,11 @@ export interface CMSOptions {
   secureCookies?: boolean;
   /** Default 10 MB. */
   maxUploadBytes?: number;
+  /**
+   * Which kinds of file can be uploaded (default: all). images: PNG, JPEG, GIF, WebP; pdf; text: .txt, .csv and .md
+   * (clean UTF-8 only, always served as plain text); video: MP4 and WebM.
+   */
+  uploadTypes?: Array<'images' | 'pdf' | 'text' | 'video'>;
   /** Number of proxies in front of the site (0 to 10), for visitor addresses. Default 0. */
   trustProxy?: number;
   /** Let your own site sign people in instead of the built-in logins. */
