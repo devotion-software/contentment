@@ -87,6 +87,8 @@ export function describeFor(row, user) {
   return {
     ...(row.id ? { id: row.id, slug: row.slug, createdAt: row.createdAt } : { key: row.key, type: row.type }),
     value: mine ? mine.value : (live?.value ?? null),
+    // With a draft of your own, what visitors see now (null before the first publish), to compare the two.
+    ...(mine && { live: live?.value ?? null }),
     rev: mine ? mine.rev : row.rev,
     mine: !!mine,
     share: mine?.share ?? null,

@@ -122,7 +122,7 @@ may overwrite filled content, so feed them from `cms.getContent()` / `/cms/api/c
 ## Verify before saying "done"
 
 `scan` clean, `doctor` clean, and for visible changes: load the page with JavaScript disabled and check the content and
-`<title>` are in the HTML (`renderPage` working), then load it signed in and confirm the "Edit page" bar appears.
+`<title>` are in the HTML (`renderPage` working), then load it signed in and confirm the editing bar (View / Edit) appears.
 
 ## Pictures, relations and blocks (0.10)
 

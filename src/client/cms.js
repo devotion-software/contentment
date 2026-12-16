@@ -53,19 +53,74 @@
     } else img.removeAttribute('srcset');
   }
 
-  async function api(path, { method = 'GET', body, raw, withHeaders } = {}) {
+  /**
+   * Calls the API. Changes (anything but GET, or a GET given busy) show the busy indicator while they run; busy names
+   * what is happening ("Publishing…"), else it says "Saving…".
+   */
+  async function api(path, { method = 'GET', body, raw, withHeaders, busy } = {}) {
     const headers = {};
     if (csrf) headers['x-csrf-token'] = csrf;
     if (body !== undefined && !raw) headers['content-type'] = 'application/json';
-    const res = await fetch(BASE + '/api' + path, {
-      method,
-      headers,
-      body: raw ? body : body && JSON.stringify(body),
-      credentials: 'same-origin',
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw Object.assign(new Error(data.error || 'Request failed'), { status: res.status });
-    return withHeaders ? { data, headers: res.headers } : data;
+    const stop = method !== 'GET' || busy ? working(busy ?? (method === 'DELETE' ? 'Deleting…' : 'Saving…')) : null;
+    try {
+      const res = await fetch(BASE + '/api' + path, {
+        method,
+        headers,
+        body: raw ? body : body && JSON.stringify(body),
+        credentials: 'same-origin',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw Object.assign(new Error(data.error || 'Request failed'), { status: res.status });
+      return withHeaders ? { data, headers: res.headers } : data;
+    } finally {
+      stop?.();
+    }
+  }
+
+  // ---- Busy indicator: a moving line along the top and a small label, while something is being sent ----------
+  // Shown only after a moment, so quick saves do not flicker; several at once show the latest label.
+  const jobs = [];
+  let busyBox = null;
+  let busyTimer = 0;
+  function working(label) {
+    const job = { label };
+    jobs.push(job);
+    if (busyBox && !busyBox.hidden) drawBusy(true);
+    else if (!busyTimer) busyTimer = setTimeout(drawBusy, 250);
+    let stopped = false;
+    return () => {
+      if (stopped) return;
+      stopped = true;
+      jobs.splice(jobs.indexOf(job), 1);
+      drawBusy(true);
+    };
+  }
+  function drawBusy(quiet = false) {
+    if (!quiet) busyTimer = 0;
+    if (!jobs.length) {
+      clearTimeout(busyTimer);
+      busyTimer = 0;
+      if (busyBox) busyBox.hidden = true;
+      return;
+    }
+    if (quiet && busyTimer) return; // not shown yet: the timer will
+    if (!busyBox) {
+      busyBox = el(
+        'div',
+        { className: 'busy', role: 'status' },
+        el('span', { className: 'busy-line' }),
+        el(
+          'span',
+          { className: 'busy-pill' },
+          el('span', { className: 'spin', ariaHidden: 'true' }),
+          el('span', { className: 'busy-text' }),
+        ),
+      );
+      busyBox.setAttribute('aria-live', 'polite');
+      root().append(busyBox);
+    }
+    busyBox.hidden = false;
+    busyBox.querySelector('.busy-text').textContent = jobs.at(-1).label;
   }
   // The server lists which item fields are rich text (sanitised HTML); every other value is shown as text.
   const richOf = (headers) => new Set((headers.get('x-contentment-rich') || '').split(',').filter(Boolean));
@@ -149,6 +204,39 @@
     .toast svg { flex: none; color: #7ee2b0; }
     @keyframes toast-in { from { opacity: 0; transform: translateY(10px); } }
     @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
+    .busy[hidden] { display: none; }
+    .busy-line { position: fixed; z-index: 2147483002; top: 0; left: 0; right: 0; height: 3px; overflow: hidden; background: rgba(36, 86, 214, .15); pointer-events: none; }
+    .busy-line::after { content: ''; position: absolute; top: 0; bottom: 0; width: 35%; background: #2456d6; animation: busy-slide 1.1s ease-in-out infinite; }
+    .busy-pill { position: fixed; z-index: 2147483002; top: 10px; right: 12px; display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 10px; border-radius: 20px; background: #1a1d23; color: #fff; font-size: 13px; font-weight: 600; box-shadow: 0 6px 20px #0004; pointer-events: none; }
+    .spin { width: 12px; height: 12px; border: 2px solid rgba(255, 255, 255, .35); border-top-color: #fff; border-radius: 50%; animation: spin .7s linear infinite; }
+    @keyframes busy-slide { from { left: -35%; } to { left: 100%; } }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .busy-line::after { animation: none; left: 0; width: 100%; opacity: .6; } .spin { animation-duration: 2s; } }
+    .bar .modes { display: inline-flex; padding: 2px; border-radius: 10px; background: rgba(23, 32, 42, .07); }
+    .bar .modes button { border: 0; background: transparent; padding: 5px 12px; border-radius: 8px; color: #343a46; font-weight: 600; }
+    .bar .modes button[aria-pressed='true'] { background: #fff; color: #2456d6; box-shadow: 0 1px 3px rgba(16, 24, 40, .18); }
+    .bar .modes button:hover:not([aria-pressed='true']) { background: rgba(23, 32, 42, .06); }
+    button.state { border: 0; background: transparent; border-radius: 9px; padding: 5px 9px 5px 8px; font: inherit; font-size: 13px; cursor: pointer; }
+    button.state:hover:not(:disabled) { background: rgba(23, 32, 42, .07); text-decoration: underline; text-underline-offset: 3px; }
+    button.state:disabled { cursor: default; background: transparent; color: #343a46; }
+    dialog:has(.change) { width: min(760px, 94vw); }
+    .change { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: start; padding: 12px 0; border-top: 1px solid #e4e7ec; }
+    .change .pick { margin: 2px 0 0; }
+    .change .pick input { width: auto; margin: 0; }
+    .change .title { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin-bottom: 8px; overflow-wrap: anywhere; }
+    .change .diff { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .change .side { padding: 8px 10px; border-radius: 8px; overflow-wrap: anywhere; min-width: 0; }
+    .change .side > small { display: block; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; font-size: 11px; margin-bottom: 4px; }
+    .change .before { background: #f3f4f6; color: #4b5563; }
+    .change .after { background: #eef3fd; }
+    @media (max-width: 560px) { .change .diff { grid-template-columns: 1fr; } }
+    button.small { padding: 4px 9px; font-size: 12px; }
+    button.danger { color: #b3261e; }
+    .when { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 12px; }
+    .when .choice { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+    .when .choice input { width: auto; margin: 0; }
+    .when input[type='datetime-local'] { width: auto; margin: 0; }
+    .when input:disabled { opacity: .5; }
   `;
 
   // Dialogs and toolbar live in a shadow root so the host site's CSS cannot break them.
@@ -1073,8 +1161,13 @@
   const painted = new WeakMap();
   const unsaved = new Set(); // elements whose text did not save: never repainted, so the editor's typing is kept
 
+  // What the page's own HTML shows for each key, kept before anything is painted over it: visitors see this until the
+  // key is first published, so the list of changes can show it as what is live.
+  const pageOwn = new Map();
   function paint(n) {
     const item = content.get(n.dataset.cms);
+    if (!pageOwn.has(n.dataset.cms))
+      pageOwn.set(n.dataset.cms, typeOf(n) === 'sections' ? (n.innerHTML.trim() ? [{ type: 'text', html: n.innerHTML }] : []) : read(n));
     if (!item || painted.get(n) === item || n.isContentEditable || unsaved.has(n)) return;
     painted.set(n, item);
     const { type, value } = item;
@@ -1304,11 +1397,13 @@
     /** The page's own change, as one line in the publish and review lists. */
     const itemChange = () => ({
       item: true,
-      key: 'This page’s title and content',
-      type: 'text',
-      value: pageItem.value?.title ?? '',
+      key: 'site-page',
+      type: 'page',
+      value: pageItem.value ?? {},
+      live: pageItem.live ?? null,
       status: pageItem.status,
       rev: pageItem.rev,
+      scheduled: pageItem.scheduled,
     });
     function saveItem(field, value) {
       saving++;
@@ -1379,107 +1474,211 @@
       syncPublish();
     }
 
-    /** Editors cannot publish: they ask a publisher to look at what changed on this page. */
-    async function askReview() {
+    /** Finishes the edit under way and waits for every save, so what is listed is what was typed. */
+    async function settle() {
       if (current) await finish(current);
+      for (const n of itemFields()) if (n.isContentEditable) await finishItemField(n);
       await queue;
       if (failed) {
         failed = false;
-        throw new Error('A change did not save. Reload and check before asking.');
+        throw new Error('A change did not save. Reload and check before going on.');
       }
-      const todo = pageKeys()
-        .map((k) => entries.get(k))
-        .filter((e) => e?.mine); // your own drafts: other people's are theirs to send
-      if (pageItem?.mine) todo.unshift(itemChange());
-      if (!todo.length) return say('Nothing to review');
-      const note = await modal('Ask for a review', (done) => {
-        const text = el('textarea', { rows: 4, maxLength: 1000, placeholder: 'What should the reviewer look at?' });
-        return [
-          el('p', { textContent: `These ${changes(todo.length)} will be sent to a publisher:` }),
-          changeList(todo),
-          field('Note (optional)', text),
-          el(
-            'div',
-            { className: 'row' },
-            button('Cancel', () => done(null)),
-            button('Send', () => done(text.value), 'primary'),
-          ),
-        ];
-      });
-      if (note === null) return;
-      for (const e of todo)
-        if (e.item) await api(`${itemApi}/review`, { method: 'POST', body: { rev: e.rev, note } });
-        else refresh(await api(`/entries/${encodeURIComponent(e.key)}/review`, { method: 'POST', body: { rev: e.rev, note } }));
-      await loadItem();
-      syncPublish();
-      say('');
-      toast('Sent for review');
     }
+    /** Your own drafts on this page: the page's own title and content first, then each field. */
+    const ownChanges = () => {
+      const list = pageKeys()
+        .map((k) => entries.get(k))
+        .filter((e) => e?.mine); // your own drafts; drafts shared with you are handled from the field
+      if (pageItem?.mine) list.unshift(itemChange());
+      return list;
+    };
 
-    const KINDS = { text: 'Text', rich: 'Formatted text', image: 'Image', link: 'Link', seo: 'Search and sharing' };
+    const KINDS = { text: 'Text', rich: 'Formatted text', image: 'Picture', link: 'Link', seo: 'Search and sharing', sections: 'Sections' };
     const changes = (n) => (n === 1 ? '1 change' : `${n} changes`);
-    /** The changes about to be published or reviewed, one line each, so people know what they are agreeing to. */
-    const changeList = (todo) =>
-      el(
-        'div',
-        { className: 'changes' },
-        ...todo.map((e) => {
-          const lang = e.key.match(/@([\w-]+)$/)?.[1];
-          return el(
-            'div',
-            { className: 'item' },
-            el(
+    const labelOf = (e) =>
+      e.item ? 'This page’s title and content' : e.type === 'seo' ? 'Search and sharing' : e.key.replace(/@[\w-]+$/, '');
+    const aboutOf = (e) => {
+      const lang = e.key?.match(/@([\w-]+)$/)?.[1];
+      return [e.item ? null : (KINDS[e.type] ?? e.type), lang && `language: ${lang}`, e.status === 'unpublished' ? 'new' : null]
+        .filter(Boolean)
+        .join(' · ');
+    };
+    /** One side of a change, as visitors would see it (always as text or a picture, never as HTML). */
+    const sideOf = (e, v) => {
+      if (v === null || v === undefined) return el('em', { className: 'muted', textContent: 'Not published yet' });
+      if (e.item) {
+        const body = Array.isArray(v.body) ? preview('sections', v.body) : '';
+        return el('span', {}, el('strong', { textContent: v.title || '(no title)' }), body ? el('br') : null, body ? body : null);
+      }
+      if (e.type === 'image')
+        return v.src
+          ? el(
               'span',
               {},
-              el('strong', { textContent: preview(e.type, e.value) || '(empty)' }),
-              el('br'),
-              el('small', {
-                textContent: [KINDS[e.type] ?? e.type, e.type === 'seo' ? null : e.key, lang && `language: ${lang}`]
-                  .filter(Boolean)
-                  .join(' · '),
-              }),
-            ),
-            el('small', { className: 'tag', textContent: e.status === 'unpublished' ? 'New' : e.status === 'changed' ? 'Edited' : 'Live' }),
-          );
-        }),
-      );
+              el('img', { src: v.src, alt: v.alt ?? '', className: 'thumb' }),
+              v.alt ? el('small', { textContent: v.alt }) : null,
+            )
+          : el('em', { className: 'muted', textContent: 'No picture' });
+      return el('span', { textContent: preview(e.type, v) || '(empty)' });
+    };
 
-    async function publish(at) {
-      if (current) await finish(current);
-      await queue;
-      if (failed) {
-        failed = false;
-        throw new Error('A change did not save. Reload and check before publishing.');
+    /**
+     * The changes on this page, before and after. Pick which go, publish them now or at a set time (publishers) or
+     * send them for review (editors), or undo one. Opened from the Publish button and from the page status.
+     */
+    async function openChanges() {
+      await settle();
+      let todo = ownChanges();
+      if (!todo.length) return say(canPublish ? 'Everything on this page is published' : 'Nothing to send for review');
+      for (;;) {
+        const picked = await modal('Changes on this page', (done) => {
+          const picks = new Map();
+          const go = el('button', { type: 'button', className: 'primary' });
+          const later = canPublish ? el('input', { type: 'checkbox' }) : null;
+          const when = canPublish ? el('input', { type: 'datetime-local', ariaLabel: 'Publish at (your local time)' }) : null;
+          const note = canPublish ? null : el('textarea', { rows: 3, maxLength: 1000, placeholder: 'What should the reviewer look at?' });
+          const chosen = () => todo.filter((e) => picks.get(e).checked);
+          const sync = () => {
+            const n = chosen().length;
+            if (when) when.disabled = !later.checked;
+            go.disabled = !n || !!(later?.checked && !(new Date(when.value).getTime() > Date.now()));
+            go.textContent = canPublish ? `${later.checked ? 'Schedule' : 'Publish'} ${changes(n)}` : `Ask for review (${changes(n)})`;
+          };
+          const rows = todo.map((e) => {
+            const pick = el('input', { type: 'checkbox', checked: true, ariaLabel: `Include ${labelOf(e)}` });
+            pick.onchange = sync;
+            picks.set(e, pick);
+            // Undoing throws your draft away: the second click does it, so one slip changes nothing.
+            const undo = button('Undo change', null, 'small danger');
+            let armed = 0;
+            undo.onclick = () => {
+              if (armed) return done({ undo: e });
+              undo.textContent = 'Click again to undo';
+              armed = setTimeout(() => {
+                armed = 0;
+                undo.textContent = 'Undo change';
+              }, 4000);
+            };
+            const scheduledAt = e.scheduled?.length ? e.scheduled[0].at : null;
+            return el(
+              'div',
+              { className: 'change' },
+              el('label', { className: 'pick' }, pick),
+              el(
+                'div',
+                { className: 'body' },
+                el(
+                  'div',
+                  { className: 'title' },
+                  el('strong', { textContent: labelOf(e) }),
+                  el('small', {
+                    textContent: [aboutOf(e), scheduledAt && `already scheduled ${new Date(scheduledAt).toLocaleString()}`]
+                      .filter(Boolean)
+                      .join(' · '),
+                  }),
+                ),
+                el(
+                  'div',
+                  { className: 'diff' },
+                  el(
+                    'div',
+                    { className: 'side before' },
+                    el('small', { textContent: 'Live now' }),
+                    // Never published: visitors see the page's own text.
+                    e.live === null && !e.item && pageOwn.has(baseKey(e.key)) ? sideOf(e, pageOwn.get(baseKey(e.key))) : sideOf(e, e.live),
+                  ),
+                  el('div', { className: 'side after' }, el('small', { textContent: 'Your change' }), sideOf(e, e.value)),
+                ),
+              ),
+              undo,
+            );
+          });
+          if (later) later.onchange = sync;
+          if (when) when.oninput = sync;
+          go.onclick = () => {
+            const list = chosen();
+            if (!list.length) return;
+            if (!canPublish) return done({ review: list, note: note.value });
+            done({ publish: list, at: later.checked ? new Date(when.value).getTime() : undefined });
+          };
+          sync();
+          return [
+            el('p', {
+              className: 'muted',
+              textContent: canPublish
+                ? 'Untick anything that should stay a draft. Only you see your drafts until you publish or share them.'
+                : 'Untick anything that is not ready. A publisher will look at the rest.',
+            }),
+            el('div', { className: 'changes' }, ...rows),
+            canPublish
+              ? el('div', { className: 'when' }, el('label', { className: 'choice' }, later, ' Publish later, at'), when)
+              : field('Note for the reviewer (optional)', note),
+            el(
+              'div',
+              { className: 'row' },
+              button('Close', () => done(null)),
+              go,
+            ),
+          ];
+        });
+        if (!picked) return;
+        if (picked.undo) {
+          await undoChange(picked.undo);
+          todo = ownChanges();
+          if (!todo.length) return;
+          continue;
+        }
+        if (picked.review) return sendForReview(picked.review, picked.note);
+        return publishChanges(picked.publish, picked.at);
       }
-      const todo = pageKeys()
-        .map((k) => entries.get(k))
-        .filter((e) => e?.mine); // your own drafts; drafts shared with you are published from the field
-      if (pageItem?.mine) todo.unshift(itemChange());
-      if (!todo.length) return say('Nothing to publish');
-      const ok = await modal(
-        at ? `Schedule ${changes(todo.length)} for ${new Date(at).toLocaleString()}?` : `Publish ${changes(todo.length)} on this page?`,
-        (done) => [
-          changeList(todo),
-          el(
-            'div',
-            { className: 'row' },
-            button('Cancel', () => done(null)),
-            button(at ? 'Schedule' : 'Publish', () => done(true), 'primary'),
-          ),
-        ],
-      );
-      if (!ok) return;
+    }
+
+    async function undoChange(e) {
+      if (e.item) {
+        const r = await api(`${itemApi}/discard`, { method: 'POST', body: { rev: e.rev }, busy: 'Undoing…' });
+        if (r?.removed) return location.reload();
+        await loadItem();
+        // The page shows your draft: back to what is live.
+        location.reload();
+        return;
+      }
+      const r = await api(`/entries/${encodeURIComponent(e.key)}/discard`, { method: 'POST', body: { rev: e.rev }, busy: 'Undoing…' });
+      if (r.removed) return location.reload(); // never published: the page's own HTML is what is left
+      refresh(r);
+      say('');
+      toast('Change undone');
+    }
+
+    async function sendForReview(todo, note) {
       for (const e of todo)
-        if (e.item) await api(`${itemApi}/publish`, { method: 'POST', body: { rev: e.rev, at } });
-        else refresh(await api(`/entries/${encodeURIComponent(e.key)}/publish`, { method: 'POST', body: { rev: e.rev, at } }));
+        if (e.item) await api(`${itemApi}/review`, { method: 'POST', body: { rev: e.rev, note }, busy: 'Sending…' });
+        else
+          refresh(
+            await api(`/entries/${encodeURIComponent(e.key)}/review`, { method: 'POST', body: { rev: e.rev, note }, busy: 'Sending…' }),
+          );
       await loadItem();
       syncPublish();
       say('');
-      toast(
-        at
-          ? `Scheduled ${todo.length === 1 ? '1 change' : `${todo.length} changes`}`
-          : `Published ${todo.length === 1 ? '1 change' : `${todo.length} changes`}`,
-      );
+      toast(`Sent ${changes(todo.length)} for review`);
+    }
+
+    async function publishChanges(todo, at) {
+      for (const e of todo)
+        if (e.item) await api(`${itemApi}/publish`, { method: 'POST', body: { rev: e.rev, at }, busy: at ? 'Scheduling…' : 'Publishing…' });
+        else
+          refresh(
+            await api(`/entries/${encodeURIComponent(e.key)}/publish`, {
+              method: 'POST',
+              body: { rev: e.rev, at },
+              busy: at ? 'Scheduling…' : 'Publishing…',
+            }),
+          );
+      await loadItem();
+      syncPublish();
+      say('');
+      // Done: back to viewing the page as visitors will.
+      await setEditing(false);
+      toast(at ? `Scheduled ${changes(todo.length)} for ${new Date(at).toLocaleString()}` : `Published ${changes(todo.length)}`);
     }
 
     const rich = richTools(() => (current?.isContentEditable ? current : null), { embeds: !!me.embeds, say });
@@ -1597,31 +1796,36 @@
       if (n && !n.contains(e.relatedTarget) && e.relatedTarget?.id !== 'contentment-root') guard(() => finish(n))();
     });
 
-    const scheduleButton =
-      user.role !== 'editor'
-        ? button(
-            'Schedule',
-            guard(async () => {
-              const at = await askTime();
-              if (at) await publish(at);
-            }),
-            'outline',
-          )
-        : null;
-    const toggle = button(
-      'Edit page',
-      guard(async () => {
-        if (editing && current) await finish(current);
-        editing = !editing;
-        toggle.classList.toggle('on', editing);
-        toggle.textContent = editing ? 'Done editing' : 'Edit page';
-        document.documentElement.classList.toggle('contentment-editing', editing);
-        placeItemButtons();
-        focusable(editing);
-        syncField();
-        say(editing ? 'Click anything outlined, or Tab to it and press Enter' : '');
-      }),
+    // Edit or View: editing outlines what can be changed; viewing shows the page as visitors will see it.
+    const viewMode = button(
+      'View',
+      guard(() => setEditing(false)),
+      'seg',
     );
+    const editMode = button(
+      'Edit',
+      guard(() => setEditing(true)),
+      'seg',
+    );
+    const modes = el('span', { className: 'modes', role: 'group', ariaLabel: 'Mode' }, viewMode, editMode);
+    async function setEditing(on) {
+      if (on === editing) return;
+      if (!on) {
+        if (current) await finish(current);
+        for (const n of itemFields()) if (n.isContentEditable) await finishItemField(n);
+        current = null;
+      }
+      editing = on;
+      viewMode.setAttribute('aria-pressed', String(!on));
+      editMode.setAttribute('aria-pressed', String(on));
+      document.documentElement.classList.toggle('contentment-editing', editing);
+      placeItemButtons();
+      focusable(editing);
+      syncField();
+      say(editing ? 'Click anything outlined, or Tab to it and press Enter' : '');
+    }
+    viewMode.setAttribute('aria-pressed', 'true');
+    editMode.setAttribute('aria-pressed', 'false');
     const selected = () => {
       const e = current && entries.get(storeKey(current.dataset.cms));
       if (!e) say('Click an edited item first', true);
@@ -1641,20 +1845,13 @@
       [...entries.values()].forEach(refresh);
     };
     const canPublish = user.role !== 'editor';
-    const mainButton = canPublish
-      ? button(
-          'Publish',
-          guard(() => publish()),
-          'primary',
-        )
-      : button(
-          'Ask for review',
-          guard(() => askReview()),
-          'primary',
-        );
+    const mainButton = button(canPublish ? 'Publish…' : 'Ask for review…', guard(openChanges), 'primary');
     // Nothing to publish (or send for review) when everything on this page is live and no edit is under way.
     // A short status for the whole page: what is live, what is waiting, what is scheduled.
-    const state = el('span', { className: 'state' });
+    // Clicking the status lists the changes, to compare, undo or publish them.
+    const state = el('button', { type: 'button', className: 'state' });
+    state.setAttribute('aria-haspopup', 'dialog');
+    state.onclick = guard(openChanges);
     syncPublish = () => {
       const pending = current?.isContentEditable || itemFields().some((n) => n.isContentEditable) || saving > 0 || unsaved.size > 0;
       const docs = [
@@ -1666,7 +1863,7 @@
       const waiting = docs.filter((e) => e.mine);
       const sharedHere = docs.filter((e) => e.shared?.length).length;
       mainButton.disabled = !pending && !waiting.length;
-      if (scheduleButton) scheduleButton.disabled = mainButton.disabled;
+      state.disabled = !pending && !waiting.length;
       mainButton.title = mainButton.disabled ? 'Everything on this page is already published' : '';
       const times = docs.flatMap((e) => e.scheduled ?? []).map((v) => v.at);
       const reviews = docs.filter((e) => e.review?.state === 'requested').length;
@@ -1680,7 +1877,7 @@
       state.textContent = parts.length ? parts.join(' · ') : 'All published';
       state.className = `state ${unsaved.size ? 'bad' : waiting.length || times.length ? 'draft' : 'live'}`;
       state.title = waiting.length
-        ? 'Your drafts are saved, and only you see them until you share or publish them.'
+        ? 'Your drafts are saved, and only you see them until you share or publish them. Click to see them.'
         : sharedHere
           ? 'Other people shared drafts with you: select a field to see them.'
           : '';
@@ -1831,7 +2028,6 @@
         e?.shared?.length === 1 ? `${e.shared[0].by.split('@')[0]}'s draft` : `${e?.shared?.length ?? 0} shared drafts`;
       discardButton.hidden = !e?.mine;
     };
-    toggle.classList.add('mode');
     mainButton.classList.add('primary');
     const ghost = (b) => {
       b?.classList.add('ghost');
@@ -1857,11 +2053,11 @@
     bar.append(
       state,
       sep(),
-      toggle,
+      modes,
       fieldTools,
       rich,
       sep(),
-      group('publish', mainButton, scheduleButton),
+      group('publish', mainButton),
       tools,
       sep(),
       group(
@@ -1959,7 +2155,7 @@
     // The dashboard's Pages screen links here with #cms-edit to start editing straight away.
     if (location.hash === '#cms-edit') {
       window.history.replaceState(window.history.state, '', location.pathname + location.search);
-      toggle.click();
+      guard(() => setEditing(true))();
     }
   }
 

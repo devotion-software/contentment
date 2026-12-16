@@ -12,7 +12,7 @@ From a clone of the repository:
     node bin/cli.js create-user you@example.com
     npm run example
 
-Open http://localhost:3000/cms/admin to sign in, then visit http://localhost:3000 and press **Edit page**.
+Open http://localhost:3000/cms/admin to sign in, then visit http://localhost:3000 and switch the bar to **Edit**.
 
 The dashboard opens on **Pages**: every page of the site, found from the home page, the sitemap and the links between
 pages (read in your browser, up to 200). Switch between two views: **Tree** nests pages by address and groups the pages
@@ -218,7 +218,7 @@ The page for one item reads `?slug=` from the address (or `data-cms-slug`):
 
 A missing item gets the attribute `data-cms-missing`. See `example/`.
 
-Collection items are edited in the dashboard, not on the page. When an editor presses **Edit page**, every item on the page
+Collection items are edited in the dashboard, not on the page. When an editor switches the bar to **Edit**, every item on the page
 gets an **Edit in dashboard** button that opens it there. Contentment marks the items it fills itself; when your own code
 or framework renders items, add `data-cms-of="<collection>"` and `data-cms-id="<item id>"` to each item's outer element:
 
