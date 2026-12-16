@@ -1195,3 +1195,4 @@ main#app:not(.shell) h1 {
 .made-pages ul { list-style: none; margin: 0; padding: 0; }
 .made-pages li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
 .made-pages li .grow { flex: 1; min-width: 200px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.page-detail p.small { font-size: 12.5px; margin: 4px 0 0; }

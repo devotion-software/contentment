@@ -528,6 +528,7 @@
     const made = madeIn ? await allItems(madeIn) : [];
     site.made = new Map(made.filter((i) => i.status !== 'unpublished').map((i) => [valueOf(i).path, i]));
     site.madeIn = madeIn;
+    for (const p of site.pages) p.made = site.made.get(p.path) ?? null;
     if (!site.byPath.has(pagesUi.selected)) pagesUi.selected = site.pages[0]?.path ?? '/';
 
     const counts = {
@@ -639,6 +640,9 @@
     };
     return build();
   }
+
+  /** Draws the Pages screen again after a page was archived or deleted. */
+  const redrawPages = async () => view.replaceChildren(...(await pagesView()));
 
   /** Every item of a collection (a page of 25 at a time). */
   async function allItems(c) {
@@ -763,16 +767,25 @@
     return true;
   }
   const pageBadges = (p) => [
+    p.made ? badge('Made in the dashboard', 'info') : null,
     p.waiting ? badge(`${p.waiting} not published`, 'warn') : null,
     p.orphan ? badge('Nothing links here', 'muted') : null,
     ...p.lists.filter((n) => !p.itemOf || n !== p.itemOf).map((n) => badge(`Lists ${collectionLabel(n)}`, 'info')),
   ];
   const editLinkFor = (p) => {
-    const a = el(
-      'a',
-      { className: 'button icon', href: `${p.path}#cms-edit`, ariaLabel: `Edit ${p.name} on the page`, title: 'Edit on page' },
-      icon('edit', 16),
-    );
+    // A page made in the dashboard is edited there; the site's own pages are edited on the page.
+    const madeIn = p.made && collections.find((c) => c.served);
+    const a = madeIn
+      ? el(
+          'a',
+          { className: 'button icon', href: `#${madeIn.name}/${p.made.id}`, ariaLabel: `Edit ${p.name}`, title: 'Edit page' },
+          icon('edit', 16),
+        )
+      : el(
+          'a',
+          { className: 'button icon', href: `${p.path}#cms-edit`, ariaLabel: `Edit ${p.name} on the page`, title: 'Edit on page' },
+          icon('edit', 16),
+        );
     return a;
   };
 
@@ -1188,15 +1201,42 @@
       el(
         'div',
         { className: 'actions' },
-        el('a', { className: 'button primary', href: `${p.path}#cms-edit` }, icon('edit', 16), 'Edit on page'),
-        site.made?.has(p.path)
-          ? button(
-              'Page settings',
-              guard(() => openItem(site.madeIn, site.made.get(p.path).id)),
-            )
-          : null,
+        p.made
+          ? (() => {
+              const b = button(
+                '',
+                guard(() => openItem(site.madeIn, p.made.id)),
+                'primary',
+              );
+              b.append(icon('edit', 16), 'Edit page');
+              return b;
+            })()
+          : el('a', { className: 'button primary', href: `${p.path}#cms-edit` }, icon('edit', 16), 'Edit on page'),
         el('a', { className: 'button', href: p.path, target: '_blank', rel: 'noopener' }, 'View ', icon('ext', 14)),
       ),
+      // Pages made in the dashboard can be archived or deleted here; the site's own pages live in its code.
+      p.made
+        ? el(
+            'div',
+            { className: 'actions' },
+            canPublish
+              ? button(
+                  'Archive',
+                  guard(async () => (await archive(site.madeIn, p.made)) && redrawPages()),
+                )
+              : null,
+            button(
+              'Delete',
+              guard(async () => (await removeItem(site.madeIn, p.made)) && redrawPages()),
+              'danger',
+            ),
+          )
+        : site.madeIn
+          ? el('p', {
+              className: 'muted small',
+              textContent: 'This page is part of your site’s code, so it cannot be archived or deleted here. Pages made with New page can.',
+            })
+          : null,
       p.waiting
         ? el('p', {
             className: 'note warn',
