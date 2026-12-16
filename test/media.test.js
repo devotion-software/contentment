@@ -143,6 +143,13 @@ test('uploading from a web address refuses private addresses', async (t) => {
     'not an address',
   ])
     assert.equal((await call('/api/media/from-url', { method: 'POST', as: ed, body: { url } })).status, 400, url);
+  // Replacing a file from an address: publishers only, and the same checks on the address.
+  const up = await call('/api/media?name=dog.png', { method: 'POST', as: ed, raw: PNG });
+  const replaceUrl = `/api/media/${up.data.id}/from-url`;
+  assert.equal((await call(replaceUrl, { method: 'PUT', as: ed, body: { url: 'https://example.com/x.png' } })).status, 403);
+  const pub = await login('publisher');
+  for (const url of ['http://127.0.0.1/x.png', 'http://169.254.169.254/latest/meta-data', 'file:///etc/passwd'])
+    assert.equal((await call(replaceUrl, { method: 'PUT', as: pub, body: { url } })).status, 400, url);
   for (const ip of ['127.0.0.1', '10.1.2.3', '172.20.0.1', '192.168.1.1', '100.64.0.1', '::1', 'fd00::1', 'fe80::1', '::ffff:10.0.0.1'])
     assert.equal(isPrivateAddress(ip), true, ip);
   for (const ip of ['93.184.216.34', '2606:2800:220:1::']) assert.equal(isPrivateAddress(ip), false, ip);

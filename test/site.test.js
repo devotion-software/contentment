@@ -280,6 +280,7 @@ test('adminPath moves the dashboard and every link to it', async (t) => {
   assert.match(await page.text(), /src="\/cms\/admin\.js"/);
   assert.equal((await cms.handle(new Request('https://site.test/cms/admin'))).status, 404);
   assert.equal(await cms.handle(new Request('https://site.test/editor/x')), null);
+  assert.equal((await cms.handle(new Request('https://site.test/editor/media'))).status, 200, 'screens of the dashboard');
   assert.equal((await (await cms.handle(new Request('https://site.test/cms/api/me'))).json()).admin, '/editor');
   for (const bad of ['editor', '/cms/api', '/cms/api/x', '/cms/client.js', '/cms', '/', '/a//b', '/a b', '/sitemap.xml', '/.well-known/x'])
     assert.throws(() => createCMS({ storage: { type: 'file', dir }, adminPath: bad }), /adminPath/, bad);

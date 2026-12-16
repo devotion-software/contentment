@@ -10,6 +10,7 @@
     modal,
     confirmBox,
     upload,
+    apiUpload,
     pickImage,
     editLink,
     editSections,
@@ -763,6 +764,98 @@
       ),
       note('This page is part of your site’s code, so it cannot be deleted here, but you can hide it.'),
     );
+  }
+
+  /**
+   * Media viewer: the file at full size over the dashboard. Pictures fit the window, or show at their real size
+   * (click or Z); the arrow keys step through the other files; Escape closes. PDFs are served as downloads for safety,
+   * so they get their details and a download button.
+   */
+  function viewMedia(list, start) {
+    let at = Math.max(0, list.indexOf(start));
+    let actual = false;
+    const d = el('dialog', { className: 'viewer' });
+    const stage = el('div', { className: 'stage' });
+    const caption = el('div', { className: 'caption' });
+    const close = () => {
+      d.close();
+      d.remove();
+    };
+    const step = (by) => {
+      at = (at + by + list.length) % list.length;
+      actual = false;
+      draw();
+    };
+    const tool = (label, fn, text) => {
+      const b = el('button', { type: 'button', ariaLabel: label, title: label, textContent: text });
+      b.onclick = fn;
+      return b;
+    };
+    const draw = () => {
+      const m = list[at];
+      stage.classList.toggle('actual', actual);
+      if (m.mime.startsWith('image/')) {
+        const img = el('img', { src: m.url, alt: m.alt || m.name });
+        img.onclick = () => {
+          actual = !actual;
+          draw();
+        };
+        stage.replaceChildren(img);
+      } else
+        stage.replaceChildren(
+          el(
+            'div',
+            { className: 'file' },
+            el('strong', { textContent: 'PDF' }),
+            el('p', { textContent: 'PDFs open as a download, so nothing in them can run inside your site.' }),
+            el('a', { className: 'button primary', href: m.url, download: m.name, textContent: 'Download' }),
+          ),
+        );
+      caption.replaceChildren(
+        el('strong', { textContent: m.name }),
+        el('span', {
+          textContent: [
+            m.width && `${m.width} × ${m.height} px`,
+            `${Math.max(1, Math.round(m.size / 1024))} KB`,
+            list.length > 1 && `${at + 1} of ${list.length}`,
+          ]
+            .filter(Boolean)
+            .join(' · '),
+        }),
+      );
+    };
+    d.append(
+      stage,
+      el(
+        'div',
+        { className: 'viewer-bar' },
+        caption,
+        el(
+          'span',
+          { className: 'tools' },
+          list.length > 1 ? tool('Previous (←)', () => step(-1), '←') : null,
+          list.length > 1 ? tool('Next (→)', () => step(1), '→') : null,
+          tool('Fit / real size (Z)', () => ((actual = !actual), draw()), '⤢'),
+          tool('Close (Esc)', close, '✕'),
+        ),
+      ),
+    );
+    d.addEventListener('cancel', (e) => {
+      e.preventDefault();
+      close();
+    });
+    d.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft') step(-1);
+      else if (e.key === 'ArrowRight') step(1);
+      else if (e.key === 'z' || e.key === 'Z') ((actual = !actual), draw());
+      else return;
+      e.preventDefault();
+    });
+    // A click on the dark area around the file closes it.
+    d.addEventListener('click', (e) => e.target === d && close());
+    draw();
+    document.body.append(d);
+    d.showModal();
   }
 
   /** Draws the Pages screen again after a page was archived or deleted. */
@@ -1993,20 +2086,74 @@
         if (all.has(key)) throw new Error('That page already has settings below');
         await create(key);
       });
-      return entryList('SEO', isSeo, 'No page settings yet.', [
-        head(
-          'Search and sharing',
-          'How your pages look in search results and when shared.',
-          all.has('seo-default')
-            ? null
-            : button(
-                'Set site defaults',
-                guard(() => create('seo-default')),
-                'primary',
-              ),
-        ),
+      // Every page of the site, not only those with settings: the rest use the site defaults until given their own.
+      const others = el(
+        'section',
+        { className: 'card seo-pages' },
+        el('h3', { textContent: 'Pages using the site defaults' }),
+        el('p', { className: 'muted', textContent: 'Reading your site’s pages…' }),
+      );
+      (async () => {
+        let scan;
+        try {
+          scan = JSON.parse(sessionStorage.getItem(SCAN_KEY));
+        } catch {
+          /* read again */
+        }
+        scan ??= await scanSite(() => {});
+        const pages = scan.pages
+          .filter((p) => p.status === 200 && !p.movedTo && !p.path.includes('?'))
+          // Item pages take their settings from the item (its collection's SEO fields).
+          .filter((p) => !p.parts.some((x) => x.kind === 'item'))
+          .filter((p) => !all.has(seoKey(p.path)))
+          .sort((a, b) => a.path.localeCompare(b.path));
+        // " | Site name" at the end of every title is left out, as on the Pages screen.
+        const shared = commonSuffix(scan.pages.map((p) => p.title));
+        const nameOf = (p) =>
+          p.path === '/' ? 'Home' : (shared && p.title?.endsWith(shared) ? p.title.slice(0, -shared.length) : p.title)?.trim() || p.path;
+        const rows = pages.map((p) =>
+          el(
+            'div',
+            { className: 'seo-row' },
+            el('span', { className: 'what' }, el('strong', { textContent: nameOf(p) }), el('code', { textContent: p.path })),
+            button(
+              'Set up',
+              guard(() => create(seoKey(p.path))),
+            ),
+          ),
+        );
+        others.replaceChildren(
+          el('h3', { textContent: `Pages using the site defaults (${pages.length})` }),
+          el('p', {
+            className: 'muted',
+            textContent: pages.length
+              ? 'These pages have no settings of their own: search engines see the site defaults and the page’s own title. Pages for collection items use the item’s settings.'
+              : 'Every page has its own settings.',
+          }),
+          ...rows,
+        );
+      })().catch((e) => {
+        others.replaceChildren(el('p', { className: 'muted', textContent: `Could not read your site’s pages: ${e.message}` }));
+      });
+      add.querySelector('h3').textContent = 'Another address';
+      add.querySelector('p').textContent = 'For a page not listed here, such as one no other page links to.';
+      return [
+        ...(await entryList('SEO', isSeo, 'No page settings yet.', [
+          head(
+            'Search and sharing',
+            'How your pages look in search results and when shared.',
+            all.has('seo-default')
+              ? null
+              : button(
+                  'Set site defaults',
+                  guard(() => create('seo-default')),
+                  'primary',
+                ),
+          ),
+        ])),
+        others,
         add,
-      ]);
+      ];
     },
 
     async Media() {
@@ -2256,12 +2403,47 @@
         replace.onchange = guard(async () => {
           const f = replace.files[0];
           if (!f) return;
-          if (!(await confirmBox(`Replace ${m.name} with ${f.name}? Every page using it will show the new file.`, 'Replace'))) return;
-          replaceIn(m, await api(`/media/${m.id}/file`, { method: 'PUT', body: f, raw: true }));
+          replaceIn(m, await apiUpload(`/media/${m.id}/file`, f, 'PUT'));
           drawGrid();
           drawDetail();
           toast('Replaced.');
         });
+        // Replace with a file from this computer or from a web address; either way it must be the same type.
+        const replaceFrom = async () => {
+          const got = await modal(`Replace ${m.name}`, (done) => {
+            const url = input({ type: 'url', placeholder: `https://example.com/picture.${ext}` });
+            return [
+              el('p', {
+                className: 'muted',
+                textContent: `Every page using it will show the new file. It must be another ${ext.toUpperCase()} file.`,
+              }),
+              el(
+                'div',
+                { className: 'row start' },
+                button('Choose a file…', () => done({ file: true }), 'primary'),
+              ),
+              field('Or from a web address', url),
+              el(
+                'div',
+                { className: 'row' },
+                button('Cancel', () => done(null)),
+                button('Replace from address', () => url.value.trim() && done({ url: url.value.trim() })),
+              ),
+            ];
+          });
+          if (!got) return;
+          if (got.file) return replace.click();
+          const shown = el('p', { className: 'muted', textContent: 'Downloading…' });
+          detail.prepend(shown);
+          try {
+            replaceIn(m, await api(`/media/${m.id}/from-url`, { method: 'PUT', body: { url: got.url } }));
+          } finally {
+            shown.remove();
+          }
+          drawGrid();
+          drawDetail();
+          toast('Replaced.');
+        };
         const resize = async () => {
           const got = await modal(`Resize ${m.name}`, (done) => {
             const width = input({ type: 'number', min: 16, max: m.width - 1, value: Math.round(m.width / 2) });
@@ -2296,11 +2478,16 @@
           }
         };
         detail.replaceChildren(
-          el(
-            'div',
-            { className: 'media-preview' },
-            isPic(m) ? el('img', { src: m.url, alt: m.alt || m.name }) : el('span', { textContent: 'PDF' }),
-          ),
+          (() => {
+            // Pictures: the box fits the picture, and clicking it opens the viewer. PDFs: a plain tile.
+            const box = el(
+              'button',
+              { type: 'button', className: `media-preview${isPic(m) ? ' pic' : ''}`, title: 'View', ariaLabel: `View ${m.name}` },
+              isPic(m) ? el('img', { src: m.url, alt: m.alt || m.name }) : el('span', { textContent: 'PDF' }),
+            );
+            box.onclick = () => viewMedia(items, m);
+            return box;
+          })(),
           el('h2', { textContent: m.name }),
           facts,
           field('Name', name),
@@ -2327,8 +2514,9 @@
                 toast('Address copied.');
               }),
             ),
+            button('View', () => viewMedia(items, m)),
             el('a', { className: 'button', href: m.url, target: '_blank', rel: 'noopener', textContent: 'Open ↗' }),
-            canPublish ? button('Replace…', () => replace.click()) : null,
+            canPublish ? button('Replace…', guard(replaceFrom)) : null,
             replace,
             isPic(m) && m.width > 16 && m.mime !== 'image/gif' ? button('Resize…', guard(resize)) : null,
             button(
@@ -3180,7 +3368,7 @@
     const live = item && item.status !== 'unpublished';
     const backLink = el('a', {
       className: 'back',
-      href: c.served ? hashFor('Pages') : `#${c.name}`,
+      href: c.served ? hashFor('Pages') : hashFor(`collection:${c.name}`),
       textContent: `← ${c.served ? 'Pages' : c.label}`,
     });
     backLink.onclick = guard(back);
@@ -3460,8 +3648,10 @@
     ),
   );
 
-  // Each screen has its own address (#pages, #media, #news, #news/<id>), so the browser's back and forward buttons
-  // move between screens. Built-in screens give way to a collection of the same name, which keeps its plain #name.
+  // Each screen has its own address under the dashboard's (/cms/admin/pages, /media, /news, /news/<id>), so the
+  // browser's back and forward buttons move between screens and addresses can be shared. Built-in screens give way to
+  // a collection of the same name, which keeps its plain name (the screen gets a leading _). Older #pages style
+  // addresses still work and are turned into these.
   const SLUGS = {
     Pages: 'pages',
     Content: 'text',
@@ -3475,17 +3665,24 @@
     Account: 'account',
   };
   const taken = new Set(collections.map((c) => c.name));
+  const ADMIN_URL = me.admin || `${BASE}/admin`;
   const hashFor = (name, id) => {
-    if (name.startsWith('collection:')) return `#${name.slice(11)}${id ? `/${id}` : ''}`;
+    if (name.startsWith('collection:')) return `${ADMIN_URL}/${name.slice(11)}${id ? `/${id}` : ''}`;
     const slug = SLUGS[name] ?? name.toLowerCase();
-    return `#${taken.has(slug) ? `_${slug}` : slug}`;
+    return `${ADMIN_URL}/${taken.has(slug) ? `_${slug}` : slug}`;
   };
-  let shown = location.hash;
-  const remember = (hash, push) => {
-    shown = hash;
-    if (location.hash === hash) return;
-    if (push) window.history.pushState(null, '', hash);
-    else window.history.replaceState(null, '', hash);
+  // What the address names: the part after the dashboard's own address ("news/123"), or an old-style #news/123.
+  const screenOf = () => {
+    const old = /^#(_?[a-z][a-z0-9_-]*(?:\/[\w-]+)?)$/.exec(location.hash)?.[1];
+    if (old && location.pathname.replace(/\/$/, '') === ADMIN_URL) return old;
+    return location.pathname.startsWith(`${ADMIN_URL}/`) ? location.pathname.slice(ADMIN_URL.length + 1).replace(/\/$/, '') : '';
+  };
+  let shown = location.pathname;
+  const remember = (path, push) => {
+    shown = path;
+    if (location.pathname === path && !location.hash) return;
+    if (push) window.history.pushState(null, '', path);
+    else window.history.replaceState(null, '', path);
   };
   const leaveOk = async () => {
     if (unsavedChanges() && !(await confirmBox('You have changes that are not saved. Leave without saving them?', 'Leave'))) return false;
@@ -3518,12 +3715,32 @@
   }
   /** Shows what the address names: on start-up, and after back or forward. */
   async function route({ push = false } = {}) {
-    const [, name, id] = /^#(_?[a-z][a-z0-9_-]*)(?:\/([\w-]+))?$/.exec(location.hash) ?? [];
+    const [, name, id] = /^(_?[a-z][a-z0-9_-]*)(?:\/([\w-]+))?$/.exec(screenOf()) ?? [];
     const c = collections.find((x) => x.name === name);
     if (c) return id ? openItem(c, id === 'new' ? null : id, { push }) : open(c.served ? 'Pages' : `collection:${c.name}`, { push });
     const builtIn = Object.keys(SLUGS).find((k) => name === SLUGS[k] || name === `_${SLUGS[k]}`);
     return open(builtIn && allowed(builtIn) ? builtIn : 'Pages', { push });
   }
+  // Links to other screens change the screen without loading the dashboard again.
+  addEventListener('click', (e) => {
+    const a = e.target.closest?.('a[href]');
+    if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || a.target) return;
+    const to = new URL(a.href, location.href);
+    if (to.origin !== location.origin || !to.pathname.startsWith(`${ADMIN_URL}/`) || to.hash) return;
+    e.preventDefault();
+    (async () => {
+      const from = shown;
+      window.history.pushState(null, '', to.pathname);
+      let ok = false;
+      try {
+        ok = await route();
+      } catch (err) {
+        notice.textContent = err.message;
+      }
+      // Staying put after "Leave without saving?" was answered No: put the address back.
+      if (ok === false) window.history.replaceState(null, '', from);
+    })();
+  });
   addEventListener('popstate', async () => {
     let ok = false;
     try {

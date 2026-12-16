@@ -254,6 +254,11 @@ test('uploads and responses carry safe headers', async (t) => {
   const admin = await raw('/cms/admin');
   assert.match(admin.headers.get('content-security-policy'), /frame-ancestors 'none'/);
   assert.match(admin.headers.get('content-security-policy'), /default-src 'self'/);
+  // Each dashboard screen has its own address, with the same page and policy; nothing else under it is served.
+  for (const path of ['/cms/admin/media', '/cms/admin/people', '/cms/admin/_pages/'])
+    assert.match((await raw(path)).headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/, path);
+  for (const path of ['/cms/admin/a/b/c', '/cms/admin/%2e%2e', '/cms/admin/Media', '/cms/admin/nothing-here'])
+    assert.equal((await raw(path)).status, 404, path);
   const api = await as(ed, '/entries');
   assert.equal(api.headers.get('cache-control'), 'no-store');
   const login2 = await raw('/cms/api/login', {

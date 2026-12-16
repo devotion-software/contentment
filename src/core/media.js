@@ -234,6 +234,19 @@ export function setupMedia(ctx) {
     return json(mediaRow(await overwrite(m, checked)));
   });
 
+  // Replace with a file from a web address (public addresses only), checked like any upload and of the same type.
+  route('PUT', '/media/([\\w-]+)/from-url', forTokens('publisher'), async ({ req, params: [id] }) => {
+    const m = await found(id);
+    const { body } = await fetchPublic((await readJson(req)).url, { maxBytes: maxUploadBytes });
+    const checked = await checkFile(body);
+    if (checked.kind.mime !== m.mime)
+      throw new HttpError(
+        415,
+        `That address is not a ${extOf(m).toUpperCase()} file. Use one of the same type, so its address stays right`,
+      );
+    return json(mediaRow(await overwrite(m, checked)));
+  });
+
   // Resize a picture: in place (publisher), or as a new copy.
   route('POST', '/media/([\\w-]+)/resize', forTokens('editor'), async ({ req, user, params: [id] }) => {
     const b = await readJson(req);

@@ -23,6 +23,9 @@ import { setupHosted } from './core/hosted.js';
 import { setupPages, PAGES } from './core/pages.js';
 import { setupHidden } from './core/hidden.js';
 
+/** The dashboard's own screens, as their addresses name them (admin.js SLUGS). */
+const SCREENS = new Set(['pages', 'text', 'seo', 'media', 'review', 'redirects', 'people', 'activity', 'backup', 'account']);
+
 // A plain path (not a URL object), so bundlers such as Next.js can still find the browser files.
 const HERE = dirname(fileURLToPath(import.meta.url));
 // Spelled out one by one so bundlers can find and include these files.
@@ -246,7 +249,13 @@ export function createCMS({
     const wantsSitemap = seo && req.method === 'GET' && url.pathname === '/sitemap.xml';
     const discovery = ctx.wellKnown(req, url);
     if (discovery) return discovery;
-    const wantsAdmin = req.method === 'GET' && url.pathname === adminUrl;
+    // The dashboard answers at adminUrl and at each of its screens below it (/cms/admin/media, /cms/admin/news/<id>):
+    // only the screens' own names, so a site's other addresses under a custom adminPath stay the site's.
+    const screen =
+      url.pathname.startsWith(`${adminUrl}/`) && /^\/(_?[a-z][a-z0-9_-]*)(\/[\w-]+)?\/?$/.exec(url.pathname.slice(adminUrl.length));
+    const wantsAdmin =
+      req.method === 'GET' &&
+      (url.pathname === adminUrl || (!!screen && (SCREENS.has(screen[1].replace(/^_/, '')) || collections.has(screen[1]))));
     if (!wantsSitemap && !wantsAdmin && !url.pathname.startsWith(base + '/')) {
       // Any other address may be one of the site's pages hidden from the dashboard, or one Contentment serves itself
       // (the pages option); otherwise the site answers.
