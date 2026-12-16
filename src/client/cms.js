@@ -1040,14 +1040,14 @@
     if (me.external)
       return me.logoutUrl
         ? button('Sign out', () => {
-            location.href = me.logoutUrl;
+            topWindow().location.href = me.logoutUrl;
           })
         : null;
     return button(
       'Sign out',
       guard(async () => {
         await api('/logout', { method: 'POST' });
-        location.reload();
+        topWindow().location.reload();
       }),
     );
   }
@@ -1408,6 +1408,8 @@
       return false; // a frame on another site: never the editor's preview
     }
   })();
+  // Leaving the page (the dashboard, signing out) from a preview frame's bar leaves the whole page, not just the frame.
+  const topWindow = () => (framed ? window.parent : window);
 
   async function startEditor(me) {
     const user = me.user;
@@ -2187,7 +2189,9 @@
       device.size = size;
       widthInput.min = String(RANGES[size][0]);
       widthInput.max = String(RANGES[size][1]);
-      rangeNote.textContent = `${label}s: ${RANGES[size][0]} to ${RANGES[size][1]} px`;
+      // Short, so the size bar fits beside the editing bar; the tooltip says it in full.
+      rangeNote.textContent = `${RANGES[size][0]}–${RANGES[size][1]} px`;
+      rangeNote.title = `${label}s: ${RANGES[size][0]} to ${RANGES[size][1]} pixels wide`;
       widthBox.hidden = rangeNote.hidden = false;
       for (const h of device.handles) {
         h.setAttribute('aria-valuemin', String(RANGES[size][0]));
@@ -2511,7 +2515,7 @@
       'leave',
       ghost(
         button('Dashboard', () => {
-          location.href = ADMIN;
+          topWindow().location.href = ADMIN;
         }),
       ),
       signOut,
@@ -2529,10 +2533,10 @@
           // Pages made in the dashboard live on its Pages screen.
           name === 'site-pages'
             ? button('Manage pages', () => {
-                location.href = `${ADMIN}/pages`;
+                topWindow().location.href = `${ADMIN}/pages`;
               })
             : button(`Manage ${name}`, () => {
-                location.href = `${ADMIN}/${encodeURIComponent(name)}`;
+                topWindow().location.href = `${ADMIN}/${encodeURIComponent(name)}`;
               }),
         ),
       );
@@ -2619,8 +2623,6 @@
         await queue.catch(() => {});
         e.source.postMessage({ contentment: 'finished', pending: pendingEdits(), editing }, location.origin);
       });
-      leave.hidden = true;
-      leave.previousElementSibling.hidden = true; // its divider
       if (window.name.endsWith(':edit')) await setEditing(true);
       // The size follows the frame's width (Tablet and Phone outside change it).
       const sayWhich = () => {
