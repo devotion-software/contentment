@@ -2006,8 +2006,8 @@
         guard(async () => {
           if (current) await finish(current);
           if (size === 'desktop') {
-            chooseSize('desktop');
-            say('Editing what every size shows, unless a size has its own version');
+            chooseSize(deskSize());
+            if (editing) say('Editing what every size shows, unless a size has its own version');
           } else await openDevice(size);
         }),
         'seg',
@@ -2016,7 +2016,10 @@
       b.title = size === 'desktop' ? 'What every screen size shows' : `A version for ${label.toLowerCase()}s only`;
       return b;
     });
-    const sizes = el('span', { className: 'modes sizes', role: 'group', ariaLabel: 'Screen size', hidden: true }, ...sizeButtons);
+    // Shown in View and Edit alike (not in a preview frame, whose size is set from outside).
+    const sizes = el('span', { className: 'modes sizes', role: 'group', ariaLabel: 'Screen size', hidden: framed }, ...sizeButtons);
+    // Desktop: in View on a desktop window, simply the window's own size; otherwise the desktop version, chosen.
+    const deskSize = () => (editing || windowSize() !== 'desktop' ? 'desktop' : null);
     function chooseSize(size) {
       chosenSize = size;
       for (const b of sizeButtons) b.setAttribute('aria-pressed', String(b.dataset.size === (size ?? windowSize())));
@@ -2066,7 +2069,8 @@
       input.onchange = () => setWidth(Number(input.value) || widths[device.size]);
       const range = el('span', { className: 'muted' });
       const frame = el('iframe', {
-        name: `contentment-frame:${size}`,
+        // The frame opens in the same mode (View or Edit) as this page.
+        name: `contentment-frame:${size}:${editing ? 'edit' : 'view'}`,
         src: location.href.split('#')[0],
         title: `${label} preview of this page`,
       });
@@ -2180,8 +2184,10 @@
       bar.hidden = false;
       document.documentElement.style.removeProperty('overflow');
       await reload();
-      chooseSize('desktop');
-      say('Back to desktop: what every size shows, unless a size has its own version');
+      // Carry on in the mode the preview was left in.
+      if (typeof answer.editing === 'boolean') await setEditing(answer.editing);
+      chooseSize(deskSize());
+      say(editing ? 'Back to desktop: what every size shows, unless a size has its own version' : '');
     }
     async function setEditing(on) {
       if (on === editing) return;
@@ -2194,9 +2200,14 @@
       viewMode.setAttribute('aria-pressed', String(!on));
       editMode.setAttribute('aria-pressed', String(on));
       document.documentElement.classList.toggle('contentment-editing', editing);
-      sizes.hidden = !on || framed;
-      // In a preview frame the size is the frame's own, and follows its width.
-      chooseSize(on && !framed ? windowSize() : null);
+      // In a preview frame the size is the frame's own, and follows its width. Here: editing keeps to one size (the one
+      // chosen, else the window's) even if the window is resized; viewing follows the window unless Desktop was chosen
+      // on a narrower one.
+      if (framed) {
+        chooseSize(null);
+        // Remembered across pages opened inside the frame.
+        window.name = window.name.replace(/:(edit|view)$/, '') + (on ? ':edit' : ':view');
+      } else chooseSize(on ? (chosenSize ?? windowSize()) : windowSize() === 'desktop' ? null : chosenSize);
       placeItemButtons();
       focusable(editing);
       syncField();
@@ -2466,6 +2477,7 @@
     );
     bar.append(state, sep(), modes, sizes, fieldTools, rich, sep(), group('publish', mainButton), tools, sep(), leave, msg);
     syncField();
+    chooseSize(chosenSize); // marks the size shown, before editing starts
     const names = new Set(
       [...document.querySelectorAll('[data-cms-collection], [data-cms-item]')].map((n) => n.dataset.cmsCollection || n.dataset.cmsItem),
     );
@@ -2553,14 +2565,15 @@
         if (current?.isContentEditable) await finish(current);
         for (const n of itemFields()) if (n.isContentEditable) await finishItemField(n);
         await queue.catch(() => {});
-        e.source.postMessage({ contentment: 'finished', pending: pendingEdits() }, location.origin);
+        e.source.postMessage({ contentment: 'finished', pending: pendingEdits(), editing }, location.origin);
       });
       leave.hidden = true;
-      await setEditing(true);
+      if (window.name.endsWith(':edit')) await setEditing(true);
       // The size follows the frame's width (Tablet and Phone outside change it).
       const sayWhich = () => {
         const size = windowSize();
-        say(size === 'desktop' ? 'Editing what every size shows' : `Editing the ${size} version: what you change shows on ${size}s only`);
+        if (editing)
+          say(size === 'desktop' ? 'Editing what every size shows' : `Editing the ${size} version: what you change shows on ${size}s only`);
         syncField();
       };
       sayWhich();

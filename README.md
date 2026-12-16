@@ -159,8 +159,8 @@ Blocks get the classes `cms-block` plus `cms-text`, `cms-image`, `cms-columns cm
 sanitised like `rich`, addresses are checked like links. `renderPage` fills them on the server; frameworks turn a stored
 value into HTML with `import { sectionsHtml } from 'contentment'` and render it with `{@html}` / `dangerouslySetInnerHTML`.
 
-**Phones and tablets.** In editing mode, the bar's **Desktop / Tablet / Phone** switch picks the screen size being
-edited. Desktop is what every size shows; a change made with Tablet or Phone chosen becomes that size's own version
+**Phones and tablets.** The bar's **Desktop / Tablet / Phone** switch (in View and Edit alike) picks the screen size
+being viewed and edited. Desktop is what every size shows; a change made with Tablet or Phone chosen becomes that size's own version
 (the key `home.title@phone`), for a shorter headline, a shorter button label or a taller picture on phones. Fields with
 their own version for the chosen size are outlined in purple; publishers remove one with **Use the desktop version**.
 Each section block also has **Show on** ticks: Phone, Tablet, Desktop.
