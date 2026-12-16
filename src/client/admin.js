@@ -58,6 +58,17 @@
     account: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21c0-4 4-6 8-6s8 2 8 6',
     more: 'M5 12h.01M12 12h.01M19 12h.01',
     check: 'M5 12l5 5L20 7',
+    tree: 'M4 5h6M9 12h6M9 19h6M4 5v14M4 12h5M4 19h5',
+    graph:
+      'M6 4.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM18 5.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM12 16.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM7 7l4.4 9.6M17.4 8.4L12.8 16.6M7.5 6.1l9 .8',
+    refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6',
+    edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
+    ext: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
+    chev: 'M9 6l6 6-6 6',
+    down: 'M6 9l6 6 6-6',
+    plus: 'M12 5v14M5 12h14',
+    minus: 'M5 12h14',
+    fit: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
   };
   const icon = (name, size = 18) => {
     const NS = 'http://www.w3.org/2000/svg';
@@ -368,7 +379,6 @@
    * in the editor's browser (same site, so it sees what visitors see). Scripts on those pages never run: they are parsed only.
    */
   const SCAN_KEY = 'contentment-pages';
-  const on = (node, click) => (node.addEventListener('click', click), node);
   async function scanSite(progress) {
     const MAX = 200;
     const admin = me.admin || `${BASE}/admin`;
@@ -464,6 +474,10 @@
     return result;
   }
 
+  // Pages: the site's pages as a tree (nested by address) or as a map of the links between them, with the chosen page's
+  // layout, links and buttons beside either view. What is shown is kept between visits to the screen.
+  const pagesUi = { mode: 'tree', selected: '/', filter: 'all', search: '', open: new Set(['/']), items: true, view: null };
+
   async function pagesView(rescan = false) {
     let scan;
     try {
@@ -477,202 +491,686 @@
       scan = await scanSite((n) => (note.textContent = `Reading your site’s pages… ${n} found`));
     }
     const entries = new Map((await api('/entries')).map((e) => [e.key, e]));
-    const pages = scan.pages.filter((p) => p.status === 200 && !p.movedTo).sort((a, b) => a.path.localeCompare(b.path));
-    const broken = scan.pages.filter((p) => p.status !== 200 && !p.movedTo);
-    const from = new Map();
-    for (const p of pages) for (const l of p.links) from.set(l, [...(from.get(l) ?? []), p.path]);
-    const rowOf = new Map();
+    const site = sitePages(scan, entries);
+    if (!site.byPath.has(pagesUi.selected)) pagesUi.selected = site.pages[0]?.path ?? '/';
 
-    const jump = (path) =>
-      on(el('a', { href: path, textContent: path }), (e) => {
-        const r = rowOf.get(path);
-        if (!r) return; // not one of the pages listed: open it
-        e.preventDefault();
-        if (r.group) r.group.open = true;
-        r.details.open = true;
-        r.node.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      });
-    const chips = (paths) =>
-      paths.length
-        ? el('div', { className: 'chips' }, ...paths.flatMap((p, i) => [i ? ' ' : '', jump(p)]))
-        : el('p', { className: 'muted', textContent: 'None' });
+    const counts = {
+      all: site.pages.length,
+      draft: site.pages.filter((p) => p.waiting).length,
+      orphan: site.pages.filter((p) => p.orphan).length,
+      broken: site.broken.length,
+    };
+    const body = el('div', { className: 'pages-body' });
+    const side = el('aside', { className: 'card page-detail', ariaLabel: 'Chosen page' });
+    const draw = () => {
+      body.replaceChildren(pagesUi.mode === 'map' ? linksMap(site, choose) : pageTree(site, choose), side);
+      side.replaceChildren(...pageDetail(site, site.byPath.get(pagesUi.selected), choose));
+    };
+    // Choosing a page redraws the panel, and the chosen row or dot.
+    const choose = (path, redraw = true) => {
+      pagesUi.selected = path;
+      if (redraw) draw();
+      else side.replaceChildren(...pageDetail(site, site.byPath.get(path), choose));
+    };
 
-    const describe = (part) => {
-      if (part.kind === 'heading') return el('li', { className: `layout-heading ${part.level.toLowerCase()}`, textContent: part.text });
-      if (part.kind === 'list') {
-        const c = collections.find((c) => c.name === part.name);
-        const go = c
-          ? on(el('a', { href: `#${c.name}`, textContent: c.label }), (e) => {
-              e.preventDefault();
-              guard(() => open(`collection:${c.name}`))();
-            })
-          : part.name;
-        return el(
-          'li',
-          { className: 'layout-list' },
-          badge('List', 'muted'),
-          ' ',
-          `${part.count} ${part.count === 1 ? 'item' : 'items'} from `,
-          go,
-          ' (edit in the dashboard)',
-        );
-      }
-      if (part.kind === 'item')
-        return el('li', { className: 'layout-list' }, badge('Item', 'muted'), ' ', `One item from ${part.name}, chosen by the address`);
-      const e = entries.get(part.key);
-      return el(
-        'li',
-        {},
-        badge(TYPES[part.type] ?? part.type, 'muted'),
+    const seg = (mode, label, ic) => {
+      const b = el('button', { type: 'button' }, icon(ic, 16), label);
+      b.setAttribute('aria-pressed', String(pagesUi.mode === mode));
+      b.onclick = () => {
+        pagesUi.mode = mode;
+        view.replaceChildren(...build());
+      };
+      return b;
+    };
+    const search = input({ type: 'search', placeholder: 'Search pages', ariaLabel: 'Search pages', value: pagesUi.search });
+    search.oninput = () => {
+      pagesUi.search = search.value;
+      pagesUi.view = null;
+      draw();
+    };
+    const chip = (key, label) => {
+      const b = el(
+        'button',
+        { type: 'button', className: 'chip' },
+        label,
         ' ',
-        el('span', { textContent: part.type === 'image' ? part.alt || 'Picture' : part.text || '(empty)' }),
-        ' ',
-        e && e.status !== 'published' ? statusBadge(e) : null,
+        el('span', { className: 'count', textContent: String(counts[key]) }),
       );
+      b.setAttribute('aria-pressed', String(pagesUi.filter === key));
+      b.onclick = () => {
+        pagesUi.filter = key;
+        pagesUi.view = null;
+        view.replaceChildren(...build());
+      };
+      return b;
     };
+    const itemsToggle = () => {
+      const box = el('input', { type: 'checkbox', checked: pagesUi.items });
+      box.onchange = () => {
+        pagesUi.items = box.checked;
+        pagesUi.view = null;
+        draw();
+      };
+      return el('label', { className: 'check' }, box, 'Show item pages');
+    };
+    const build = () => {
+      const switcher = el(
+        'div',
+        { className: 'seg', role: 'group', ariaLabel: 'View' },
+        seg('tree', 'Tree', 'tree'),
+        seg('map', 'Links map', 'graph'),
+      );
+      const again = button(
+        '',
+        guard(async () => {
+          view.replaceChildren(...(await pagesView(true)));
+        }),
+      );
+      again.append(icon('refresh', 16), 'Scan again');
+      draw();
+      return [
+        head(
+          'Pages',
+          `${counts.all} ${counts.all === 1 ? 'page' : 'pages'}, found by following your site’s links${scan.capped ? ' (stopped at 200)' : ''}. Read ${ago(new Date(scan.at).toISOString())}.`,
+          switcher,
+          again,
+        ),
+        el(
+          'div',
+          { className: 'toolbar' },
+          search,
+          chip('all', 'All'),
+          chip('draft', 'Not published'),
+          chip('orphan', 'Nothing links here'),
+          chip('broken', 'Broken links'),
+          pagesUi.mode === 'map' ? itemsToggle() : null,
+        ),
+        pagesUi.filter === 'broken' ? brokenLinks(site, choose) : body,
+      ];
+    };
+    return build();
+  }
 
-    const search = input({ type: 'search', placeholder: 'Search pages', ariaLabel: 'Search pages' });
-    const list = el('div');
-    const show = () => {
-      const q = search.value.toLowerCase();
-      rowOf.clear();
-      const rows = pages
-        .filter((p) => `${p.title} ${p.path}`.toLowerCase().includes(q))
-        .map((p) => {
-          const areas = p.parts.filter((x) => x.kind === 'area');
-          const keys = new Set(areas.map((x) => x.key));
-          const waiting = [...keys].filter((k) => entries.get(k) && entries.get(k).status !== 'published').length;
-          const lists = [
-            ...new Set(
-              p.parts
-                .filter((x) => x.kind !== 'area' && x.kind !== 'heading')
-                .map((x) => collections.find((c) => c.name === x.name)?.label ?? x.name),
-            ),
-          ];
-          const incoming = from.get(p.path) ?? [];
-          const details = el(
-            'details',
-            { className: 'page-details' },
-            el('summary', { textContent: 'Layout and links' }),
-            el(
-              'div',
-              { className: 'page-grid' },
-              el(
-                'div',
-                {},
-                el('h4', { textContent: 'On this page' }),
-                p.parts.length
-                  ? el('ol', { className: 'layout' }, ...p.parts.map(describe))
-                  : el('p', {
-                      className: 'muted',
-                      textContent:
-                        'Nothing editable was found. Pages built in the browser by scripts can show nothing here and still be editable.',
-                    }),
-              ),
-              el(
-                'div',
-                {},
-                el('h4', { textContent: `Links to (${p.links.length})` }),
-                chips(p.links),
-                el('h4', { textContent: `Linked from (${incoming.length})` }),
-                chips(incoming),
-              ),
-            ),
-          );
-          const node = row({
-            title: p.title || p.path,
-            badges: [
-              waiting ? badge(`${waiting} not published`, 'warn') : null,
-              !incoming.length && p.path !== '/' ? badge('No links to it', 'muted') : null,
-            ],
-            meta: [
-              el('code', { textContent: p.path }),
-              `${keys.size} editable ${keys.size === 1 ? 'area' : 'areas'}`,
-              lists.length ? `Lists: ${lists.join(', ')}` : null,
-              `Linked from ${incoming.length}`,
-            ],
-            actions: [
-              el('a', { className: 'button primary', href: `${p.path}#cms-edit`, textContent: 'Edit on page' }),
-              el('a', { className: 'button', href: p.path, target: '_blank', rel: 'noopener', textContent: 'View ↗' }),
-            ],
-          });
-          node.classList.add('page-row');
-          node.append(details);
-          rowOf.set(p.path, { node, details });
-          return { path: p.path, node };
-        });
-      // Pages that share a parent address (/adopt/biscuit, /adopt/bramble…) are usually one page per collection item:
-      // fold them into one group so the list stays readable.
-      const parentOf = (path) => (path.includes('?') ? path.split('?')[0] : path.replace(/\/[^/]*$/, '')) || '/';
-      const counts = new Map();
-      for (const r of rows) counts.set(parentOf(r.path), (counts.get(parentOf(r.path)) ?? 0) + 1);
-      const out = [];
-      const groups = new Map();
-      for (const r of rows) {
-        const parent = parentOf(r.path);
-        if (counts.get(parent) < 4 || parent === '/' || q) {
-          out.push(r.node);
-          continue;
-        }
-        let g = groups.get(parent);
-        if (!g) {
-          g = { box: el('div', { className: 'list' }), details: null };
-          g.details = el(
-            'details',
-            { className: 'page-group' },
-            el(
-              'summary',
-              {},
-              el('strong', { textContent: `${counts.get(parent)} pages under ` }),
-              el('code', { textContent: `${parent}/` }),
-            ),
-            g.box,
-          );
-          groups.set(parent, g);
-          out.push(el('div', { className: 'item page-row' }, g.details));
-        }
-        g.box.append(r.node);
-        rowOf.get(r.path).group = g.details;
-      }
-      list.replaceChildren(listOf(out, q ? 'No page matches.' : 'No pages found. Is the site served from this address?'));
+  /** Pages from a scan, with their place in the tree, their links both ways and what waits to be published. */
+  function sitePages(scan, entries) {
+    const pages = scan.pages.filter((p) => p.status === 200 && !p.movedTo).sort((a, b) => a.path.localeCompare(b.path));
+    const byPath = new Map(pages.map((p) => [p.path, { ...p }]));
+    const from = new Map();
+    for (const p of pages) for (const l of p.links) if (byPath.has(l)) from.set(l, [...(from.get(l) ?? []), p.path]);
+    const shared = commonSuffix(pages.map((p) => p.title));
+    const parentPath = (path) => {
+      let p = path.includes('?') ? path.split('?')[0] : path.replace(/\/[^/]*$/, '') || '/';
+      while (p !== '/' && !byPath.has(p)) p = p.replace(/\/[^/]*$/, '') || '/';
+      return path === '/' || !byPath.has(p) || p === path ? null : p;
     };
-    search.oninput = show;
-    show();
-    return [
-      head(
-        'Pages',
-        `${pages.length} ${pages.length === 1 ? 'page' : 'pages'} found by following your site’s links${scan.capped ? ' (stopped at 200)' : ''}, read ${ago(new Date(scan.at).toISOString())}.`,
-        button(
-          'Scan again',
-          guard(async () => {
-            view.replaceChildren(...(await pagesView(true)));
-          }),
+    for (const p of byPath.values()) {
+      const keys = [...new Set(p.parts.filter((x) => x.kind === 'area').map((x) => x.key))];
+      p.name = p.path === '/' ? 'Home' : (shared && p.title.endsWith(shared) ? p.title.slice(0, -shared.length) : p.title).trim() || p.path;
+      p.keys = keys;
+      p.waiting = keys.filter((k) => entries.get(k) && entries.get(k).status !== 'published').length;
+      p.from = from.get(p.path) ?? [];
+      p.to = p.links.filter((l) => byPath.has(l));
+      p.orphan = p.path !== '/' && !p.from.length;
+      p.parent = parentPath(p.path);
+      p.children = [];
+      p.lists = [...new Set(p.parts.filter((x) => x.kind === 'list' || x.kind === 'item').map((x) => x.name))];
+      p.itemOf = p.parts.find((x) => x.kind === 'item')?.name ?? null;
+    }
+    for (const p of byPath.values()) if (p.parent) byPath.get(p.parent).children.push(p);
+    // Areas on most pages (a header or footer) are shown once, folded, in each page's layout.
+    const onPages = new Map();
+    for (const p of byPath.values()) for (const k of p.keys) onPages.set(k, (onPages.get(k) ?? 0) + 1);
+    const everywhere = new Set([...onPages].filter(([, n]) => n >= Math.max(3, byPath.size * 0.6)).map(([k]) => k));
+    // Four or more pages under one address with no pages of their own are usually one per collection item: grouped.
+    for (const p of byPath.values()) {
+      const leaves = p.children.filter((c) => !c.children.length);
+      p.group = leaves.length >= 4 ? leaves : [];
+      for (const c of p.group) c.grouped = true;
+    }
+    const broken = scan.pages
+      .filter((p) => p.status !== 200 && !p.movedTo)
+      .map((b) => ({ ...b, from: from.get(b.path) ?? scan.pages.filter((p) => p.links?.includes(b.path)).map((p) => p.path) }));
+    return { pages: [...byPath.values()], byPath, roots: [...byPath.values()].filter((p) => !p.parent), broken, entries, everywhere };
+  }
+  /** " | Hollowmere Animal Rescue": the end most page titles share, left out of their names. */
+  function commonSuffix(titles) {
+    const ends = new Map();
+    for (const t of titles)
+      for (const m of (t ?? '').matchAll(/\s[|–—·-]\s/g)) {
+        const end = t.slice(m.index);
+        ends.set(end, (ends.get(end) ?? 0) + 1);
+      }
+    // The most shared ending; between equally shared ones, the longest.
+    const [best, n] = [...ends].sort((a, b) => b[1] - a[1] || b[0].length - a[0].length)[0] ?? [];
+    return n >= 2 ? best : '';
+  }
+  const collectionLabel = (name) => collections.find((c) => c.name === name)?.label ?? name;
+
+  function matches(p) {
+    const q = pagesUi.search.trim().toLowerCase();
+    if (q && !`${p.name} ${p.path}`.toLowerCase().includes(q)) return false;
+    if (pagesUi.filter === 'draft') return p.waiting > 0;
+    if (pagesUi.filter === 'orphan') return p.orphan;
+    return true;
+  }
+  const pageBadges = (p) => [
+    p.waiting ? badge(`${p.waiting} not published`, 'warn') : null,
+    p.orphan ? badge('Nothing links here', 'muted') : null,
+    ...p.lists.filter((n) => !p.itemOf || n !== p.itemOf).map((n) => badge(`Lists ${collectionLabel(n)}`, 'info')),
+  ];
+  const editLinkFor = (p) => {
+    const a = el(
+      'a',
+      { className: 'button icon', href: `${p.path}#cms-edit`, ariaLabel: `Edit ${p.name} on the page`, title: 'Edit on page' },
+      icon('edit', 16),
+    );
+    return a;
+  };
+
+  function pageTree(site, choose) {
+    const box = el('section', { className: 'card page-tree', ariaLabel: 'Pages as a tree' });
+    const filtered = pagesUi.search.trim() || pagesUi.filter !== 'all';
+    const rows = [];
+    const rowFor = (p, depth, { name = p.name, path = p.path, meta, toggle, group } = {}) => {
+      const r = el('div', { className: 'pg-row' });
+      r.style.setProperty('--depth', depth);
+      if (!group && p.path === pagesUi.selected) r.setAttribute('aria-current', 'true');
+      const pick = el(
+        'button',
+        { type: 'button', className: 'pg-name' },
+        icon(group ? 'list' : 'pages', 16),
+        el('strong', { textContent: name }),
+        el('code', { textContent: path }),
+        ...(group ? [] : pageBadges(p)),
+      );
+      pick.onclick = group ? () => toggle?.() : () => choose(p.path);
+      r.append(
+        toggle
+          ? openButton(toggle, group ? pagesUi.open.has(`group:${p.path}`) : pagesUi.open.has(p.path), name)
+          : el('span', { className: 'pg-spacer' }),
+        pick,
+        el('span', { className: 'pg-meta', textContent: meta ?? `${p.keys.length} editable · linked from ${p.from.length}` }),
+        group ? el('span', { className: 'pg-spacer wide' }) : editLinkFor(p),
+      );
+      rows.push(r);
+    };
+    const openButton = (toggle, open, name) => {
+      const b = el(
+        'button',
+        { type: 'button', className: 'pg-toggle', ariaLabel: `${open ? 'Close' : 'Open'} ${name}` },
+        icon(open ? 'down' : 'chev', 16),
+      );
+      b.setAttribute('aria-expanded', String(open));
+      b.onclick = toggle;
+      return b;
+    };
+    const flip = (key) => () => {
+      if (pagesUi.open.has(key)) pagesUi.open.delete(key);
+      else pagesUi.open.add(key);
+      box.replaceWith(pageTree(site, choose));
+    };
+    const walk = (p, depth) => {
+      const kids = p.children.filter((c) => !c.grouped);
+      const hasKids = kids.length || p.group.length;
+      rowFor(p, depth, { toggle: hasKids ? flip(p.path) : null });
+      if (!hasKids || !pagesUi.open.has(p.path)) return;
+      for (const c of kids) walk(c, depth + 1);
+      if (p.group.length) {
+        const of = p.group.find((c) => c.itemOf)?.itemOf;
+        const key = `group:${p.path}`;
+        rowFor(p, depth + 1, {
+          name: `${p.group.length} ${of ? 'item pages' : 'pages'}`,
+          path: `${p.path === '/' ? '' : p.path}/…`,
+          meta: `${of ? `${collectionLabel(of)}: ` : ''}${p.group
+            .slice(0, 3)
+            .map((c) => c.name)
+            .join(', ')}${p.group.length > 3 ? '…' : ''}`,
+          toggle: flip(key),
+          group: true,
+        });
+        if (pagesUi.open.has(key)) for (const c of p.group) walk(c, depth + 2);
+      }
+    };
+    if (filtered) for (const p of site.pages.filter(matches)) rowFor(p, 0);
+    else for (const r of site.roots) walk(r, 0);
+    const all = (open) => () => {
+      pagesUi.open = new Set(open ? site.pages.flatMap((p) => [p.path, `group:${p.path}`]) : []);
+      box.replaceWith(pageTree(site, choose));
+    };
+    const linkButton = (label, fn) => {
+      const b = el('button', { type: 'button', className: 'linklike', textContent: label });
+      b.onclick = fn;
+      return b;
+    };
+    box.append(
+      el(
+        'div',
+        { className: 'pg-bar' },
+        el('span', {
+          textContent: filtered
+            ? `${rows.length} matching ${rows.length === 1 ? 'page' : 'pages'}`
+            : 'Nested by address. Pages for collection items are grouped.',
+        }),
+        filtered ? null : el('span', { className: 'actions' }, linkButton('Open all', all(true)), linkButton('Close all', all(false))),
+      ),
+      ...(rows.length ? rows : [el('p', { className: 'muted pad', textContent: 'No page matches.' })]),
+    );
+    return box;
+  }
+
+  /** The links map: Home in the middle, sections around it and their pages around them, lines for links. */
+  function linksMap(site, choose) {
+    const NS = 'http://www.w3.org/2000/svg';
+    const svgEl = (tag, attrs = {}, ...kids) => {
+      const n = document.createElementNS(NS, tag);
+      for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+      n.append(...kids.filter(Boolean));
+      return n;
+    };
+    const shown = site.pages.filter((p) => (pagesUi.items || !p.grouped) && matches(p));
+    const visible = new Set(shown.map((p) => p.path));
+    // Place pages: one in the middle, its children on a ring, theirs on arcs beyond.
+    const pos = new Map();
+    const center = site.byPath.get('/') && visible.has('/') ? site.byPath.get('/') : shown[0];
+    const W = 1000;
+    const H = 760;
+    if (center) pos.set(center.path, { x: W / 2, y: H / 2, a: 0, level: 0 });
+    const firstRing = shown.filter((p) => p !== center && (p.parent === center?.path || !p.parent || !visible.has(p.parent)));
+    const weight = (p) => 1 + p.children.filter((c) => visible.has(c.path)).length * 0.35;
+    const total = firstRing.reduce((n, p) => n + weight(p), 0) || 1;
+    const R1 = firstRing.length > 12 ? 250 : 200;
+    let at = -Math.PI / 2;
+    for (const p of firstRing) {
+      const span = (weight(p) / total) * Math.PI * 2;
+      const a = at + span / 2;
+      at += span;
+      pos.set(p.path, { x: W / 2 + R1 * Math.cos(a), y: H / 2 + R1 * Math.sin(a), a, span, level: 1 });
+    }
+    const placeKids = (p, level) => {
+      const me = pos.get(p.path);
+      const kids = p.children.filter((c) => visible.has(c.path) && !pos.has(c.path));
+      if (!kids.length) return;
+      const spread = Math.min(Math.PI * 1.1, Math.max(0.6, (me.span ?? 1) * 0.95, kids.length * 0.2));
+      const r = 70 + Math.min(60, kids.length * 4);
+      kids.forEach((c, i) => {
+        const t = kids.length === 1 ? 0 : -spread / 2 + (i * spread) / (kids.length - 1);
+        const a = me.a + t;
+        pos.set(c.path, { x: me.x + r * Math.cos(a), y: me.y + r * Math.sin(a), a, span: spread / kids.length, level });
+        placeKids(c, level + 1);
+      });
+    };
+    for (const p of firstRing) placeKids(p, 2);
+    // Anything not placed yet (deeper than the tree reaches) goes on an outer ring.
+    const rest = shown.filter((p) => !pos.has(p.path));
+    rest.forEach((p, i) => {
+      const a = (i / rest.length) * Math.PI * 2;
+      pos.set(p.path, { x: W / 2 + (R1 + 230) * Math.cos(a), y: H / 2 + (R1 + 230) * Math.sin(a), a, level: 3 });
+    });
+
+    const sel = pagesUi.selected;
+    const near = new Set([sel, ...(site.byPath.get(sel)?.to ?? []), ...(site.byPath.get(sel)?.from ?? [])]);
+    // Menu links (to pages most pages link to) would join everything to everything: drawn only for the chosen page.
+    const menu = new Set(site.pages.filter((p) => p.from.length >= Math.max(3, site.pages.length * 0.6)).map((p) => p.path));
+    const lines = svgEl('g');
+    const hot = svgEl('g');
+    const seen = new Set();
+    for (const p of shown)
+      for (const l of p.to) {
+        if (!visible.has(l)) continue;
+        const key = [p.path, l].sort().join('\n');
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const a = pos.get(p.path);
+        const b = pos.get(l);
+        const lit = p.path === sel || l === sel;
+        if (!lit && (menu.has(l) || menu.has(p.path)) && !(site.byPath.get(l)?.parent === p.path || p.parent === l)) continue;
+        const line = svgEl('line', { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: lit ? 'edge lit' : 'edge' });
+        (lit ? hot : lines).append(line);
+      }
+    const dots = svgEl('g');
+    const words = svgEl('g');
+    const size = (p) => (p === center ? 26 : pos.get(p.path).level === 1 ? 15 : 7) + Math.min(6, Math.sqrt(p.from.length));
+    for (const p of shown) {
+      const { x, y, level, a } = pos.get(p.path);
+      const r = size(p);
+      const classes = [
+        'dot',
+        p === center ? 'home' : '',
+        p.path === sel ? 'on' : '',
+        p.orphan ? 'orphan' : '',
+        near.has(p.path) ? 'near' : '',
+      ];
+      const g = svgEl('g', {
+        class: classes.join(' '),
+        tabindex: '0',
+        role: 'button',
+        'aria-label': `${p.name}, ${p.path}${p.waiting ? `, ${p.waiting} not published` : ''}`,
+      });
+      g.append(svgEl('title', {}, p.name), svgEl('circle', { cx: x, cy: y, r }));
+      if (p.path === sel) g.append(svgEl('circle', { cx: x, cy: y, r: r + 7, class: 'halo' }));
+      if (p.waiting) g.append(svgEl('circle', { cx: x + r * 0.72, cy: y - r * 0.72, r: 5.5, class: 'waiting' }));
+      g.onclick = () => choose(p.path);
+      g.ondblclick = () => location.assign(`${p.path}#cms-edit`);
+      g.onkeydown = (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          choose(p.path);
+        }
+      };
+      dots.append(g);
+      // Names: always for the middle and the first ring (on the side facing the middle, clear of their own pages),
+      // and for the chosen page and the pages under it.
+      if (level <= 1 || p.path === sel || p.parent === sel) {
+        // Item pages: outwards. Sections: below when their pages fan out sideways, beside when they fan up or down.
+        const c = Math.cos(a);
+        let dx = 0;
+        let dy = 5;
+        let anchor = 'middle';
+        if (level >= 2) {
+          dx = c * (r + 7);
+          dy = Math.sin(a) * (r + 7) + 4;
+          anchor = c > 0.3 ? 'start' : c < -0.3 ? 'end' : 'middle';
+        } else if (level === 1) {
+          if (Math.abs(Math.sin(a)) > 0.7) {
+            dx = r + 8;
+            anchor = 'start';
+          } else dy = r + 18;
+        }
+        const label = svgEl('text', {
+          x: x + dx,
+          y: y + dy,
+          'text-anchor': anchor,
+          class: p === center ? 'name home' : level <= 1 ? 'name' : 'name small',
+        });
+        Object.assign(label.dataset, { x, y, dx, dy });
+        label.textContent = p.name.length > 28 ? `${p.name.slice(0, 27)}…` : p.name;
+        words.append(label);
+      }
+    }
+    // Pan by dragging, zoom with the wheel or the buttons; the view stays put while choosing pages.
+    const fit = () => {
+      const xs = [...pos.values()].map((v) => v.x);
+      const ys = [...pos.values()].map((v) => v.y);
+      const pad = 60;
+      const x0 = Math.min(...xs) - pad - 140;
+      const y0 = Math.min(...ys) - pad;
+      const w = Math.max(...xs) + pad + 140 - x0;
+      const h = Math.max(...ys) + pad - y0;
+      // Never closer than a whole small site, so one or two pages don't fill the box.
+      const W2 = Math.max(w, 700);
+      const H2 = Math.max(h, 500);
+      return [x0 - (W2 - w) / 2, y0 - (H2 - h) / 2, W2, H2];
+    };
+    pagesUi.view ??= fit();
+    const svg = svgEl(
+      'svg',
+      { class: 'map', role: 'group', 'aria-label': 'Links between your pages', viewBox: pagesUi.view.join(' ') },
+      lines,
+      hot,
+      dots,
+      words,
+    );
+    // Names keep their size on screen whatever the zoom: their size and offset follow the scale.
+    const rescale = () => {
+      const box = svg.getBoundingClientRect();
+      if (!box.width) return;
+      const [, , w, h] = pagesUi.view;
+      const k = Math.max(w / box.width, h / box.height);
+      words.style.setProperty('--k', k);
+      for (const t of words.children) {
+        const grow = t.classList.contains('home') ? 1 : Math.max(1, k);
+        t.setAttribute('x', Number(t.dataset.x) + Number(t.dataset.dx) * (t.getAttribute('text-anchor') === 'middle' ? 1 : grow));
+        t.setAttribute('y', Number(t.dataset.y) + Number(t.dataset.dy) * (t.getAttribute('text-anchor') === 'middle' ? grow : 1));
+      }
+    };
+    new ResizeObserver(rescale).observe(svg);
+    const setView = (v) => {
+      pagesUi.view = v;
+      svg.setAttribute('viewBox', v.join(' '));
+      rescale();
+    };
+    const zoom = (k, cx, cy) => {
+      const [x, y, w, h] = pagesUi.view;
+      const nw = Math.min(4000, Math.max(200, w * k));
+      const nh = (h * nw) / w;
+      const fx = cx ?? 0.5;
+      const fy = cy ?? 0.5;
+      setView([x + (w - nw) * fx, y + (h - nh) * fy, nw, nh]);
+    };
+    svg.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        const r = svg.getBoundingClientRect();
+        zoom(e.deltaY > 0 ? 1.15 : 1 / 1.15, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+      },
+      { passive: false },
+    );
+    let drag = null;
+    svg.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('.dot')) return;
+      drag = { x: e.clientX, y: e.clientY, view: pagesUi.view };
+      svg.setPointerCapture(e.pointerId);
+      svg.classList.add('dragging');
+    });
+    svg.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      const r = svg.getBoundingClientRect();
+      const [x, y, w, h] = drag.view;
+      const k = Math.max(w / r.width, h / r.height);
+      setView([x - (e.clientX - drag.x) * k, y - (e.clientY - drag.y) * k, w, h]);
+    });
+    const stop = () => {
+      drag = null;
+      svg.classList.remove('dragging');
+    };
+    svg.addEventListener('pointerup', stop);
+    svg.addEventListener('pointercancel', stop);
+    const tool = (ic, label, fn) => {
+      const b = el('button', { type: 'button', ariaLabel: label, title: label }, icon(ic, 16));
+      b.onclick = fn;
+      return b;
+    };
+    const key = (cls, text) => el('span', {}, el('span', { className: `key ${cls}`, ariaHidden: 'true' }), text);
+    return el(
+      'section',
+      { className: 'card page-map', ariaLabel: 'Links map' },
+      el(
+        'div',
+        { className: 'pg-bar legend' },
+        key('lit', 'Links of the chosen page'),
+        key('edge', 'Other links (menu links only for the chosen page)'),
+        key('waiting', 'Unpublished changes'),
+        key('orphan', 'Nothing links here'),
+      ),
+      el('p', {
+        className: 'muted hint',
+        textContent: 'Drag to move · scroll to zoom · click a page to see its links · double-click to edit it',
+      }),
+      el(
+        'div',
+        { className: 'map-box' },
+        shown.length ? svg : el('p', { className: 'muted pad', textContent: 'No page matches.' }),
+        el(
+          'div',
+          { className: 'map-tools' },
+          tool('plus', 'Zoom in', () => zoom(1 / 1.3)),
+          tool('minus', 'Zoom out', () => zoom(1.3)),
+          tool('fit', 'Show the whole site', () => setView(fit())),
         ),
       ),
-      el('div', { className: 'toolbar' }, search),
-      list,
-      broken.length
+    );
+  }
+
+  /** The chosen page: where it is, buttons, counts, its layout drawn as blocks, and its links both ways. */
+  function pageDetail(site, p, choose) {
+    if (!p) return [el('p', { className: 'muted', textContent: 'Choose a page.' })];
+    const trail = [];
+    for (let up = p.parent && site.byPath.get(p.parent); up; up = up.parent && site.byPath.get(up.parent)) trail.unshift(up);
+    const crumb = (q) => {
+      const b = el('button', { type: 'button', className: 'linklike', textContent: q.name });
+      b.onclick = () => choose(q.path);
+      return b;
+    };
+    const stat = (label, n) => el('div', {}, el('dt', { textContent: label }), el('dd', { textContent: String(n) }));
+    const block = (part) => {
+      if (part.kind === 'heading')
+        return el(
+          'div',
+          { className: `blk t-heading ${part.level.toLowerCase()}` },
+          el('span', { className: 'what', textContent: part.text }),
+          el('span', { className: 'kind', textContent: 'Heading' }),
+        );
+      if (part.kind === 'list' || part.kind === 'item') {
+        const c = collections.find((x) => x.name === part.name);
+        const go = c
+          ? (() => {
+              const b = el('button', { type: 'button', className: 'linklike', textContent: c.label });
+              b.onclick = guard(() => open(`collection:${c.name}`));
+              return b;
+            })()
+          : el('span', { textContent: part.name });
+        const tiles =
+          part.kind === 'list'
+            ? el('span', { className: 'tiles' }, ...Array.from({ length: Math.min(4, part.count) }, () => el('span')))
+            : null;
+        return el(
+          'div',
+          { className: 'blk t-list' },
+          el('span', { className: 'what' }, el('span', {}, part.kind === 'item' ? 'One item from ' : '', go), tiles),
+          el('span', { className: 'kind', textContent: part.kind === 'item' ? 'Item' : `List of ${part.count}` }),
+        );
+      }
+      const e = site.entries.get(part.key);
+      const text = part.type === 'image' ? `Picture: ${part.alt || 'no description'}` : part.text || '(empty)';
+      return el(
+        'div',
+        { className: `blk t-${part.type}`, title: part.key },
+        el(
+          'span',
+          { className: 'what' },
+          el('span', { className: 'clip', textContent: text }),
+          e && e.status !== 'published' ? statusBadge(e) : null,
+        ),
+        el('span', { className: 'kind', textContent: TYPES[part.type] ?? part.type }),
+      );
+    };
+    const chips = (paths) => {
+      const list = el('div', { className: 'chips' });
+      const show = (all) => {
+        const cut = all ? paths : paths.slice(0, 6);
+        list.replaceChildren(
+          ...cut.map((path) => {
+            const q = site.byPath.get(path);
+            const b = el('button', { type: 'button', className: 'chip', textContent: q?.name ?? path, title: path });
+            b.onclick = () => choose(path);
+            return b;
+          }),
+        );
+        if (!all && paths.length > 6) {
+          const more = el('button', { type: 'button', className: 'linklike', textContent: `+${paths.length - 6} more` });
+          more.onclick = () => show(true);
+          list.append(more);
+        }
+        if (!paths.length) list.append(el('span', { className: 'muted', textContent: 'None' }));
+      };
+      show(false);
+      return list;
+    };
+    return [
+      el('div', { className: 'crumbs' }, ...trail.flatMap((q) => [crumb(q), el('span', { textContent: ' / ', ariaHidden: 'true' })])),
+      el('h2', { textContent: p.name }),
+      el('code', { className: 'muted', textContent: p.path }),
+      el(
+        'div',
+        { className: 'actions' },
+        el('a', { className: 'button primary', href: `${p.path}#cms-edit` }, icon('edit', 16), 'Edit on page'),
+        el('a', { className: 'button', href: p.path, target: '_blank', rel: 'noopener' }, 'View ', icon('ext', 14)),
+      ),
+      p.waiting
+        ? el('p', {
+            className: 'note warn',
+            textContent: `${p.waiting} ${p.waiting === 1 ? 'change' : 'changes'} on this page not published yet.`,
+          })
+        : null,
+      el('dl', { className: 'stats' }, stat('Editable', p.keys.length), stat('Linked from', p.from.length), stat('Links to', p.to.length)),
+      el('h3', { textContent: 'Layout' }),
+      p.parts.length
+        ? el('div', { className: 'blocks' }, ...layoutBlocks(p.parts, site.everywhere, block))
+        : el('p', {
+            className: 'muted',
+            textContent: 'Nothing editable was found. Pages built in the browser by scripts can show nothing here and still be editable.',
+          }),
+      el('h3', { textContent: `Linked from ${p.from.length}` }),
+      chips(p.from),
+      el('h3', { textContent: `Links to ${p.to.length}` }),
+      chips(p.to),
+    ].filter(Boolean);
+  }
+
+  /** The page's blocks, with each run of areas found on most pages folded into one. */
+  function layoutBlocks(parts, everywhere, block) {
+    const out = [];
+    let run = [];
+    const flush = () => {
+      if (!run.length) return;
+      const keys = [...new Set(run.map((x) => x.key))];
+      const box = el(
+        'details',
+        { className: 'blk-fold' },
+        el(
+          'summary',
+          {},
+          el('span', { className: 'what', textContent: `${keys.length} ${keys.length === 1 ? 'area' : 'areas'} found on most pages` }),
+          el('span', { className: 'kind', textContent: 'Site-wide' }),
+        ),
+        el('div', { className: 'blocks' }, ...run.map(block)),
+      );
+      out.push(box);
+      run = [];
+    };
+    for (const part of parts) {
+      if (part.kind === 'area' && everywhere.has(part.key)) run.push(part);
+      else if (part.kind === 'heading' && run.length) run.push(part);
+      else {
+        flush();
+        out.push(block(part));
+      }
+    }
+    flush();
+    return out;
+  }
+
+  function brokenLinks(site, choose) {
+    const go = (path) => {
+      const b = el('button', { type: 'button', className: 'linklike', textContent: site.byPath.get(path)?.name ?? path });
+      b.onclick = () => {
+        pagesUi.filter = 'all';
+        choose(path, false);
+        open('Pages');
+      };
+      return b;
+    };
+    return el(
+      'section',
+      { className: 'card' },
+      el('h3', { textContent: 'Links that lead nowhere' }),
+      site.broken.length
         ? el(
-            'section',
-            { className: 'card' },
-            el('h3', { textContent: 'Links that lead nowhere' }),
-            el('p', { textContent: 'These addresses are linked from your pages but did not open.' }),
-            el(
-              'ul',
-              {},
-              ...broken.map((b) =>
-                el(
-                  'li',
-                  {},
-                  el('code', { textContent: b.path }),
-                  ` (${b.status > 0 ? b.status : 'failed'}) from `,
-                  ...(from.get(b.path) ?? []).flatMap((p, i) => [i ? ', ' : '', jump(p)]),
-                ),
+            'ul',
+            { className: 'broken' },
+            ...site.broken.map((b) =>
+              el(
+                'li',
+                {},
+                el('code', { textContent: b.path }),
+                ` (${b.status > 0 ? b.status : 'did not open'}) linked from `,
+                ...b.from.flatMap((p, i) => [i ? ', ' : '', go(p)]),
               ),
             ),
           )
-        : null,
-    ].filter(Boolean);
+        : el('p', { className: 'muted', textContent: 'Every link between your pages opens a page.' }),
+    );
   }
 
   const filters = {}; // per screen: which filter button is on
