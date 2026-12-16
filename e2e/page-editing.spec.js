@@ -57,24 +57,53 @@ test.describe('as a publisher', () => {
     await guest.close();
   });
 
-  test('undoing a change from the dialog puts the published value back', async ({ page }) => {
+  test('clicking the status lists the changes, and undoing one puts the published value back', async ({ page }) => {
     await page.goto('/');
-    const cta = page.locator('[data-cms="home.about"]');
-    const original = await cta.innerText();
+    const about = page.locator('[data-cms="home.about"]');
+    const original = await about.innerText();
     await page.getByRole('button', { name: 'Edit', exact: true }).click();
-    await cta.click();
+    await about.click();
     await page.keyboard.press('End');
     await page.keyboard.type(' Extra words.');
-    await cta.blur();
-    await expect(page.getByRole('button', { name: '1 unpublished change' })).toBeVisible();
+    await about.blur();
 
-    await page.getByRole('button', { name: 'Publish…' }).click();
+    await page.getByRole('button', { name: '1 unpublished change' }).click();
     const dialog = changes(page);
+    await expect(dialog.getByText(original, { exact: true })).toBeVisible();
+    await expect(dialog.getByText(`${original} Extra words.`, { exact: true })).toBeVisible();
     // Undo throws the draft away, so it takes a second click.
     await dialog.getByRole('button', { name: 'Undo change' }).click();
     await dialog.getByRole('button', { name: 'Click again to undo' }).click();
     await expect(page.getByRole('button', { name: 'All published' })).toBeVisible();
-    await expect(cta).toHaveText(original);
+    await expect(about).toHaveText(original);
+  });
+
+  // On the French page, whose entries are separate, so the scheduled change stays out of the other tests' way.
+  test('a scheduled change shows in the status and stays hidden from visitors', async ({ page, browser }) => {
+    const heading = `Pain chaud ${Date.now()}`;
+    await page.goto('/fr/');
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    const h1 = page.locator('h1[data-cms]');
+    await h1.click();
+    await page.keyboard.press('ControlOrMeta+A');
+    await page.keyboard.type(heading);
+    await h1.blur();
+    await expect(page.getByText('Draft saved')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Publish…' }).click();
+    const dialog = changes(page);
+    await dialog.getByRole('checkbox', { name: 'Publish later, at' }).check();
+    const tomorrow = new Date(Date.now() + 86_400_000);
+    const local = new Date(tomorrow.getTime() - tomorrow.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+    await dialog.getByLabel('Publish at (your local time)').fill(local);
+    await dialog.getByRole('button', { name: 'Schedule 1 change' }).click();
+    await expect(page.getByRole('button', { name: /^scheduled / })).toBeVisible();
+
+    const guest = await browser.newContext(visitor);
+    const site = await guest.newPage();
+    await site.goto('/fr/');
+    await expect(site.locator('h1')).not.toHaveText(heading);
+    await guest.close();
   });
 });
 
