@@ -41,19 +41,29 @@
     const password = input({ type: 'password', autocomplete: 'current-password', required: true });
     const form = el('form', { className: 'card' }, field('Email', email), field('Password', password),
       el('button', { className: 'primary', textContent: 'Sign in' }), notice);
-    form.onsubmit = guard(async () => {
-      const r = await api('/login', { method: 'POST', body: { email: email.value, password: password.value } });
-      if (!r.needs2fa) return location.reload();
+    const twoStep = (ticket) => {
       const code = input({ autocomplete: 'one-time-code', inputMode: 'numeric', required: true, maxLength: 40 });
       const second = el('form', { className: 'card' }, el('p', { textContent: 'Enter the 6-digit code from your authenticator app, or a recovery code.' }),
         field('Code', code), el('button', { className: 'primary', textContent: 'Continue' }), notice);
       second.onsubmit = guard(async () => {
-        await api('/login/2fa', { method: 'POST', body: { ticket: r.ticket, code: code.value } });
+        await api('/login/2fa', { method: 'POST', body: { ticket, code: code.value } });
         location.reload();
       });
       app.replaceChildren(el('h1', { textContent: 'Two-step check' }), second);
       code.focus();
+    };
+    form.onsubmit = guard(async () => {
+      const r = await api('/login', { method: 'POST', body: { email: email.value, password: password.value } });
+      if (!r.needs2fa) return location.reload();
+      twoStep(r.ticket);
     });
+    // Single sign-on passed, but this account also uses two-step sign-in.
+    const ssoTicket = /^#sso-2fa=([\w.-]+)$/.exec(location.hash)?.[1];
+    if (ssoTicket) {
+      window.history.replaceState(null, '', location.pathname + location.search);
+      twoStep(ssoTicket);
+      return;
+    }
     const extra = [];
     if (me.canReset) {
       extra.push(button('Forgot password?', guard(async () => {
@@ -64,7 +74,7 @@
     }
     if (me.sso) extra.unshift(el('p', {}, el('a', { className: 'button primary', href: `${BASE}/api/sso/start`, textContent: `Sign in with ${me.sso.label}` })));
     const problem = /^#sso-error=([\w-]+)$/.exec(location.hash)?.[1];
-    if (problem) notice.textContent = ({ state: 'That sign-in link was not valid or had already been used. Try again.', expired: 'That sign-in took too long. Try again.', denied: 'Sign-in was cancelled.', failed: 'The sign-in provider could not confirm who you are.', unverified: 'Your email address is not verified with the provider.', email: 'The provider did not share an email address.', 'no-account': 'There is no account for you here. Ask an admin to add you.', disabled: 'Your account is switched off.' })[problem] ?? 'Sign-in failed.';
+    if (problem) notice.textContent = ({ state: 'That sign-in link was not valid or had already been used. Try again.', expired: 'That sign-in took too long. Try again.', denied: 'Sign-in was cancelled.', failed: 'The sign-in provider could not confirm who you are.', mismatch: 'This account is linked to a different sign-in with that provider.', unverified: 'Your email address is not verified with the provider.', email: 'The provider did not share an email address.', 'no-account': 'There is no account for you here. Ask an admin to add you.', disabled: 'Your account is switched off.' })[problem] ?? 'Sign-in failed.';
     app.replaceChildren(el('h1', { textContent: 'Sign in' }), form, ...extra);
     return;
   }
@@ -530,16 +540,24 @@
   }
 
   const state = {}; // per collection: search text and page
+  // The item being edited says whether it has changes that are not saved yet.
+  let unsavedChanges = () => false;
+  addEventListener('beforeunload', (e) => { if (unsavedChanges()) { e.preventDefault(); e.returnValue = ''; } });
   async function itemEditor(c, id) {
     const path = `/collections/${c.name}/items`;
     let item = id ? await api(`${path}/${id}`) : null;
     const form = fieldsForm(c.fields, item?.value ?? {});
     const status = el('p');
+    // Compare with what was last saved, so changes from pickers count too.
+    const snapshot = () => { try { return JSON.stringify(form.read()); } catch { return null; } };
+    let saved = snapshot();
+    unsavedChanges = () => snapshot() !== saved;
     const save = async () => {
       item = item
         ? await api(`${path}/${item.id}`, { method: 'PUT', body: { value: form.read(), rev: item.rev } })
         : await api(path, { method: 'POST', body: { value: form.read() } });
       id = item.id;
+      saved = snapshot();
     };
     const back = () => open(c.label);
     const redraw = async () => view.replaceChildren(...(await itemEditor(c, id)));
@@ -570,6 +588,7 @@
         item ? act('Delete', async () => {
           if (!(await confirmBox(`Delete "${titleOf(c, item.value)}" and its history? This cannot be undone.`, 'Delete'))) return;
           await api(`${path}/${id}`, { method: 'DELETE', body: { rev: item.rev } });
+          unsavedChanges = () => false;
           await back();
         }) : null),
     ];
@@ -599,6 +618,8 @@
   const tabs = Object.keys(views).filter((t) => me.external ? !['Users', 'Account'].includes(t) : (!['Users', 'Activity', 'Backup'].includes(t) || role === 'admin') && (t !== 'Redirects' || canPublish) && (t !== 'Review' || canPublish));
   const nav = el('nav');
   async function open(name) {
+    if (unsavedChanges() && !(await confirmBox('You have changes that are not saved. Leave without saving them?', 'Leave'))) return;
+    unsavedChanges = () => false;
     for (const b of nav.children) b.classList.toggle('on', b.textContent === name);
     view.replaceChildren(...(await views[name]()));
   }

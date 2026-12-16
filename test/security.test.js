@@ -151,3 +151,39 @@ test('uploads and responses carry safe headers', async (t) => {
   assert.match(login2.headers.getSetCookie()[0], /HttpOnly/);
   assert.equal((await raw('/cms/api/users/anything', { method: 'OPTIONS' })).status, 404);
 });
+
+test('visitor addresses: forwarded headers only behind trusted proxies, IPv6 per /64', async () => {
+  const { clientAddress } = await import('../src/security.js');
+  const h = (xff) => new Headers(xff ? { 'x-forwarded-for': xff } : {});
+  assert.equal(clientAddress(h('6.6.6.6'), '1.2.3.4'), '1.2.3.4', 'without trustProxy the header is ignored');
+  assert.equal(clientAddress(h('6.6.6.6, 9.9.9.9'), '10.0.0.1', 1), '9.9.9.9', 'the address your proxy saw, not what the visitor sent');
+  assert.equal(clientAddress(h('6.6.6.6, 9.9.9.9, 172.16.0.5'), '10.0.0.1', 2), '9.9.9.9');
+  assert.equal(clientAddress(h('9.9.9.9'), undefined, 1), '9.9.9.9', 'platforms that only give the header');
+  assert.equal(clientAddress(h(), '::ffff:1.2.3.4'), '1.2.3.4');
+  assert.equal(clientAddress(h(), '2001:db8:aa:bb:1:2:3:4'), '2001:db8:aa:bb::/64');
+  assert.equal(clientAddress(h(), '2001:db8::1'), '2001:db8:0:0::/64');
+  assert.equal(clientAddress(h('not an address'), undefined, 1), 'unknown');
+  assert.equal(clientAddress(h(), undefined), 'unknown');
+  assert.throws(() => createCMS({ trustProxy: -1 }), /trustProxy/);
+});
+
+test('behind a trusted proxy, visitors get their own sign-in limits; a password reset ends a lockout', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'contentment-'));
+  const cms = createCMS({ storage: { type: 'file', dir }, trustProxy: 1 });
+  t.after(async () => { await cms.close(); rmSync(dir, { recursive: true }); });
+  await cms.createUser('a@x.test', PASS, 'admin');
+  const login = (email, password, visitor) => cms.handle(new Request(`${ORIGIN}/cms/api/login`, {
+    method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json', 'x-forwarded-for': visitor }, body: JSON.stringify({ email, password }),
+  }), { ip: '10.0.0.1' }); // every request arrives from the proxy
+  // 60 wrong guesses at other accounts from one visitor exhaust that visitor's limit only.
+  for (let i = 0; i < 60; i++) await login(`nobody${i}@x.test`, 'wrong password!', '6.6.6.6');
+  assert.equal((await login('a@x.test', PASS, '6.6.6.6')).status, 429);
+  assert.equal((await login('a@x.test', PASS, '7.7.7.7')).status, 200, 'another visitor behind the same proxy is not locked out');
+  // Faking the header does not escape the limit: the proxy appends the real address.
+  assert.equal((await login('a@x.test', PASS, '1.1.1.1, 6.6.6.6')).status, 429);
+  // Someone guessing at one account from many addresses locks it, until its password is reset.
+  for (let i = 0; i < 31; i++) await login('a@x.test', 'wrong password!', `8.8.${i}.1`);
+  assert.equal((await login('a@x.test', PASS, '9.9.9.9')).status, 429);
+  await cms.setPassword('a@x.test', 'a brand new long password');
+  assert.equal((await login('a@x.test', 'a brand new long password', '9.9.9.9')).status, 200);
+});

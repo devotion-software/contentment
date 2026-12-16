@@ -102,11 +102,14 @@ Web-standard servers (Next.js route handlers on a Node server, Hono on Node):
 
 ```js
 // app/cms/[...path]/route.js
-const handler = (req) => cms.handle(req, { ip: req.headers.get('x-real-ip') ?? 'unknown' });
+const handler = (req) => cms.handle(req); // with createCMS({ trustProxy: 1 }) on a platform that sets X-Forwarded-For
 export { handler as GET, handler as PUT, handler as POST, handler as PATCH, handler as DELETE };
 ```
 
-Only use an IP header that your own proxy sets; visitors can fake others.
+**Behind a proxy or load balancer** (nginx, Caddy, a platform like Vercel or Fly), set `trustProxy` to the number of proxies in front of
+the site, usually `1`. Contentment then reads the visitor's address from `X-Forwarded-For` the safe way (counting from the right, so a
+visitor cannot fake it). Without it the header is ignored, and every visitor arriving through the proxy shares one sign-in limit.
+With `toNode` the socket address is used automatically; with `cms.handle(request, { ip })` pass the address your server gives you.
 
 Sites that are not written in Node can run Contentment as its own process and have the
 web server proxy `/cms/` to it.
@@ -334,10 +337,11 @@ Never passwords, tokens or content. Admins read it in the Activity tab or `GET /
 One text file with content, drafts, history, uploads and redirects. To restore, or to move between files, S3 and any database:
 `contentment import backup.ndjson` against the new setup (into an empty store; `--force` merges over existing data). Imports are
 checked completely (every line, the key and shape of every record, the type of every upload, and a checksum) before anything is
-written. Treat an export file like a password: with accounts included it holds password hashes and two-step secrets. Not included:
-sessions, login limits, previews, the activity log, resized copies (made again on demand). Collections must be in the configuration
-you import into. The checksum finds damage and edits, but a file someone built on purpose can contain anything an admin could,
-so import only files you made.
+written, and content is cleaned exactly as the API cleans it (rich text sanitised, links and pictures checked). Treat an export file
+like a password: with accounts included it holds password hashes. Not included: two-step sign-in secrets (people turn two-step sign-in
+on again after an import), sessions, login limits, previews, the activity log, resized copies (made again on demand). Collections must
+be in the configuration you import into. The checksum finds damage and edits, but a file someone built on purpose can still contain
+accounts and settings, so import only files you made.
 
 **Single sign-on (OpenID Connect).** Google, Microsoft Entra ID, Okta, Auth0, Keycloak and the like:
 
@@ -353,7 +357,10 @@ Register that return address with the provider. People with an account sign in w
 `defaultRole`, never admin) only if their email is in `allowedDomains` or `allowedEmails`; without `defaultRole`, only existing accounts can come in.
 `onlySso: true` switches off password sign-in. The code flow uses PKCE, a one-time state tied to the browser, a nonce, and checks the token's signature,
 issuer, audience and expiry. The provider must say the email is verified (`trustEmail: true` relaxes that for single-company Microsoft tenants,
-whose tokens do not carry the flag). For Microsoft use your own tenant's issuer (`https://login.microsoftonline.com/<tenant-id>/v2.0`). Two-step sign-in is the provider's job.
+whose tokens do not carry the flag). For Microsoft use your own tenant's issuer (`https://login.microsoftonline.com/<tenant-id>/v2.0`).
+The first single sign-on ties an account to that provider identity (issuer and subject); afterwards a different identity with the same email is
+refused, so a reused or claimed address cannot take the account over. People who turned on two-step sign-in in the dashboard still enter their
+code after the provider signs them in.
 
 ## Let an AI agent edit your content (MCP)
 
@@ -542,7 +549,7 @@ Item and account file names are hashes. `getContent(['home.title'])` reads only 
 ## Options
 
 `storage`, `cacheMs` (how stale visitors' content may be: 5000 on S3, 0 on files), `basePath` (`/cms`), `origin`, `secureCookies` (`true`),
-`maxUploadBytes` (10 MB), `auth`, `richText` (`{ embeds: true }` lets editors add YouTube and Vimeo videos),
+`maxUploadBytes` (10 MB), `trustProxy` (proxies in front of the site, for visitor addresses), `auth`, `richText` (`{ embeds: true }` lets editors add YouTube and Vimeo videos),
 `images` (`false` turns picture handling off), `languages` (`['en', 'fr']`), `webhooks`, `onPublish`, `audit`, `sso`,
 `mcp` (`true` offers the hosted MCP address), `cache` (a shared cache for several instances).
 

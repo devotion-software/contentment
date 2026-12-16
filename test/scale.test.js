@@ -80,3 +80,88 @@ test('direct uploads are refused without a bucket', { skip: S3 ? 'bucket run' : 
   const { api } = await setup(t);
   assert.equal((await api('POST', '/media/direct', { name: 'a.png', size: 5 })).status, 400);
 });
+
+test('a write by another instance sharing the cache is never lost by a concurrent update', async (t) => {
+  const { createRecords } = await import('../src/records.js');
+  const { createStorage } = await import('../src/storage.js');
+  const dir = mkdtempSync(join(tmpdir(), 'contentment-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const storage = createStorage({ type: 'file', dir });
+  const shared = memoryCache();
+  // Instance B writes at the worst moment: the second time A looks in the shared cache during its update.
+  let calls = 0, bWrote = false;
+  const B = createRecords(storage, shared);
+  const cacheA = { ...shared, get: async (k) => {
+    if (++calls === 2 && !bWrote) { bWrote = true; await B.update('entries/x.json', (o) => ({ n: [...o.n, 'B'] })); }
+    return shared.get(k);
+  } };
+  const A = createRecords(storage, cacheA);
+  await A.create('entries/x.json', { n: [] });
+  calls = 0;
+  await A.update('entries/x.json', (o) => ({ n: [...o.n, 'A'] }));
+  if (!bWrote) await B.update('entries/x.json', (o) => ({ n: [...o.n, 'B'] }));
+  const final = JSON.parse((await storage.get('entries/x.json')).body);
+  assert.deepEqual([...final.n].sort(), ['A', 'B']);
+});
+
+/** A tiny in-memory S3: PUT (with If-Match / If-None-Match), GET, HEAD, DELETE. It records which methods touched which object. */
+async function fakeS3(t) {
+  const { createServer } = await import('node:http');
+  const { createHash } = await import('node:crypto');
+  const objects = new Map(), seen = [];
+  const server = createServer(async (req, res) => {
+    const key = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    seen.push(`${req.method} ${key}`);
+    const have = objects.get(key);
+    if (req.method === 'PUT') {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      const ifMatch = req.headers['if-match'], ifNone = req.headers['if-none-match'];
+      if ((ifNone === '*' && have) || (ifMatch && have?.etag !== ifMatch)) { res.statusCode = 412; return res.end(); }
+      const body = Buffer.concat(chunks);
+      const etag = `"${createHash('md5').update(body).digest('hex')}"`;
+      objects.set(key, { body, etag });
+      res.setHeader('etag', etag);
+      return res.end();
+    }
+    if (req.method === 'DELETE') { objects.delete(key); res.statusCode = 204; return res.end(); }
+    if (!have) { res.statusCode = 404; return res.end(req.method === 'HEAD' ? undefined : '<Code>NoSuchKey</Code>'); }
+    res.setHeader('etag', have.etag);
+    res.setHeader('content-length', have.body.length);
+    res.end(req.method === 'HEAD' ? undefined : have.body);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  return { endpoint: `http://127.0.0.1:${server.address().port}`, seen };
+}
+
+test('direct uploads to a bucket: the dashboard may reach it, and oversized files are refused without being downloaded', async (t) => {
+  const s3 = await fakeS3(t);
+  const dir = mkdtempSync(join(tmpdir(), 'contentment-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const cms = createCMS({
+    storage: { type: 'file', dir, media: { type: 's3', bucket: 'b', accessKeyId: 'a', secretAccessKey: 's', endpoint: s3.endpoint } },
+    maxUploadBytes: 1024, auth: { getUser: () => ({ id: 1, email: 'e@x.test', role: 'editor' }) },
+  });
+  t.after(() => cms.close());
+  const admin = await cms.handle(new Request(`${ORIGIN}/cms/admin`));
+  assert.match(admin.headers.get('content-security-policy'), new RegExp(`connect-src 'self' ${s3.endpoint.replaceAll('.', '\\.')};`));
+  const { csrf } = await (await cms.handle(new Request(`${ORIGIN}/cms/api/me`))).json();
+  const api = async (path, body) => {
+    const res = await cms.handle(new Request(`${ORIGIN}/cms/api${path}`, { method: 'POST', body: JSON.stringify(body), headers: { origin: ORIGIN, 'x-csrf-token': csrf, 'content-type': 'application/json' } }));
+    return { status: res.status, data: await res.json() };
+  };
+  // A well-behaved upload works.
+  const good = await api('/media/direct', { name: 'dot.png', size: PNG.length });
+  assert.equal(good.status, 201);
+  assert.ok((await fetch(good.data.url, { method: 'PUT', headers: good.data.headers, body: PNG })).ok);
+  assert.equal((await api(`/media/direct/${good.data.id}/finish`, {})).status, 201);
+  // Announce a small file, then put a big one there: refused from its size alone, and deleted.
+  const big = await api('/media/direct', { name: 'big.png', size: PNG.length });
+  assert.ok((await fetch(big.data.url, { method: 'PUT', headers: big.data.headers, body: Buffer.alloc(5 * 1024 * 1024) })).ok);
+  assert.equal((await api(`/media/direct/${big.data.id}/finish`, {})).status, 413);
+  const staged = `/b/media/${big.data.id}.upload`;
+  assert.ok(s3.seen.includes(`HEAD ${staged}`));
+  assert.ok(!s3.seen.includes(`GET ${staged}`), 'the oversized file was never downloaded');
+  assert.ok(s3.seen.includes(`DELETE ${staged}`));
+});

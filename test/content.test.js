@@ -146,3 +146,25 @@ test('templates reach into related items and repeatable blocks', async () => {
   assert.match(out, /<template><li data-field="heading"><\/li><\/template><li/);
   assert.doesNotMatch(out, /data-field="author.__proto__.x">[^<]/);
 });
+
+test('a text field is never shown as HTML, even when a template marks it rich', async (t) => {
+  const { cms, add } = await setup(t);
+  const evil = '<img src=x onerror=alert(1)>';
+  const author = await add('authors', { name: evil, bio: '<p><b>Real bio</b></p>' });
+  await add('posts', { title: evil, body: '<p><em>Body</em></p>', author: author.id, steps: [{ heading: evil, text: '<p><i>Step</i></p>' }] });
+  const page = '<div data-cms-collection="posts" data-cms-expand="author"><template><article>'
+    + '<h1 data-field="title" data-field-type="rich"></h1><div data-field="body" data-field-type="rich"></div>'
+    + '<p data-field="author.name" data-field-type="rich"></p><p data-field="author.bio" data-field-type="rich"></p>'
+    + '<ol data-field="steps"><template><li><b data-field="heading" data-field-type="rich"></b><span data-field="text" data-field-type="rich"></span></li></template></ol>'
+    + '</article></template></div>';
+  const { html } = await cms.renderPage(page, { url: '/' });
+  assert.doesNotMatch(html, /<img/);
+  assert.equal((html.match(/&lt;img src=x onerror=alert\(1\)&gt;/g) ?? []).length, 3);
+  // Real rich fields (top level, related item, list entry) are still HTML.
+  assert.match(html, /<em>Body<\/em>/);
+  assert.match(html, /<b>Real bio<\/b>/);
+  assert.match(html, /<i>Step<\/i>/);
+  // The page script gets the same list of rich fields from the public API.
+  const res = await cms.handle(new Request(`${ORIGIN}/cms/api/public/posts`));
+  assert.deepEqual(res.headers.get('x-contentment-rich').split(',').sort(), ['author.bio', 'body', 'steps.text']);
+});

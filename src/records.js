@@ -18,18 +18,21 @@ export function createRecords(storage, shared) {
   const lists = new Map();
   const queues = new Map();
   const remember = async (key, data, etag, at = Date.now()) => {
-    await cache.set(key, { data, etag, at });
-    return data;
+    const entry = { data, etag, at };
+    await cache.set(key, entry);
+    return entry;
   };
 
-  async function read(key, maxAge = 0) {
+  /** The record and the etag it was read with, always as one pair (a compare-and-swap needs both from the same read). */
+  async function readEntry(key, maxAge = 0) {
     const hit = await cache.get(key);
-    if (hit && Date.now() - hit.at < maxAge) return hit.data;
+    if (hit && Date.now() - hit.at < maxAge) return hit;
     const at = Date.now();
     const found = await storage.get(key, { ifNoneMatch: hit?.etag });
     if (found?.notModified) return remember(key, hit.data, hit.etag, at);
     return found ? remember(key, JSON.parse(found.body), found.etag, at) : remember(key, null, undefined, at);
   }
+  const read = async (key, maxAge = 0) => (await readEntry(key, maxAge)).data;
 
   /** Every record under a prefix. Unchanged ones come from the cache. */
   async function list(prefix, maxAge = 0) {
@@ -59,8 +62,8 @@ export function createRecords(storage, shared) {
     const job = (queues.get(key) ?? Promise.resolve()).then(async () => {
       await storage.verify();
       for (let attempt = 0; attempt < 10; attempt++) {
-        const old = await read(key);
-        const etag = (await cache.get(key))?.etag;
+        // Never look the etag up again separately: another writer could have changed the cache in between.
+        const { data: old, etag } = await readEntry(key);
         const next = await fn(structuredClone(old));
         try {
           const written = await storage.put(key, JSON.stringify(next), { ...json, ...(old ? { ifMatch: etag } : { onlyIfNew: true }) });

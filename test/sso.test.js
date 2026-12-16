@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { SignJWT, generateKeyPair, exportJWK } from 'jose';
 import { createCMS } from '../src/index.js';
+import * as totp from '../src/totp.js';
 
 const ORIGIN = 'https://cms.test';
 
@@ -28,8 +29,8 @@ async function provider(t) {
       const issued = seen.codes.get(form.get('code'));
       if (!issued || form.get('client_secret') !== 'shh') return send({ error: 'invalid_grant' }, 400);
       seen.lastToken = Object.fromEntries(form);
-      const { claims, key = privateKey, alg = 'RS256', aud = 'client-1', iss = seen.issuer, exp = '5m' } = issued;
-      const jwt = new SignJWT({ ...claims, nonce: issued.nonce }).setProtectedHeader({ alg, kid: 'k1' }).setIssuer(iss).setAudience(aud).setSubject('u1').setIssuedAt().setExpirationTime(exp);
+      const { claims, key = privateKey, alg = 'RS256', aud = 'client-1', iss = seen.issuer, exp = '5m', sub = 'u1' } = issued;
+      const jwt = new SignJWT({ ...claims, nonce: issued.nonce }).setProtectedHeader({ alg, kid: 'k1' }).setIssuer(iss).setAudience(aud).setSubject(sub).setIssuedAt().setExpirationTime(exp);
       return send({ id_token: await jwt.sign(key), access_token: 'x' });
     }
     send({}, 404);
@@ -150,4 +151,35 @@ test('single sign-on: existing accounts only, password sign-in switched off, bad
   assert.throws(make({ issuer: 'https://idp.example.com', clientId: 'a', clientSecret: 'b', defaultRole: 'admin' }), /defaultRole/);
   assert.throws(() => createCMS({ storage: { type: 'file', dir: tmpdir() }, sso: { issuer: 'https://i.example', clientId: 'a', clientSecret: 'b' } }), /origin/);
   assert.throws(make({ issuer: 'https://i.example', clientId: 'a', clientSecret: 'b' }, { auth: { getUser: () => null } }), /built-in/);
+});
+
+test('single sign-on: an account is tied to the first provider identity, and two-step sign-in still applies', async (t) => {
+  const idp = await provider(t);
+  const { cms, get, signIn } = await site(t, idp);
+  const PASS = 'correct horse battery';
+  await cms.createUser('boss@acme.test', PASS, 'admin');
+  // First single sign-on links the account to issuer + subject u1.
+  assert.equal((await signIn({ email: 'boss@acme.test', email_verified: true })).where, '/cms/admin');
+  // Someone else at the provider who gets the same email (subject u2) is refused.
+  const other = await signIn({ email: 'boss@acme.test', email_verified: true }, { sub: 'u2' });
+  assert.equal(other.where, '/cms/admin#sso-error=mismatch');
+  assert.equal(other.back.headers.getSetCookie().some((c) => c.startsWith('__Host-contentment=') && !c.includes('Max-Age=0')), false);
+
+  // Turn on two-step sign-in for the account.
+  const post = (path, body, cookie, csrf) => cms.handle(new Request(`${ORIGIN}/cms/api${path}`, { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json', ...(cookie && { cookie }), ...(csrf && { 'x-csrf-token': csrf }) }, body: JSON.stringify(body) }), { ip: '10.9.9.9' });
+  const login = await post('/login', { email: 'boss@acme.test', password: PASS });
+  const cookie = login.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+  const { csrf } = await (await get('/api/me', cookie)).json();
+  const { secret } = await (await post('/2fa/setup', {}, cookie, csrf)).json();
+  const step = () => Math.floor(Date.now() / 30000);
+  assert.equal((await post('/2fa/enable', { code: totp.code(secret, step()) }, cookie, csrf)).status, 200);
+
+  // Single sign-on now ends at the code step, with no session yet.
+  const again = await signIn({ email: 'boss@acme.test', email_verified: true });
+  const ticket = /^\/cms\/admin#sso-2fa=([\w.-]+)$/.exec(again.where)?.[1];
+  assert.ok(ticket, again.where);
+  assert.equal(again.back.headers.getSetCookie().some((c) => c.startsWith('__Host-contentment=') && !c.includes('Max-Age=0')), false);
+  assert.equal((await post('/login/2fa', { ticket, code: '000000' })).status, 401);
+  const ok = await post('/login/2fa', { ticket, code: totp.code(secret, step() + 1) });
+  assert.equal(ok.status, 200);
 });

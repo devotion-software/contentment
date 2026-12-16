@@ -117,6 +117,15 @@ function s3Storage({ bucket, accessKeyId, secretAccessKey, sessionToken, region 
       if (!res.ok) throw await failed(res, 'write');
       return res.headers.get('etag');
     },
+    /** Size and etag without downloading the object, or null if it is missing. */
+    async head(key) {
+      const res = await client.fetch(at(key), { method: 'HEAD' });
+      if (res.status === 404) return null;
+      if (!res.ok) throw new Error(`S3 read failed: ${res.status}`);
+      return { size: Number(res.headers.get('content-length')), etag: res.headers.get('etag') };
+    },
+    /** Where presigned uploads go, for the dashboard's connect-src. */
+    presignOrigin: new URL(endpoint).origin,
     /** A short-lived address the browser can PUT one object to, so the bytes never pass through the server. */
     async presign(key, { expires = 600, type = 'application/octet-stream' } = {}) {
       const target = new URL(at(key));
@@ -178,6 +187,8 @@ export function createStorage(config = { type: 'file' }) {
   return {
     index: main.index,
     presign: media.presign?.bind(media),
+    presignOrigin: media.presignOrigin,
+    head: (key) => at(key).head?.(key),
     get: (key, options) => at(key).get(key, options),
     put: (key, body, options) => at(key).put(key, body, options),
     delete: (key) => at(key).delete(key),

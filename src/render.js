@@ -39,7 +39,11 @@ const lookup = (item, path) => {
 };
 const insideTemplate = (n) => { for (let p = n.parent; p; p = p.parent) if (p.name === 'template') return true; return false; };
 
-function fill(nodes, item, locale, srcset) {
+/*
+ * rich: the dotted paths that really are rich text fields (see richPaths). data-field-type="rich" only
+ * shows a value as HTML when its field is one of them; a text value is always text, whatever the template says.
+ */
+function fill(nodes, item, locale, srcset, rich = new Set(), prefix = '') {
   for (const n of nodes) {
     if (!isTag(n) || insideTemplate(n)) continue;
     if (has(n, 'data-cms-href')) n.attribs.href = n.attribs['data-cms-href'].replace(/\{(\w+)\}/g, (m, k) => encodeURIComponent(item[k] ?? ''));
@@ -55,7 +59,7 @@ function fill(nodes, item, locale, srcset) {
       for (const entry of v) {
         for (const child of template.children) {
           const copy = child.cloneNode(true);
-          if (isTag(copy)) fill(within(copy), entry, locale, srcset);
+          if (isTag(copy)) fill(within(copy), entry, locale, srcset, rich, `${prefix}${name}.`);
           appendChild(n, copy);
         }
       }
@@ -65,7 +69,7 @@ function fill(nodes, item, locale, srcset) {
       if (v.src !== undefined) continue;
       setText(n, v.text || v.href);
       if (v.href && n.name === 'a') n.attribs.href = v.href;
-    } else if (type === 'rich') setHtml(n, v);
+    } else if (type === 'rich' && rich.has(prefix + name)) setHtml(n, v);
     else if (type === 'date') setText(n, new Date(`${v}T12:00Z`).toLocaleDateString(locale, { timeZone: 'UTC' }));
     else setText(n, v);
   }
@@ -74,7 +78,7 @@ function fill(nodes, item, locale, srcset) {
 const marked = (n) => isTag(n) && n.attribs && ['data-cms', 'data-cms-collection', 'data-cms-item'].some((a) => has(n, a));
 
 /**
- * data: { content, listItems(element) -> items, item(element) -> item|null, locale }
+ * data: { content, listItems(element) -> items, item(element) -> item|null, locale, richPaths(collection) -> Set }
  * meta: values to put in <head>; anything empty keeps the page's own tag.
  */
 export async function renderHtml(html, data, meta) {
@@ -98,14 +102,14 @@ export async function renderHtml(html, data, meta) {
         for (const item of items) {
           for (const child of template.children) {
             const copy = child.cloneNode(true);
-            if (isTag(copy)) fill(within(copy), item, data.locale, data.srcset);
+            if (isTag(copy)) fill(within(copy), item, data.locale, data.srcset, data.richPaths?.(n.attribs['data-cms-collection']));
             appendChild(n, copy);
           }
         }
         n.attribs['data-cms-rendered'] = '';
       } else if (has(n, 'data-cms-item')) {
         const item = await data.item(n);
-        if (item) { fill(within(n), item, data.locale, data.srcset); n.attribs['data-cms-rendered'] = ''; if (/^[\w-]+$/.test(item.id ?? '')) n.attribs['data-cms-id'] = item.id; }
+        if (item) { fill(within(n), item, data.locale, data.srcset, data.richPaths?.(n.attribs['data-cms-item'])); n.attribs['data-cms-rendered'] = ''; if (/^[\w-]+$/.test(item.id ?? '')) n.attribs['data-cms-id'] = item.id; }
         else n.attribs['data-cms-missing'] = '';
       }
       if (has(n, 'data-cms') && Object.hasOwn(data.content, n.attribs['data-cms'])) paint(n, data.content[n.attribs['data-cms']], data.srcset);

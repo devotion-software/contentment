@@ -47,6 +47,25 @@ export function defineCollections(config = {}) {
   return out;
 }
 
+/**
+ * Dotted paths of a collection's rich text fields ("body", "blocks.text", "author.bio" for one level of related items).
+ * Only these values are sanitised HTML; templates may show them as HTML, everything else is text.
+ */
+export function richPaths(collections, name, depth = 0) {
+  const c = collections.get(name);
+  if (!c) return [];
+  const out = [];
+  const walk = (fields, prefix) => {
+    for (const f of fields.values()) {
+      if (f.type === 'rich') out.push(prefix + f.name);
+      else if (f.type === 'list') walk(f.fields, `${prefix}${f.name}.`);
+      else if (f.type === 'relation' && depth === 0) for (const p of richPaths(collections, f.collection, 1)) out.push(`${prefix}${f.name}.${p}`);
+    }
+  };
+  walk(c.fields, '');
+  return out;
+}
+
 /** Fields as plain data, for the dashboard and CLI (list fields hold their sub-fields). */
 export const fieldsOut = (fields) => [...fields.values()].map((f) => (f.fields ? { ...f, fields: fieldsOut(f.fields) } : f));
 

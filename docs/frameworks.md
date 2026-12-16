@@ -27,8 +27,10 @@ app.use(toNode(cms));            // mount BEFORE body parsers such as express.js
 
 ```js
 import { Hono } from 'hono';
+import { getConnInfo } from '@hono/node-server/conninfo';
 const app = new Hono();
-app.all('/cms/*', async (c) => (await cms.handle(c.req.raw, { ip: c.req.header('x-forwarded-for') })) ?? c.notFound());
+// Pass the socket address (from @hono/node-server's getConnInfo), and set trustProxy in createCMS if a proxy is in front.
+app.all('/cms/*', async (c) => (await cms.handle(c.req.raw, { ip: getConnInfo(c).remote.address })) ?? c.notFound());
 app.get('/', async (c) => { const r = await cms.renderPage(html, { url: c.req.url }); return c.html(r.html, r.status); });
 ```
 
@@ -38,7 +40,9 @@ app.get('/', async (c) => { const r = await cms.renderPage(html, { url: c.req.ur
 
 ```js
 import { cms } from '../../../cms.js';
-const run = async (request) => (await cms.handle(request, { ip: request.headers.get('x-forwarded-for') ?? undefined })) ?? new Response('Not found', { status: 404 });
+// Next does not expose the socket address: create the CMS with trustProxy: 1 so the visitor's address comes from
+// the X-Forwarded-For header your host (Vercel, or your own proxy) sets.
+const run = async (request) => (await cms.handle(request)) ?? new Response('Not found', { status: 404 });
 export { run as GET, run as POST, run as PUT, run as PATCH, run as DELETE };
 export const dynamic = 'force-dynamic';
 ```

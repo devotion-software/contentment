@@ -1,9 +1,35 @@
 import { scrypt, randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
+import { isIP } from 'node:net';
 import sanitizeHtml from 'sanitize-html';
 
 const kdf = promisify(scrypt);
 const COST = { N: 2 ** 15, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
+
+/**
+ * The visitor's address, used for sign-in limits and the activity log.
+ * hops: how many proxies you run in front of the site that add to X-Forwarded-For. With 0 the header is ignored,
+ * because a visitor can send any value in it. IPv6 addresses are counted per /64, the block one household or server gets.
+ */
+export function clientAddress(headers, socketIp, hops = 0) {
+  let ip = socketIp;
+  if (hops > 0) {
+    const chain = (headers.get('x-forwarded-for') ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+    if (socketIp) chain.push(socketIp);
+    // The last `hops` addresses are your proxies; the one before them is the visitor as your outermost proxy saw it.
+    ip = chain[chain.length - 1 - hops] ?? chain[0];
+  }
+  ip = String(ip ?? '').replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, '');
+  if (isIP(ip) === 4) return ip;
+  if (isIP(ip) === 6) return `${expand6(ip).slice(0, 4).join(':')}::/64`;
+  return 'unknown';
+}
+function expand6(ip) {
+  const [head, tail = ''] = ip.split('%')[0].toLowerCase().split('::');
+  const a = head ? head.split(':') : [], b = tail ? tail.split(':') : [];
+  const groups = ip.includes('::') ? [...a, ...Array(8 - a.length - b.length).fill('0'), ...b] : a;
+  return groups.map((g) => g.replace(/^0+(?=.)/, ''));
+}
 
 export class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }

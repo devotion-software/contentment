@@ -18,15 +18,17 @@
     if (ours) { img.srcset = WIDTHS.map((w) => `${value.src}?w=${w} ${w}w`).join(', '); img.sizes ||= '100vw'; } else img.removeAttribute('srcset');
   }
 
-  async function api(path, { method = 'GET', body, raw } = {}) {
+  async function api(path, { method = 'GET', body, raw, withHeaders } = {}) {
     const headers = {};
     if (csrf) headers['x-csrf-token'] = csrf;
     if (body !== undefined && !raw) headers['content-type'] = 'application/json';
     const res = await fetch(BASE + '/api' + path, { method, headers, body: raw ? body : body && JSON.stringify(body), credentials: 'same-origin' });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw Object.assign(new Error(data.error || 'Request failed'), { status: res.status });
-    return data;
+    return withHeaders ? { data, headers: res.headers } : data;
   }
+  // The server lists which item fields are rich text (sanitised HTML); every other value is shown as text.
+  const richOf = (headers) => new Set((headers.get('x-contentment-rich') || '').split(',').filter(Boolean));
 
   const el = (tag, props = {}, ...kids) => {
     const n = Object.assign(document.createElement(tag), props);
@@ -277,7 +279,7 @@
     return v;
   };
 
-  function fill(scope, item) {
+  function fill(scope, item, rich = new Set(), prefix = '') {
     const inTemplate = (n) => !!n.closest('template');
     const all = (selector) => [...(scope.matches?.(selector) ? [scope] : []), ...scope.querySelectorAll(selector)].filter((n) => !inTemplate(n));
     for (const n of all('[data-field]')) {
@@ -287,7 +289,7 @@
         const template = n.querySelector(':scope > template');
         if (!template) continue;
         [...n.children].forEach((c) => c !== template && c.remove());
-        for (const entry of v) { const copy = template.content.cloneNode(true); fill(copy, entry); n.append(copy); }
+        for (const entry of v) { const copy = template.content.cloneNode(true); fill(copy, entry, rich, `${prefix}${n.dataset.field}.`); n.append(copy); }
         continue;
       }
       if (v === undefined || v === null) n.textContent = '';
@@ -297,8 +299,8 @@
         n.textContent = v.text || v.href;
         if (v.href) n.setAttribute('href', v.href);
       }
-      // Rich text is the only HTML, and the server sanitised it.
-      else if (n.dataset.fieldType === 'rich') n.innerHTML = v;
+      // Rich text is the only HTML, and the server sanitised it. A text field stays text even if the template says rich.
+      else if (n.dataset.fieldType === 'rich' && rich.has(prefix + n.dataset.field)) n.innerHTML = v;
       else if (n.dataset.fieldType === 'date') n.textContent = new Date(`${v}T12:00`).toLocaleDateString();
       else n.textContent = String(v);
     }
@@ -324,10 +326,11 @@
       // data-cms-where="category=news&featured=true"
       for (const [k, v] of new URLSearchParams(n.dataset.cmsWhere || '')) query.set('where.' + k, v);
       if (PREVIEW) query.set('preview', PREVIEW);
-      const { items } = await api(`/public/${encodeURIComponent(n.dataset.cmsCollection)}?${query}`);
+      const { data: { items }, headers } = await api(`/public/${encodeURIComponent(n.dataset.cmsCollection)}?${query}`, { withHeaders: true });
+      const rich = richOf(headers);
       for (const item of items) {
         const copy = template.content.cloneNode(true);
-        fill(copy, item);
+        fill(copy, item, rich);
         n.append(copy);
       }
     }), ...singles.map(async (n) => {
@@ -337,8 +340,8 @@
         const q = new URLSearchParams();
         if (n.dataset.cmsExpand) q.set('expand', n.dataset.cmsExpand);
         if (PREVIEW) q.set('preview', PREVIEW);
-        const item = await api(`/public/${encodeURIComponent(n.dataset.cmsItem)}/${slug}?${q}`);
-        fill(n, item);
+        const { data: item, headers } = await api(`/public/${encodeURIComponent(n.dataset.cmsItem)}/${slug}?${q}`, { withHeaders: true });
+        fill(n, item, richOf(headers));
         if (/^[\w-]+$/.test(item.id || '')) n.dataset.cmsId = item.id; // lets editors jump straight to this item
       } catch (e) {
         if (e.status !== 404) throw e;
@@ -372,10 +375,11 @@
   const typeOf = (n) => n.dataset.cmsType || (n.tagName === 'IMG' ? 'image' : n.tagName === 'A' ? 'link' : 'text');
   const content = new Map(); // key -> {type, value}
   const painted = new WeakMap();
+  const unsaved = new Set(); // elements whose text did not save: never repainted, so the editor's typing is kept
 
   function paint(n) {
     const item = content.get(n.dataset.cms);
-    if (!item || painted.get(n) === item || n.isContentEditable) return;
+    if (!item || painted.get(n) === item || n.isContentEditable || unsaved.has(n)) return;
     painted.set(n, item);
     const { type, value } = item;
     if (type === 'text') n.textContent = value;
@@ -422,7 +426,8 @@
 
     document.head.append(el('style', { textContent: `
       .contentment-editing [data-cms] { outline: 2px dashed #2456d6 !important; outline-offset: 2px; cursor: pointer; }
-      .contentment-editing [data-cms][contenteditable] { outline-style: solid !important; cursor: text; }` }));
+      .contentment-editing [data-cms][contenteditable] { outline-style: solid !important; cursor: text; }
+      [data-cms][data-contentment-unsaved] { outline: 2px solid #c62828 !important; outline-offset: 2px; }` }));
 
     let editing = false;
     let current = null;
@@ -439,18 +444,35 @@
       paintAll();
     };
 
+    let saving = 0;
+    /** Resolves to true once saved (or unchanged), false if the save failed. */
     function save(key, type, value) {
-      queue = queue.then(async () => {
+      saving++;
+      const done = queue.then(async () => {
         const known = entries.get(key);
-        if (known && JSON.stringify(known.value) === JSON.stringify(value)) return;
+        if (known && JSON.stringify(known.value) === JSON.stringify(value)) return true;
         say('Saving…');
         try {
           refresh(await api('/entries/' + encodeURIComponent(key), { method: 'PUT', body: { type, value, rev: known?.rev ?? 0 } }));
           say('Draft saved');
-        } catch (e) { failed = true; say(e.message, true); }
-      });
-      return queue;
+          return true;
+        } catch (e) {
+          failed = true;
+          say(e.status === 409
+            ? 'Someone else changed this meanwhile. Your text is kept on the page: copy it, then reload.'
+            : `${e.message}. Your text is kept on the page: click it to try again.`, true);
+          return false;
+        }
+      }).finally(() => { saving--; });
+      queue = done.then(() => {});
+      return done;
     }
+
+    // Leaving the page with unsaved or still-saving text asks first.
+    addEventListener('beforeunload', (e) => {
+      const typing = current?.isContentEditable && JSON.stringify(read(current)) !== JSON.stringify(entries.get(storeKey(current.dataset.cms))?.value);
+      if (unsaved.size || saving || typing) { e.preventDefault(); e.returnValue = ''; }
+    });
 
     // Item pages take their SEO from the item, so page settings are offered elsewhere only.
     const pageSeo = document.querySelector('[data-cms-item]') ? null : (() => { const k = seoKey(here.path); return k && storeKey(k); })();
@@ -466,8 +488,15 @@
       rich.hidden = true;
       const value = read(n);
       painted.delete(n);
-      await save(storeKey(n.dataset.cms), typeOf(n), value);
-      paint(n);
+      if (await save(storeKey(n.dataset.cms), typeOf(n), value)) {
+        unsaved.delete(n);
+        n.removeAttribute('data-contentment-unsaved');
+        paint(n);
+      } else {
+        // Keep what they typed, and show it has not been saved.
+        unsaved.add(n);
+        n.setAttribute('data-contentment-unsaved', '');
+      }
     }
 
     /** Editors cannot publish: they ask a publisher to look at what changed on this page. */
@@ -543,10 +572,16 @@
       if (!e) say('Click an edited item first', true);
       return e;
     };
-    const reload = async () => { asked.clear(); await loadEntries(); await loadSeo(); [...entries.values()].forEach(refresh); };
+    const reload = async () => {
+      // Discarding or restoring replaces the page's text on purpose, including text that had not saved.
+      for (const n of unsaved) { n.removeAttribute('data-contentment-unsaved'); painted.delete(n); }
+      unsaved.clear();
+      asked.clear(); await loadEntries(); await loadSeo(); [...entries.values()].forEach(refresh);
+    };
     const canPublish = user.role !== 'editor';
 
-    bar.append(toggle, rich,
+    // Buttons a role does not get are null: leave them out (append would write the word "null").
+    bar.append(...[toggle, rich,
       canPublish ? button('Publish', guard(() => publish()), 'primary') : button('Ask for review', guard(() => askReview()), 'primary'),
       canPublish ? button('Schedule', guard(async () => { const at = await askTime(); if (at) await publish(at); })) : null,
       button('History', guard(async () => {
@@ -569,7 +604,7 @@
       })) : null,
       button('Dashboard', () => { location.href = BASE + '/admin'; }),
       signOutButton(me, guard),
-      msg);
+      msg].filter((x) => x != null));
     const names = new Set([...document.querySelectorAll('[data-cms-collection], [data-cms-item]')].map((n) => n.dataset.cmsCollection || n.dataset.cmsItem));
     for (const name of names) msg.before(button(`Manage ${name}`, () => { location.href = `${BASE}/admin#${encodeURIComponent(name)}`; }));
     // On an item page, editors can open that very item in the dashboard.

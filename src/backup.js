@@ -5,7 +5,8 @@
  *   {"k":"entries/ab.json","json":{...}}                      records
  *   {"k":"media/x.png","t":"image/png","b64":"..."}           uploads
  *   {"end":true,"count":N,"sha256":"..."}                     proof the file is complete and unchanged
- * Not exported: sessions, sign-in limits, reset links, preview links, the activity log, the signing key, resized copies.
+ * Not exported: sessions, sign-in limits, reset links, preview links, the activity log, the signing key, resized copies,
+ * and two-step sign-in secrets (a working second factor): people turn two-step sign-in on again after an import.
  * Imports are checked completely (every line, and the checksum) before anything is written.
  */
 import { createHash } from 'node:crypto';
@@ -29,7 +30,8 @@ export async function* exportLines({ storage, collections, users, version, sha25
     for (const key of keys) {
       const body = await get(key);
       if (!body) continue;
-      const row = JSON.parse(body.toString('utf8'));
+      let row = JSON.parse(body.toString('utf8'));
+      if (key.startsWith('users/')) { const { totp: _, pending: __, ...rest } = row; row = rest; }
       count++;
       seen.push([key, row]);
       yield line({ k: key, json: row });
@@ -56,7 +58,8 @@ export async function* exportLines({ storage, collections, users, version, sha25
 
 /**
  * Checks one line and returns what to write: { key, body, type }, or null for the header and end lines.
- * Throws a plain message that names the problem. deps: { collections: Set, storageKeyOk, sniff, sha256, checkKey, checkEmail, roles, entryPath }.
+ * Throws a plain message that names the problem. deps: { collections: Set, storageKeyOk, sniff, sha256, checkKey, checkEmail, roles, entryPath,
+ * cleanEntry(row), cleanItem(collection, row) }. Content is cleaned exactly as the API would, so a crafted file cannot carry scripts.
  */
 export function checkLine(o, deps, state) {
   const bad = (m) => { throw new Error(`Line ${state.n}: ${m}`); };
@@ -89,21 +92,29 @@ export function checkLine(o, deps, state) {
   }
   const row = o.json;
   if (!row || typeof row !== 'object' || Array.isArray(row)) {
-    if (key === 'admins.json' && Array.isArray(row) && row.every((x) => typeof x === 'string')) return { key, body: JSON.stringify(row), type: 'application/json' };
+    if (key === 'admins.json' && Array.isArray(row) && row.every((x) => typeof x === 'string')) {
+      if (!state.users) bad('the list of admins is in a file that says it has no users');
+      return { key, body: JSON.stringify(row), type: 'application/json' };
+    }
     bad(`${key} is not a record`);
   }
-  const body = JSON.stringify(row);
-  if (body.length > MAX_JSON) bad(`${key} is too large`);
+  if (JSON.stringify(row).length > MAX_JSON) bad(`${key} is too large`);
   const [kind, second, third] = key.split('/');
   const need = (cond, m) => { if (!cond) bad(`${key}: ${m}`); };
+  const cleaned = (fn) => { try { return fn(); } catch (e) { return bad(`${key}: ${e.message}`); } };
+  let out = row;
   switch (kind) {
     case 'entries':
       need(typeof row.key === 'string' && (() => { try { deps.checkKey(row.key); return true; } catch { return false; } })(), 'bad content key');
       need(deps.entryPath(row.key) === key, 'key does not match its address');
+      out = cleaned(() => deps.cleanEntry(row));
       break;
     case 'items':
       need(deps.collections.has(second), `unknown collection "${second}" (add it to your configuration first)`);
-      if (!row.deleted) need(ID.test(row.id ?? '') && `${row.id}.json` === third && /^[a-z0-9-]{1,200}$/.test(row.slug ?? ''), 'bad item');
+      if (!row.deleted) {
+        need(ID.test(row.id ?? '') && `${row.id}.json` === third && /^[a-z0-9-]{1,200}$/.test(row.slug ?? ''), 'bad item');
+        out = cleaned(() => deps.cleanItem(second, row));
+      }
       break;
     case 'users':
       need(state.users, 'users are in a file that says it has none');
@@ -126,5 +137,5 @@ export function checkLine(o, deps, state) {
     default:
       if (key !== 'admins.json') bad(`${key} is not something an export holds`);
   }
-  return { key, body, type: 'application/json' };
+  return { key, body: JSON.stringify(out), type: 'application/json' };
 }

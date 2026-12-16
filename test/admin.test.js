@@ -48,6 +48,12 @@ test('scopes limit people to some collections and page keys; admins are never li
   assert.equal((await blogger('POST', '/collections/posts/items', { value: { title: 'Hi' } })).status, 201);
   assert.equal((await blogger('POST', '/collections/products/items', { value: { name: 'Hat' } })).status, 403);
   assert.equal((await blogger('GET', '/collections/products/items')).status, 403);
+  // Relation pickers are scoped too.
+  assert.equal((await blogger('GET', '/collections/products/options')).status, 403);
+  assert.equal((await blogger('GET', '/collections/posts/options')).status, 200);
+  // A preview link would show every draft, so limited people cannot make one.
+  assert.equal((await blogger('POST', '/previews', { hours: 1 })).status, 403);
+  assert.equal((await api('POST', '/previews', { hours: 1 })).status, 201);
   await api('PUT', '/entries/home.title', { type: 'text', value: 'a', rev: 0 });
   assert.deepEqual((await blogger('GET', '/entries')).data.map((e) => e.key), ['blog.intro']);
   assert.deepEqual((await blogger('GET', '/collections')).data.map((c) => c.name), ['posts']);
@@ -199,4 +205,56 @@ test('imports refuse damaged, edited or hostile files and write nothing', async 
   await attempt(forge({ k: 'media/a.png', t: 'image/png', b64: Buffer.from('<script>alert(1)</script>').toString('base64') }), /is not what it says/);
   await attempt(forge({ k: 'items/ghost/abc.json', json: { id: 'abc', slug: 'x' } }), /unknown collection/);
   await attempt([lines[0].replace('"users":true', '"users":false'), user, JSON.stringify({ end: true, count: 1, sha256: '0' })], /file that says it has none/);
+});
+
+test('imports clean content like the API does, and exports leave out two-step secrets', async (t) => {
+  const { createHash } = await import('node:crypto');
+  const totp = await import('../src/totp.js');
+  const a = store(t);
+  await a.cms.createUser('boss@x.test', 'correct horse battery', 'admin');
+  const login = await a.cms.handle(new Request(`${ORIGIN}/cms/api/login`, { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify({ email: 'boss@x.test', password: 'correct horse battery' }) }));
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const me = await (await a.cms.handle(new Request(`${ORIGIN}/cms/api/me`, { headers: { cookie } }))).json();
+  const call = async (method, path, body) => {
+    const res = await a.cms.handle(new Request(`${ORIGIN}/cms/api${path}`, { method, body: body && JSON.stringify(body), headers: { cookie, origin: ORIGIN, 'x-csrf-token': me.csrf, 'content-type': 'application/json' } }));
+    return { status: res.status, data: await res.json().catch(() => null) };
+  };
+  const { secret } = (await call('POST', '/2fa/setup', {})).data;
+  assert.equal((await call('POST', '/2fa/enable', { code: totp.code(secret, Math.floor(Date.now() / 30000)) })).status, 200);
+  await call('PUT', '/entries/intro', { type: 'rich', value: '<p>ok</p>', rev: 0 });
+  await call('POST', '/entries/intro/publish', { rev: 1 });
+  const post = (await call('POST', '/collections/posts/items', { value: { title: 'P', body: '<p>ok</p>' } })).data;
+  await call('POST', `/collections/posts/items/${post.id}/publish`, { rev: post.rev });
+
+  const lines = await save(a.cms, join(a.dir, 'out.ndjson'), { users: true });
+  assert.ok(!lines.join('\n').includes(secret), 'the two-step secret is not exported');
+  assert.ok(!lines.some((l) => l.includes('users/') && l.includes('"totp"')));
+
+  // Someone edits the file to carry scripts and re-signs it (the checksum only proves it is unchanged since it was made).
+  const sign = (rows) => {
+    const hash = createHash('sha256');
+    for (const r of rows) hash.update(r + '\n');
+    return [...rows, JSON.stringify({ end: true, count: rows.length - 1, sha256: hash.digest('hex') })];
+  };
+  const hostile = sign(lines.slice(0, -1).map((l) => l.replaceAll('<p>ok</p>', '<p>ok</p><script>alert(1)</script><a href=\\"javascript:alert(2)\\">x</a>')));
+  const b = store(t);
+  writeFileSync(join(b.dir, 'hostile.ndjson'), hostile.join('\n') + '\n');
+  await b.cms.importBundle(linesOf(join(b.dir, 'hostile.ndjson')));
+  const intro = (await b.cms.getContent(['intro'])).intro.value;
+  const body = (await b.cms.findBySlug('posts', post.slug)).body;
+  for (const html of [intro, body]) {
+    assert.match(html, /<p>ok<\/p>/);
+    assert.doesNotMatch(html, /<script|javascript:/);
+  }
+  // The imported admin signs in without a second step, and can turn it on again.
+  const back = await b.cms.handle(new Request(`${ORIGIN}/cms/api/login`, { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify({ email: 'boss@x.test', password: 'correct horse battery' }) }));
+  assert.equal(back.status, 200);
+  assert.ok(!(await back.json()).needs2fa);
+
+  // A file without accounts cannot sneak in a list of admins.
+  const lean = await save(a.cms, join(a.dir, 'lean.ndjson'), { users: false });
+  const sneaky = sign([...lean.slice(0, -1), JSON.stringify({ k: 'admins.json', json: ['f'.repeat(64)] })]);
+  const c = store(t);
+  writeFileSync(join(c.dir, 'sneaky.ndjson'), sneaky.join('\n') + '\n');
+  await assert.rejects(c.cms.importBundle(linesOf(join(c.dir, 'sneaky.ndjson'))), /admins is in a file that says it has no users/);
 });

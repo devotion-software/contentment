@@ -20,7 +20,7 @@ import { SiteClient, createServer as createMcpServer } from './mcp.js';
 import * as totp from './totp.js';
 import qrcode from 'qrcode-generator';
 import { renderHtml, pageDefaults } from './render.js';
-import { defineCollections, cleanItem, checkRequired, slugify, indexDoc, parseQuery, queryInMemory, plainText, relationIds, fieldsOut } from './collections.js';
+import { defineCollections, cleanItem, checkRequired, slugify, indexDoc, parseQuery, queryInMemory, plainText, relationIds, fieldsOut, richPaths } from './collections.js';
 
 const { HttpError } = s;
 const RANK = { editor: 1, publisher: 2, admin: 3 };
@@ -79,8 +79,9 @@ const setDraft = (row, value, user) => Object.assign(row, { draft: value, rev: r
 
 export function createCMS({
   storage: storageConfig = { type: 'file' }, cacheMs, cache, mcp: mcpOption, basePath = '/cms', origin, secureCookies = true,
-  maxUploadBytes = 10 * 1024 * 1024, auth, mail, collections: collectionConfig, seo: seoConfig, richText, images: imageOption, webhooks: webhookConfig, onPublish, languages: languageOption, audit: auditOption, sso: ssoOption,
+  maxUploadBytes = 10 * 1024 * 1024, trustProxy = 0, auth, mail, collections: collectionConfig, seo: seoConfig, richText, images: imageOption, webhooks: webhookConfig, onPublish, languages: languageOption, audit: auditOption, sso: ssoOption,
 } = {}) {
+  if (!Number.isInteger(trustProxy) || trustProxy < 0 || trustProxy > 10) throw new TypeError('trustProxy is the number of proxies in front of the site (0 to 10)');
   const collections = defineCollections(collectionConfig);
   const seo = defineSeo(seoConfig, collections);
   const ssoConfig = defineSso(ssoOption, { auth, origin, roles: ['editor', 'publisher', 'admin'] });
@@ -326,6 +327,7 @@ export function createCMS({
     const meta = await metadataFor(url, defaults, everything, draft);
     const out = await renderHtml(html, {
       content, locale: lang ?? seo?.locale ?? 'en-GB', srcset: srcsetFor((await imagesReady)?.widths ?? []),
+      richPaths: (name) => richSets.get(name),
       async listItems(node) {
         const a = node.attribs;
         if (!collections.has(a['data-cms-collection'])) return null;
@@ -473,7 +475,18 @@ export function createCMS({
   };
 
   const routes = [];
-  const route = (method, pattern, role, fn) => routes.push({ method, pattern, re: new RegExp(`^/api${pattern}$`), role, fn });
+  /*
+   * access is a role (or null for public routes), or { role, tokens, scope, quiet }:
+   * - tokens: true lets API tokens use the route. Routes are closed to tokens unless they say so.
+   * - scope: { page: i } or { collection: i } names the URL parameter that a scoped person must have access to.
+   */
+  const route = (method, pattern, access, fn) => {
+    const { role = null, tokens = false, scope, quiet } = access !== null && typeof access === 'object' ? access : { role: access };
+    routes.push({ method, pattern, re: new RegExp(`^/api${pattern}$`), role, tokens, scope, quiet, fn });
+  };
+  // Shorthands for routes that API tokens may use, optionally limited by scope.
+  const forTokens = (role, scope) => ({ role, tokens: true, scope });
+  const PAGE_SCOPE = { page: 0 }, COLLECTION_SCOPE = { collection: 0 };
   // Accounts, passwords and sessions exist only with built-in logins.
   const builtIn = (...args) => { if (!auth) route(...args); };
 
@@ -505,6 +518,14 @@ export function createCMS({
   const bundleDeps = () => ({
     collections: new Set(collections.keys()), storageKeyOk: validKey, sniff: s.sniff, sha256: s.sha256, checkKey: s.checkKey,
     checkEmail: s.checkEmail, roles: Object.keys(RANK), entryPath,
+    // Every stored value goes through the same cleaning as the API: rich text sanitised, links and pictures checked.
+    cleanEntry: (row) => cleanVersions(row, (v) => s.cleanValue(row.type, v, richOpts)),
+    cleanItem: (name, row) => cleanVersions(row, (v) => cleanItem(collectionFor(name), v, richOpts)),
+  });
+  const cleanVersions = (row, clean) => ({
+    ...row,
+    ...(row.draft !== undefined && row.draft !== null && { draft: clean(row.draft) }),
+    releases: (Array.isArray(row.releases) ? row.releases : []).map((v) => ({ ...v, value: clean(v.value) })),
   });
   /** Lines of an export (async iterable of strings without line ends). users: false leaves out accounts and tokens. */
   const exportBundle = ({ users = true } = {}) => exportLines({ storage, collections: [...collections.keys()], users, version: VERSION, sha256: s.sha256 });
@@ -565,6 +586,11 @@ export function createCMS({
     for (const c of cookies) headers.append('set-cookie', c);
     return new Response(null, { status: 302, headers });
   };
+  /** Proof that the first sign-in step passed, for the two-step code to follow (5 minutes). */
+  async function twoStepTicket(u) {
+    const expires = Date.now() + 5 * 60 * 1000;
+    return `${u.id}.${u.epoch}.${expires}.${await sign(`2fa:${u.id}:${u.epoch}:${expires}`)}`;
+  }
   const ssoFail = (why) => ssoRedirect(`${base}/admin#sso-error=${why}`, [ssoCookie('', 0)]);
   if (ssoConfig) {
     const redirectUri = `${origin.replace(/\/+$/, '')}${base}/api/sso/callback`;
@@ -594,6 +620,9 @@ export function createCMS({
       let email;
       try { email = s.checkEmail(String(claims.email ?? '')); } catch { return ssoFail('email'); }
       if (claims.email_verified !== true && !ssoConfig.trustEmail) return ssoFail('unverified');
+      // The provider's own id for this person. Emails can be reused or claimed; issuer + subject cannot.
+      if (typeof claims.sub !== 'string' || !claims.sub || claims.sub.length > 255) return ssoFail('failed');
+      const identity = `${claims.iss} ${claims.sub}`;
       const id = s.sha256(email);
       let u = await records.read(userPath(id));
       if (u?.disabled) return ssoFail('disabled');
@@ -602,10 +631,18 @@ export function createCMS({
         const allowed = ssoConfig.allowedEmails?.includes(email) || ssoConfig.allowedDomains?.includes(domain);
         // Without a list, only people who already have an account can come in.
         if (!ssoConfig.defaultRole || !allowed) return ssoFail('no-account');
-        u = { id, email, role: ssoConfig.defaultRole, disabled: false, epoch: 0, hash: await s.hashPassword(s.token()), sso: true };
+        u = { id, email, role: ssoConfig.defaultRole, disabled: false, epoch: 0, hash: await s.hashPassword(s.token()), sso: true, ssoIdentity: identity };
         if (!(await records.create(userPath(id), u))) u = await records.read(userPath(id));
         await audit(email, ip, 'SSO account created', [ssoConfig.defaultRole]);
       }
+      // The first single sign-on ties the account to that provider identity; after that, only it can come in this way.
+      if (!u.ssoIdentity) u = await records.update(userPath(id), (row) => ({ ...row, ssoIdentity: row.ssoIdentity ?? identity }));
+      if (u.ssoIdentity !== identity) {
+        await audit(email, ip, 'SSO refused: a different provider identity', []);
+        return ssoFail('mismatch');
+      }
+      // Someone who turned on two-step sign-in still has to give a code.
+      if (u.totp) return ssoRedirect(`${base}/admin#sso-2fa=${await twoStepTicket(u)}`, [ssoCookie('', 0)]);
       const started = await startSession(u, ip);
       return ssoRedirect(`${base}/admin`, [...started.headers.getSetCookie(), ssoCookie('', 0)]);
     });
@@ -653,21 +690,21 @@ export function createCMS({
     return { from: old, to: target, status };
   };
 
-  route('GET', '/redirects', 'publisher', async () => json((await records.list('redirects/')).filter(exists)
+  route('GET', '/redirects', forTokens('publisher'), async () => json((await records.list('redirects/')).filter(exists)
     .map((r) => ({ id: s.sha256(r.from), from: r.from, to: r.to, status: r.status, by: r.by, createdAt: r.createdAt })).sort((a, b) => a.from.localeCompare(b.from))));
-  route('POST', '/redirects', 'publisher', async ({ req, user }) => {
+  route('POST', '/redirects', forTokens('publisher'), async ({ req, user }) => {
     const r = await cleanRedirect(await readJson(req));
     if ((await storage.list('redirects/')).length >= MAX_REDIRECTS) throw new HttpError(400, `At most ${MAX_REDIRECTS} redirects`);
     await records.update(redirectPath(r.from), () => ({ ...r, by: user.email, createdAt: Date.now() }));
     return json({ id: s.sha256(r.from), ...r }, 201);
   });
-  route('DELETE', '/redirects/([a-f0-9]{64})', 'publisher', async ({ params: [id] }) => {
+  route('DELETE', '/redirects/([a-f0-9]{64})', forTokens('publisher'), async ({ params: [id] }) => {
     if (!exists(await records.read(`redirects/${id}.json`))) throw new HttpError(404, 'No such redirect');
     await records.remove(`redirects/${id}.json`);
     return json({ ok: true });
   });
 
-  route('GET', '/reviews', 'publisher', async ({ user }) => {
+  route('GET', '/reviews', forTokens('publisher'), async ({ user }) => {
     const mine = user.role === 'admin';
     const out = [];
     for (const r of (await records.list('entries/')).filter(exists)) {
@@ -681,7 +718,7 @@ export function createCMS({
     }
     return json(out.sort((a, b) => b.at - a.at));
   });
-  route('GET', '/audit', 'admin', async ({ url }) => {
+  route('GET', '/audit', forTokens('admin'), async ({ url }) => {
     const before = url.searchParams.get('before');
     if (before !== null && !AUDIT_ID.test(before)) throw new HttpError(400, 'Bad page marker');
     const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || 50));
@@ -695,7 +732,9 @@ export function createCMS({
     if (keys?.length > 50) throw new HttpError(400, 'Ask for at most 50 keys');
     return json(await getContent(keys, { draft: await previewOk(url.searchParams.get('preview')) }));
   });
-  route('POST', '/previews', 'editor', async ({ req, user }) => {
+  route('POST', '/previews', forTokens('editor'), async ({ req, user }) => {
+    // A preview link shows every draft on the site, so people limited to some content cannot make one.
+    if (user.scope && user.role !== 'admin') throw new HttpError(403, 'Your access is limited to some content, so you cannot create preview links');
     const { hours = 24 } = await readJson(req);
     if (!Number.isInteger(hours) || hours < 1 || hours > 168) throw new HttpError(400, 'Choose 1 to 168 hours');
     const token = s.token();
@@ -703,7 +742,7 @@ export function createCMS({
     await records.create(previewPath(token), { expires, by: user.email });
     return json({ token, expires }, 201);
   });
-  route('DELETE', '/previews', 'publisher', async () => {
+  route('DELETE', '/previews', forTokens('publisher'), async () => {
     for (const { key } of await storage.list('previews/')) await records.remove(key);
     return json({ ok: true });
   });
@@ -734,11 +773,8 @@ export function createCMS({
     const ok = await s.verifyPassword(password, u?.hash ?? (await dummyHash));
     if (!ok || !u || u.disabled) throw new HttpError(401, 'Wrong email or password');
     await limits.clear(`pair:${ip}:${email}`);
-    if (u.totp) {
-      // The password was right; a short-lived ticket lets the code step follow without it.
-      const expires = Date.now() + 5 * 60 * 1000;
-      return json({ needs2fa: true, ticket: `${u.id}.${u.epoch}.${expires}.${await sign(`2fa:${u.id}:${u.epoch}:${expires}`)}` });
-    }
+    // The password was right; a short-lived ticket lets the code step follow without it.
+    if (u.totp) return json({ needs2fa: true, ticket: await twoStepTicket(u) });
     return startSession(u, ip);
   });
 
@@ -830,6 +866,8 @@ export function createCMS({
       if (row.epoch !== rec.epoch) throw new HttpError(400, 'This link has expired. Ask for a new one.');
       return { ...row, hash, epoch: row.epoch + 1 };
     });
+    // Proving control of the mailbox ends a lockout that someone else's guessing caused.
+    await limits.clear(`email:${(await records.read(userPath(rec.userId)))?.email}`);
     return json({ ok: true });
   });
 
@@ -839,8 +877,13 @@ export function createCMS({
     swept = Date.now();
     const old = (await storage.list('sessions/')).filter((x) => x.modified < Date.now() - SESSION_MS);
     for (const { key } of old) await records.remove(key);
-    for (const prefix of ['limits/', 'resets/', 'previews/']) {
+    for (const prefix of ['limits/', 'resets/']) {
       for (const { key, modified } of await storage.list(prefix)) if (modified < Date.now() - 2 * RESET_MS) await records.remove(key);
+    }
+    // Preview links last up to a week: remove them by their own expiry, not by age.
+    for (const { key } of await storage.list('previews/')) {
+      const preview = await records.read(key);
+      if (!(preview?.expires > Date.now())) await records.remove(key);
     }
   }
 
@@ -883,7 +926,7 @@ export function createCMS({
     return json({ ok: true });
   });
 
-  route('GET', '/entries', 'editor', async ({ url, user }) => {
+  route('GET', '/entries', forTokens('editor'), async ({ url, user }) => {
     const keys = url.searchParams.get('keys')?.split(',').filter(Boolean).slice(0, 50);
     const rows = keys
       ? await Promise.all(keys.map((k) => records.read(entryPath(s.checkKey(k)))))
@@ -893,7 +936,7 @@ export function createCMS({
 
   const change = async (key, fn) => records.update(entryPath(s.checkKey(key)), fn);
 
-  route('PUT', '/entries/([^/]+)', 'editor', async ({ req, user, params: [key] }) => {
+  route('PUT', '/entries/([^/]+)', forTokens('editor', PAGE_SCOPE), async ({ req, user, params: [key] }) => {
     const { type, value, rev } = await readJson(req);
     return json(describe(await change(key, (row) => {
       if (exists(row)) checkRev(row, rev);
@@ -912,8 +955,8 @@ export function createCMS({
    * Publishing, history and discard work the same for page content and collection items.
    * resolve() says where a document lives and what is particular to it.
    */
-  function documentRoutes(pattern, params, resolve) {
-    const on = (method, suffix, role, fn) => route(method, pattern + suffix, role, (ctx) =>
+  function documentRoutes(pattern, params, scope, resolve) {
+    const on = (method, suffix, role, fn) => route(method, pattern + suffix, forTokens(role, scope), (ctx) =>
       fn(ctx, resolve(...ctx.params.slice(0, params)), ...ctx.params.slice(params)));
     const change = (doc, fn) => records.update(doc.path, fn);
 
@@ -1018,7 +1061,7 @@ export function createCMS({
         const v = row.releases.find((x) => x.id === wanted) ?? (await records.read(`${doc.history}${wanted}.json`));
         if (!v) throw new HttpError(404, 'No such version');
         // Fields may have been added or removed since that version.
-        return setDraft(row, doc.restore ? doc.restore(v.value) : v.value, user);
+        return setDraft(row, doc.restore(v.value, row), user);
       })));
     });
 
@@ -1040,8 +1083,10 @@ export function createCMS({
     for (const old of past.slice(MAX_VERSIONS - 1)) await records.remove(old);
   }
 
-  documentRoutes('/entries/([^/]+)', 1, (key) => ({
+  documentRoutes('/entries/([^/]+)', 1, PAGE_SCOPE, (key) => ({
     path: entryPath(s.checkKey(key)), history: historyPrefix(key), discardRemoves: true, identify: () => ({ kind: 'page', key }),
+    // Old versions are cleaned again on the way back, as the rules may have changed (or the file was imported).
+    restore: (value, row) => s.cleanValue(row.type, value, richOpts),
   }));
 
   const itemDoc = (name, id) => {
@@ -1062,20 +1107,23 @@ export function createCMS({
     };
   };
   const ITEMS = '/collections/([a-z][a-z0-9_-]*)/items';
-  documentRoutes(`${ITEMS}/([\\w-]+)`, 2, itemDoc);
+  // Which item fields are rich text, per collection. The page script reads this header so only those become HTML.
+  const richSets = new Map([...collections.keys()].map((name) => [name, new Set(richPaths(collections, name))]));
+  const withRich = (response, name) => { response.headers.set('x-contentment-rich', [...(richSets.get(name) ?? [])].join(',')); return response; };
+  documentRoutes(`${ITEMS}/([\\w-]+)`, 2, COLLECTION_SCOPE, itemDoc);
 
-  route('GET', '/collections', 'editor', ({ user }) => json([...collections.values()].filter((c) => user.role === 'admin' || allowsCollection(user.scope, c.name)).map((c) => ({
+  route('GET', '/collections', forTokens('editor'), ({ user }) => json([...collections.values()].filter((c) => user.role === 'admin' || allowsCollection(user.scope, c.name)).map((c) => ({
     name: c.name, label: c.label, titleField: c.titleField, fields: fieldsOut(c.fields), url: c.seo?.url ?? c.previewUrl,
   }))));
   // Id and title of every item, for relation pickers.
-  route('GET', '/collections/([a-z][a-z0-9_-]*)/options', 'editor', async ({ params: [name] }) => {
+  route('GET', '/collections/([a-z][a-z0-9_-]*)/options', forTokens('editor', COLLECTION_SCOPE), async ({ params: [name] }) => {
     const c = collectionFor(name);
     return json((await records.list(`items/${c.name}/`)).filter(exists).slice(0, 500)
       .map((r) => ({ id: r.id, title: String(r.draft[c.titleField] ?? '') || r.slug })).sort((a, b) => a.title.localeCompare(b.title)));
   });
 
   // The dashboard's list: drafts, newest first.
-  route('GET', ITEMS, 'editor', async ({ url, params: [name] }) => {
+  route('GET', ITEMS, forTokens('editor', COLLECTION_SCOPE), async ({ url, params: [name] }) => {
     const c = collectionFor(name);
     const term = (url.searchParams.get('search') ?? '').toLowerCase();
     const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0);
@@ -1091,7 +1139,7 @@ export function createCMS({
     return json({ total: rows.length, items: rows.slice(offset, offset + PAGE).map(describe) });
   });
 
-  route('GET', `${ITEMS}/([\\w-]+)`, 'editor', async ({ params: [name, id] }) =>
+  route('GET', `${ITEMS}/([\\w-]+)`, forTokens('editor', COLLECTION_SCOPE), async ({ params: [name, id] }) =>
     json(describe(mustExist(await records.read(itemDoc(name, id).path)))));
 
   async function claimSlug(c, wanted, id) {
@@ -1104,7 +1152,7 @@ export function createCMS({
     return slug;
   }
 
-  route('POST', ITEMS, 'editor', async ({ req, user, params: [name] }) => {
+  route('POST', ITEMS, forTokens('editor', COLLECTION_SCOPE), async ({ req, user, params: [name] }) => {
     const c = collectionFor(name);
     const { value, slug: wanted } = await readJson(req);
     const clean = cleanItem(c, value, richOpts);
@@ -1117,7 +1165,7 @@ export function createCMS({
     return json(describe(row), 201);
   });
 
-  route('PUT', `${ITEMS}/([\\w-]+)`, 'editor', async ({ req, user, params: [name, id] }) => {
+  route('PUT', `${ITEMS}/([\\w-]+)`, forTokens('editor', COLLECTION_SCOPE), async ({ req, user, params: [name, id] }) => {
     const doc = itemDoc(name, id);
     const { value, rev } = await readJson(req);
     return json(describe(await records.update(doc.path, (row) => {
@@ -1127,7 +1175,7 @@ export function createCMS({
     })));
   });
 
-  route('POST', `${ITEMS}/([\\w-]+)/unpublish`, 'publisher', async ({ req, user, params: [name, id] }) => {
+  route('POST', `${ITEMS}/([\\w-]+)/unpublish`, forTokens('publisher', COLLECTION_SCOPE), async ({ req, user, params: [name, id] }) => {
     const doc = itemDoc(name, id);
     const { rev } = await readJson(req);
     const row = await records.update(doc.path, async (row) => {
@@ -1142,7 +1190,7 @@ export function createCMS({
     return json(describe(row));
   });
 
-  route('DELETE', `${ITEMS}/([\\w-]+)`, 'editor', async ({ req, user, params: [name, id] }) => {
+  route('DELETE', `${ITEMS}/([\\w-]+)`, forTokens('editor', COLLECTION_SCOPE), async ({ req, user, params: [name, id] }) => {
     const doc = itemDoc(name, id);
     const { rev } = await readJson(req);
     let slug, wasLive = false;
@@ -1172,20 +1220,20 @@ export function createCMS({
     }
     // fromEntries keeps names like "__proto__" as ordinary keys, so they are rejected too.
     options.where = Object.fromEntries(where);
-    return json(await find(name, options, { draft: await previewOk(url.searchParams.get('preview')) }));
+    return withRich(json(await find(name, options, { draft: await previewOk(url.searchParams.get('preview')) })), name);
   });
   route('GET', '/public/([a-z][a-z0-9_-]*)/([a-z0-9-]+)', null, async ({ url, params: [name, slug] }) => {
     const item = await findBySlug(name, slug, { expand: url.searchParams.get('expand') ?? undefined }, { draft: await previewOk(url.searchParams.get('preview')) });
     if (!item) throw new HttpError(404, 'Not found');
-    return json(item);
+    return withRich(json(item), name);
   });
 
   const mediaRow = (m) => ({ id: m.id, name: m.name, mime: m.mime, size: m.size, width: m.width, height: m.height, alt: m.alt, url: `${base}/media/${m.file}` });
-  route('GET', '/media', 'editor', async () => json((await records.list('meta/')).filter((m) => !m.pending).sort((a, b) => b.createdAt - a.createdAt).map(mediaRow)));
+  route('GET', '/media', forTokens('editor'), async () => json((await records.list('meta/')).filter((m) => !m.pending).sort((a, b) => b.createdAt - a.createdAt).map(mediaRow)));
 
   // ---- Direct uploads: the browser sends the file straight to the bucket (S3 and R2 only) ----------
   const PENDING_MS = 60 * 60 * 1000;
-  route('POST', '/media/direct', 'editor', async ({ req, user }) => {
+  route('POST', '/media/direct', forTokens('editor'), async ({ req, user }) => {
     if (!storage.presign) throw new HttpError(400, 'Direct uploads need media stored in an S3-compatible bucket');
     const b = await readJson(req);
     const size = Number(b.size);
@@ -1204,15 +1252,20 @@ export function createCMS({
     return json({ id, method: 'PUT', url: await storage.presign(`media/${id}.upload`, { expires: 600 }), headers: { 'content-type': 'application/octet-stream' } }, 201);
   });
 
-  route('POST', '/media/direct/([\\w-]+)/finish', 'editor', async ({ user, params: [id] }) => {
+  route('POST', '/media/direct/([\\w-]+)/finish', forTokens('editor'), async ({ user, params: [id] }) => {
     const pending = await records.read(`meta/${id}.json`);
     if (!pending?.pending || (pending.by ?? null) !== (user?.id ?? null)) throw new HttpError(404, 'No upload is waiting with that id');
     const staged = `media/${id}.upload`;
     const drop = async () => { await storage.delete(staged).catch(() => {}); await records.remove(`meta/${id}.json`).catch(() => {}); };
+    // The signed address cannot limit the size, so the real size is checked here and anything too big is deleted,
+    // before it is downloaded: someone could have put gigabytes there.
+    const tooBig = (size) => size > maxUploadBytes || size !== pending.size;
+    const info = storage.head ? await storage.head(staged) : undefined;
+    if (info === null) { await records.remove(`meta/${id}.json`); throw new HttpError(400, 'The file never arrived. Try again'); }
+    if (info && (!Number.isFinite(info.size) || tooBig(info.size))) { await drop(); throw new HttpError(413, 'The file is not the size that was announced, or is too big'); }
     const object = await storage.get(staged);
     if (!object) { await records.remove(`meta/${id}.json`); throw new HttpError(400, 'The file never arrived. Try again'); }
-    // The signed address cannot limit the size, so the real size is checked here and anything too big is deleted.
-    if (object.body.length > maxUploadBytes || object.body.length !== pending.size) { await drop(); throw new HttpError(413, 'The file is not the size that was announced, or is too big'); }
+    if (tooBig(object.body.length)) { await drop(); throw new HttpError(413, 'The file is not the size that was announced, or is too big'); }
     const kind = s.sniff(object.body);
     if (!kind) { await drop(); throw new HttpError(415, 'Only PNG, JPEG, GIF, WebP and PDF files are allowed'); }
     const images = await imagesReady;
@@ -1230,7 +1283,7 @@ export function createCMS({
     return json(mediaRow(m), 201);
   });
 
-  route('POST', '/media', 'editor', async ({ req, url }) => {
+  route('POST', '/media', forTokens('editor'), async ({ req, url }) => {
     const buf = await readBody(req, maxUploadBytes);
     const kind = s.sniff(buf);
     if (!kind) throw new HttpError(415, 'Only PNG, JPEG, GIF, WebP and PDF files are allowed');
@@ -1253,7 +1306,7 @@ export function createCMS({
     return json(mediaRow(m), 201);
   });
 
-  route('DELETE', '/media/([\\w-]+)', 'publisher', async ({ params: [id] }) => {
+  route('DELETE', '/media/([\\w-]+)', forTokens('publisher'), async ({ params: [id] }) => {
     const gone = await records.read(`meta/${id}.json`);
     if (!gone) throw new HttpError(404, 'No such file');
     await records.remove(`meta/${id}.json`);
@@ -1263,7 +1316,7 @@ export function createCMS({
     return json({ ok: true });
   });
 
-  builtIn('GET', '/users', 'admin', async () => json(await allUsers()));
+  builtIn('GET', '/users', forTokens('admin'), async () => json(await allUsers()));
   builtIn('POST', '/users', 'admin', async ({ req, user }) => {
     // Adding people means choosing their password (and maybe making an admin): dashboard only, never an API token.
     if (user.tokenId) throw new HttpError(403, 'An API token cannot add people. Use the dashboard');
@@ -1273,7 +1326,7 @@ export function createCMS({
     if (wanted && role !== 'admin') await records.update(userPath(id), (row) => ({ ...row, scope: wanted }));
     return json(await allUsers(), 201);
   });
-  builtIn('PATCH', '/users/([a-f0-9]{64})', 'admin', async ({ req, user, params: [id] }) => {
+  builtIn('PATCH', '/users/([a-f0-9]{64})', forTokens('admin'), async ({ req, user, params: [id] }) => {
     const { role, disabled, password, resetTotp, scope } = await readJson(req);
     // An admin-level API token may manage people, but never hand out admin rights, set passwords, touch two-step sign-in or edit itself.
     if (user.tokenId && (password !== undefined || resetTotp || role === 'admin' || id === user.id)) throw new HttpError(403, 'An API token cannot do that. Use the dashboard');
@@ -1459,7 +1512,9 @@ export function createCMS({
       const headers = { ...BASE_HEADERS, 'content-type': `${type}; charset=utf-8` };
       let body = await readFile(file, 'utf8');
       if (path === '/admin') {
-        headers['content-security-policy'] = `default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; ${richText?.embeds ? 'frame-src https://www.youtube-nocookie.com https://player.vimeo.com; ' : ''}object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`;
+        // Uploads to an S3-compatible bucket go straight from the browser to the bucket.
+        const connect = storage.presignOrigin ? `connect-src 'self' ${storage.presignOrigin}; ` : '';
+        headers['content-security-policy'] = `default-src 'self'; ${connect}img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; ${richText?.embeds ? 'frame-src https://www.youtube-nocookie.com https://player.vimeo.com; ' : ''}object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`;
         body = body.replaceAll('__BASE__', base);
       }
       // Built-in logins set a hint cookie; with host logins the browser has to ask.
@@ -1510,17 +1565,15 @@ export function createCMS({
         if (!user) throw new HttpError(401, 'Please sign in');
         if (RANK[user.role] < RANK[r.role]) throw new HttpError(403, `Your role (${user.role}) cannot do this`);
         if (user.cap === 'read' && mutating) throw new HttpError(403, 'This token is read-only');
-        // Tokens cannot sign out, change passwords or create other tokens.
-        if (user.tokenId && /^\/api\/(logout|password|tokens|2fa|export|oauth)/.test(path)) throw new HttpError(403, 'Not available to API tokens');
+        // Tokens only reach routes that allow them (never sign-out, passwords, tokens, 2FA, export, adding people...).
+        if (user.tokenId && !r.tokens) throw new HttpError(403, 'Not available to API tokens');
         if (mutating && req.headers.get('x-csrf-token') !== user.csrf) throw new HttpError(403, 'Session check failed. Reload the page.');
       }
       let params;
       try { params = match.slice(1).map(decodeURIComponent); } catch { throw new HttpError(400, 'Bad URL'); }
-      if (user?.scope && user.role !== 'admin') {
-        const key = /^\/api\/entries\/([^/]+)/.exec(path);
-        const collection = /^\/api\/collections\/([a-z][a-z0-9_-]*)\/items/.exec(path);
-        if (key && !allowsPage(user.scope, decodeURIComponent(key[1]))) throw new HttpError(403, 'You do not have access to this page content');
-        if (collection && !allowsCollection(user.scope, collection[1])) throw new HttpError(403, 'You do not have access to this collection');
+      if (r.scope && user?.scope && user.role !== 'admin') {
+        if (r.scope.page !== undefined && !allowsPage(user.scope, params[r.scope.page])) throw new HttpError(403, 'You do not have access to this page content');
+        if (r.scope.collection !== undefined && !allowsCollection(user.scope, params[r.scope.collection])) throw new HttpError(403, 'You do not have access to this collection');
       }
       const response = await r.fn({ req, url, user, ip, params });
       if (mutating && user && response.status < 400 && !r.quiet) await audit(user, ip, `${req.method} ${r.pattern}`, params);
@@ -1530,8 +1583,14 @@ export function createCMS({
   }
 
   /** Web-standard handler. Returns null for URLs outside basePath. */
-  async function handle(req, { ip = 'unknown', context } = {}) {
+  let warnedIp = false;
+  async function handle(req, { ip, context } = {}) {
     const url = new URL(req.url);
+    ip = s.clientAddress(req.headers, ip, trustProxy);
+    if (ip === 'unknown' && !warnedIp && req.method === 'POST' && /\/(api\/(login|password|sso)|oauth\/)/.test(url.pathname)) {
+      warnedIp = true;
+      console.warn('[contentment] No visitor address: all visitors share one sign-in limit. Pass { ip } to handle(), or set trustProxy behind a proxy.');
+    }
     const wantsSitemap = seo && req.method === 'GET' && url.pathname === '/sitemap.xml';
     if (mcpOn && req.method === 'GET' && /^\/\.well-known\/oauth-(protected-resource|authorization-server)(\/|$)/.test(url.pathname)) {
       const resource = url.pathname.includes('protected-resource');
@@ -1559,6 +1618,7 @@ export function createCMS({
       if (!row) throw new HttpError(404, 'No such user');
       return { ...row, hash, epoch: row.epoch + 1 };
     });
+    await limits.clear(`email:${u.email}`);
     return u.id;
   }
   async function resetTotp(email) {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, utimesSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -290,6 +290,35 @@ test('admin-level API tokens cannot add people or change admins', async (t) => {
   assert.equal((await send(`/users/${id('editor@x.test')}`, 'PATCH', { role: 'publisher' })).status, 200);
   assert.equal((await send(`/users/${id('editor@x.test')}`, 'PATCH', { disabled: true })).status, 200);
   assert.equal((await send(`/users/${id('editor@x.test')}`, 'PATCH', { role: 'admin' })).status, 403);
+  // Routes that do not open themselves to tokens stay closed, whatever the token's level.
+  for (const [path, method] of [['/export', 'GET'], ['/2fa/setup', 'POST'], ['/logout', 'POST'], ['/password', 'POST'], ['/tokens', 'GET'], ['/tokens', 'POST'], ['/oauth/approve', 'POST']]) {
+    assert.equal((await send(path, method, method === 'GET' ? undefined : {})).status, 403, `${method} ${path}`);
+  }
+  assert.equal((await send('/audit', 'GET')).status, 200);
   // The dashboard (a signed-in admin) can still add people.
   assert.equal((await call('/api/users', { method: 'POST', as: admin, body: { email: 'new@x.test', password: 'a long enough password', role: 'editor' } })).status, 201);
+});
+
+test('preview links last as long as they were made for, even after old records are swept', { skip: !!OTHER }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'contentment-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const signIn = async (cms) => {
+    const r = await cms.handle(new Request(ORIGIN + '/cms/api/login', { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify({ email: 'a@x.test', password: PASS }) }), { ip: '1.1.1.1' });
+    const cookie = r.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+    const { csrf } = await (await cms.handle(new Request(ORIGIN + '/cms/api/me', { headers: { cookie } }))).json();
+    return { cookie, csrf };
+  };
+  const first = createCMS({ storage: store(dir) });
+  await first.createUser('a@x.test', PASS, 'admin');
+  const a = await signIn(first);
+  const make = async (hours) => (await (await first.handle(new Request(ORIGIN + '/cms/api/previews', { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json', cookie: a.cookie, 'x-csrf-token': a.csrf }, body: JSON.stringify({ hours }) }))).json()).token;
+  const week = await make(168);
+  await first.close();
+  // Three hours later, a new process signs someone in, which sweeps old records.
+  const old = new Date(Date.now() - 3 * 3600000);
+  for (const f of readdirSync(join(dir, 'previews'))) utimesSync(join(dir, 'previews', f), old, old);
+  const second = createCMS({ storage: store(dir) });
+  t.after(() => second.close());
+  await signIn(second);
+  assert.equal((await second.renderPage('<h1>x</h1>', { url: `/?cms-preview=${week}` })).preview, true);
 });
