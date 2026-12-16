@@ -571,12 +571,32 @@ Paths are file names, bucket keys or values of the `k` column.
 
 Item and account file names are hashes. `getContent(['home.title'])` reads only those items.
 
+## Media library
+
+The dashboard's **Media** screen lists every upload with its size, dimensions, and upload and edit dates. Search, filter
+by type and sort it; tick several files to copy their addresses, duplicate or delete them together. Choose a file to:
+
+- rename it and describe it (alt text);
+- give it a readable **address** such as `/cms/media/animals/biscuit.jpg`. Earlier addresses keep working, so pages
+  that already use the file never break;
+- **replace** it with a new upload of the same type: every page using it shows the new file;
+- **resize** a picture (with `sharp` installed), as a copy or in place;
+- duplicate or delete it.
+
+**From a web address** downloads a file on the server and checks it like any upload. Only public internet addresses
+on the standard ports are fetched: the server refuses its own and private network addresses (checked again after every
+redirect), and the size limit applies.
+
+The API: `PATCH /api/media/<id>` (`name`, `alt`, `path`), `PUT /api/media/<id>/file` (the new file as the body),
+`POST /api/media/<id>/resize` (`width`, `copy`), `POST /api/media/<id>/duplicate` and `POST /api/media/from-url`
+(`url`, `name`).
+
 ## Roles
 
 | Role | Can |
 |---|---|
-| editor | edit drafts, upload media, restore old versions |
-| publisher | also publish, schedule, delete media |
+| editor | edit drafts, upload media (also from a web address), rename, describe, give addresses to, duplicate and resize copies of media, restore old versions |
+| publisher | also publish, schedule, replace, resize in place and delete media |
 | admin | also manage users (built-in logins only) |
 
 ## Bigger sites and several servers

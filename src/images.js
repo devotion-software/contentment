@@ -39,6 +39,14 @@ export async function createImages(option) {
       }
       return { buffer, width: info.width, height: info.height };
     },
+    /** A smaller copy in the same format, for "Resize" in the media library. */
+    async resize(buf, width, ext) {
+      const img = open(buf).resize({ width, withoutEnlargement: true });
+      const out = ext === 'png' ? img.png() : ext === 'webp' ? img.webp({ quality: 85 }) : img.jpeg({ quality: 90, mozjpeg: true });
+      const buffer = await out.toBuffer();
+      const info = await sharp(buffer).metadata();
+      return { buffer, width: info.width, height: info.height };
+    },
     async variant(buf, width) {
       return open(buf).resize({ width, withoutEnlargement: true }).webp({ quality: 80 }).toBuffer();
     },

@@ -500,6 +500,7 @@
 
   // Pages: the site's pages as a tree (nested by address) or as a map of the links between them, with the chosen page's
   // layout, links and buttons beside either view. What is shown is kept between visits to the screen.
+  const mediaUi = { sort: 'new', kind: 'all', search: '', selected: new Set(), open: null };
   const pagesUi = { mode: 'tree', selected: '/', filter: 'all', search: '', open: new Set(['/']), items: true, view: null };
 
   async function pagesView(rescan = false) {
@@ -1538,76 +1539,367 @@
     },
 
     async Media() {
-      const items = await api('/media');
+      let items = await api('/media');
+      const ui = mediaUi;
+      for (const id of [...ui.selected]) if (!items.some((m) => m.id === id)) ui.selected.delete(id);
+      if (ui.open && !items.some((m) => m.id === ui.open)) ui.open = null;
+      const redraw = () => open('Media', { push: false });
+
       const file = input({ type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp,application/pdf', multiple: true });
       file.onchange = guard(async () => {
         const n = file.files.length;
-        for (const f of file.files) await upload(f);
-        await open('Media');
+        let last;
+        for (const f of file.files) last = await upload(f);
+        if (n === 1 && last?.id) ui.open = last.id;
+        await redraw();
         toast(n === 1 ? 'Uploaded.' : `Uploaded ${n} files.`);
       });
-      return [
-        head('Media', 'Pictures and PDFs you can use on your pages.'),
-        el(
-          'label',
-          { className: 'drop' },
-          el(
-            'span',
-            {},
-            el('strong', { textContent: 'Upload images or PDFs' }),
-            el('br'),
-            el('span', { className: 'hint', textContent: 'PNG, JPEG, GIF, WebP or PDF' }),
-          ),
-          file,
-        ),
-        items.length
-          ? el(
-              'div',
-              { className: 'tiles' },
-              ...items.map((m) =>
-                el(
-                  'div',
-                  { className: 'tile' },
-                  el(
-                    'div',
-                    { className: 'pic' },
-                    m.mime.startsWith('image/')
-                      ? el('img', { src: m.url, alt: m.alt || m.name, loading: 'lazy' })
-                      : el('span', { textContent: 'PDF' }),
-                  ),
-                  el(
-                    'div',
-                    { className: 'body' },
-                    el('div', { className: 'name', textContent: m.name, title: m.name }),
-                    el('div', { className: 'hint', textContent: `${Math.ceil(m.size / 1024)} KB` }),
-                    el(
-                      'div',
-                      { className: 'actions' },
-                      button(
-                        'Copy address',
-                        guard(async () => {
-                          await navigator.clipboard.writeText(location.origin + m.url);
-                          toast('Address copied.');
-                        }),
-                      ),
-                      canPublish
-                        ? button(
-                            'Delete',
-                            guard(async () => {
-                              if (!(await confirmBox(`Delete ${m.name}? Pages using it will show a broken file.`, 'Delete'))) return;
-                              await api('/media/' + m.id, { method: 'DELETE' });
-                              await open('Media');
-                              toast('Deleted.');
-                            }),
-                            'danger',
-                          )
-                        : null,
-                    ),
-                  ),
-                ),
+      const fromUrl = button(
+        'From a web address…',
+        guard(async () => {
+          const got = await modal('Upload from a web address', (done) => {
+            const url = input({ type: 'url', placeholder: 'https://example.com/picture.jpg', required: true });
+            const name = input({ placeholder: 'Optional' });
+            setTimeout(() => url.focus());
+            return [
+              el('p', { className: 'muted', textContent: 'The server downloads the file and checks it like any upload.' }),
+              field('Address', url),
+              field('Name', name),
+              el(
+                'div',
+                { className: 'row' },
+                button('Cancel', () => done(null)),
+                button('Upload', () => done({ url: url.value.trim(), name: name.value.trim() || undefined }), 'primary'),
               ),
-            )
-          : el('div', { className: 'list empty', textContent: 'Nothing uploaded yet.' }),
+            ];
+          });
+          if (!got?.url) return;
+          const m = await api('/media/from-url', { method: 'POST', body: got });
+          ui.open = m.id;
+          await redraw();
+          toast('Uploaded.');
+        }),
+      );
+
+      // Search, sort and the grid.
+      const SORTS = {
+        new: ['Newest uploads', (a, b) => b.createdAt - a.createdAt],
+        old: ['Oldest uploads', (a, b) => a.createdAt - b.createdAt],
+        edited: ['Recently edited', (a, b) => b.updatedAt - a.updatedAt],
+        name: ['Name A–Z', (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })],
+        size: ['Largest first', (a, b) => b.size - a.size],
+      };
+      const search = input({ type: 'search', placeholder: 'Search by name or description', value: ui.search, ariaLabel: 'Search media' });
+      const sort = el(
+        'select',
+        { ariaLabel: 'Sort' },
+        ...Object.entries(SORTS).map(([k, [label]]) => el('option', { value: k, textContent: label })),
+      );
+      sort.value = ui.sort;
+      const kinds = el(
+        'select',
+        { ariaLabel: 'Type' },
+        ...[
+          ['all', 'All types'],
+          ['image', 'Pictures'],
+          ['pdf', 'PDFs'],
+        ].map(([v, t]) => el('option', { value: v, textContent: t })),
+      );
+      kinds.value = ui.kind;
+      const grid = el('div', { className: 'tiles media-grid' });
+      const count = el('span', { className: 'muted' });
+      const selBar = el('div', { className: 'sel-bar', role: 'region', ariaLabel: 'Selected files' });
+      const detail = el('aside', { className: 'card media-detail' });
+      const size = (m) => (m.size >= 1048576 ? `${(m.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(m.size / 1024))} KB`);
+      const dims = (m) => (m.width ? `${m.width} × ${m.height}` : null);
+      const isPic = (m) => m.mime.startsWith('image/');
+      const shown = () => {
+        const q = ui.search.trim().toLowerCase();
+        return items
+          .filter((m) => ui.kind === 'all' || (ui.kind === 'pdf' ? !isPic(m) : isPic(m)))
+          .filter((m) => !q || `${m.name} ${m.alt} ${m.path ?? ''}`.toLowerCase().includes(q))
+          .sort(SORTS[ui.sort][1]);
+      };
+      const drawGrid = () => {
+        const list = shown();
+        const files = (n) => `${n} ${n === 1 ? 'file' : 'files'}`;
+        count.textContent = list.length === items.length ? files(items.length) : `${list.length} of ${files(items.length)}`;
+        grid.replaceChildren(
+          ...list.map((m) => {
+            const pick = el('input', { type: 'checkbox', checked: ui.selected.has(m.id), ariaLabel: `Select ${m.name}` });
+            pick.onclick = (e) => e.stopPropagation();
+            pick.onchange = () => {
+              if (pick.checked) ui.selected.add(m.id);
+              else ui.selected.delete(m.id);
+              tile.classList.toggle('picked', pick.checked);
+              drawSel();
+            };
+            const tile = el(
+              'div',
+              {
+                className: `tile${ui.selected.has(m.id) ? ' picked' : ''}${ui.open === m.id ? ' current' : ''}`,
+                tabIndex: 0,
+                role: 'button',
+                ariaLabel: `${m.name}: details`,
+              },
+              el('label', { className: 'pick' }, pick),
+              el(
+                'div',
+                { className: 'pic' },
+                isPic(m) ? el('img', { src: `${m.url}`, alt: m.alt || m.name, loading: 'lazy' }) : el('span', { textContent: 'PDF' }),
+              ),
+              el(
+                'div',
+                { className: 'body' },
+                el('div', { className: 'name', textContent: m.name, title: m.name }),
+                el('div', { className: 'hint', textContent: [dims(m), size(m)].filter(Boolean).join(' · ') }),
+                el('div', {
+                  className: 'hint',
+                  textContent: m.updatedAt > m.createdAt + 1000 ? `Edited ${ago(m.updatedAt)}` : `Uploaded ${ago(m.createdAt)}`,
+                  title: `Uploaded ${when(m.createdAt)}`,
+                }),
+              ),
+            );
+            const choose = () => {
+              ui.open = m.id;
+              for (const t of grid.children) t.classList.toggle('current', t === tile);
+              drawDetail();
+            };
+            tile.onclick = choose;
+            tile.onkeydown = (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                choose();
+              }
+            };
+            return tile;
+          }),
+        );
+        if (!list.length)
+          grid.append(el('div', { className: 'list empty', textContent: items.length ? 'No files match.' : 'Nothing uploaded yet.' }));
+      };
+      search.oninput = () => {
+        ui.search = search.value;
+        drawGrid();
+      };
+      sort.onchange = () => {
+        ui.sort = sort.value;
+        drawGrid();
+      };
+      kinds.onchange = () => {
+        ui.kind = kinds.value;
+        drawGrid();
+      };
+
+      // Several files at once.
+      const drawSel = () => {
+        const picked = items.filter((m) => ui.selected.has(m.id));
+        selBar.hidden = !picked.length;
+        if (!picked.length) return selBar.replaceChildren();
+        const all = shown();
+        selBar.replaceChildren(
+          el('strong', { textContent: `${picked.length} selected` }),
+          button(all.every((m) => ui.selected.has(m.id)) ? 'Select none' : `Select all ${all.length}`, () => {
+            if (all.every((m) => ui.selected.has(m.id))) ui.selected.clear();
+            else for (const m of all) ui.selected.add(m.id);
+            drawGrid();
+            drawSel();
+          }),
+          button(
+            'Copy addresses',
+            guard(async () => {
+              await navigator.clipboard.writeText(picked.map((m) => location.origin + m.url).join('\n'));
+              toast(`Copied ${picked.length} addresses.`);
+            }),
+          ),
+          button(
+            'Duplicate',
+            guard(async () => {
+              for (const m of picked) await api(`/media/${m.id}/duplicate`, { method: 'POST' });
+              ui.selected.clear();
+              await redraw();
+              toast(`Duplicated ${picked.length} files.`);
+            }),
+          ),
+          canPublish
+            ? button(
+                'Delete',
+                guard(async () => {
+                  if (
+                    !(await confirmBox(
+                      `Delete ${picked.length} files? Pages using them will show broken files. This cannot be undone.`,
+                      'Delete',
+                    ))
+                  )
+                    return;
+                  for (const m of picked) await api('/media/' + m.id, { method: 'DELETE' });
+                  ui.selected.clear();
+                  await redraw();
+                  toast(`Deleted ${picked.length} files.`);
+                }),
+                'danger',
+              )
+            : null,
+          button('Clear', () => {
+            ui.selected.clear();
+            drawGrid();
+            drawSel();
+          }),
+        );
+      };
+
+      // The chosen file: its details, and what can be done to it.
+      const replaceIn = (m, row) => {
+        items = items.map((x) => (x.id === m.id ? row : x));
+      };
+      const drawDetail = () => {
+        const m = items.find((x) => x.id === ui.open);
+        detail.hidden = !m;
+        if (!m) return detail.replaceChildren();
+        const name = input({ value: m.name, maxLength: 200 });
+        const alt = el('textarea', { value: m.alt ?? '', rows: 2, maxLength: 500 });
+        const ext = m.url.split('?')[0].split('.').pop();
+        const path = input({ value: m.path ?? '', placeholder: `e.g. animals/biscuit.${ext}`, spellcheck: false });
+        const facts = el('dl', { className: 'facts' });
+        const fact = (k, v) => v && facts.append(el('dt', { textContent: k }), el('dd', { textContent: v, title: v }));
+        fact('Type', m.mime.split('/')[1].toUpperCase());
+        fact('Size', size(m));
+        fact('Dimensions', dims(m) && `${dims(m)} px`);
+        fact('Uploaded', when(m.createdAt));
+        if (m.updatedAt > m.createdAt + 1000) fact('Edited', when(m.updatedAt));
+        const save = button(
+          'Save details',
+          guard(async () => {
+            const row = await api(`/media/${m.id}`, {
+              method: 'PATCH',
+              body: { name: name.value, alt: alt.value, path: path.value.trim() || null },
+            });
+            replaceIn(m, row);
+            drawGrid();
+            drawDetail();
+            toast('Saved.');
+          }),
+          'primary',
+        );
+        const replace = input({ type: 'file', accept: m.mime, hidden: true });
+        replace.onchange = guard(async () => {
+          const f = replace.files[0];
+          if (!f) return;
+          if (!(await confirmBox(`Replace ${m.name} with ${f.name}? Every page using it will show the new file.`, 'Replace'))) return;
+          replaceIn(m, await api(`/media/${m.id}/file`, { method: 'PUT', body: f, raw: true }));
+          drawGrid();
+          drawDetail();
+          toast('Replaced.');
+        });
+        const resize = async () => {
+          const got = await modal(`Resize ${m.name}`, (done) => {
+            const width = input({ type: 'number', min: 16, max: m.width - 1, value: Math.round(m.width / 2) });
+            const height = el('p', { className: 'muted' });
+            const show = () =>
+              (height.textContent = `New size: ${width.value} × ${Math.round((m.height * Number(width.value)) / m.width) || 0} px (now ${m.width} × ${m.height}).`);
+            width.oninput = show;
+            show();
+            return [
+              field('Width in pixels', width),
+              height,
+              el(
+                'div',
+                { className: 'row' },
+                button('Cancel', () => done(null)),
+                canPublish ? button('Replace this file', () => done({ width: Number(width.value), copy: false })) : null,
+                button('Save as a copy', () => done({ width: Number(width.value), copy: true }), 'primary'),
+              ),
+            ];
+          });
+          if (!got) return;
+          const row = await api(`/media/${m.id}/resize`, { method: 'POST', body: got });
+          if (got.copy) {
+            ui.open = row.id;
+            await redraw();
+            toast('Copy made.');
+          } else {
+            replaceIn(m, row);
+            drawGrid();
+            drawDetail();
+            toast('Resized.');
+          }
+        };
+        detail.replaceChildren(
+          el(
+            'div',
+            { className: 'media-preview' },
+            isPic(m) ? el('img', { src: m.url, alt: m.alt || m.name }) : el('span', { textContent: 'PDF' }),
+          ),
+          el('h2', { textContent: m.name }),
+          facts,
+          field('Name', name),
+          isPic(m) ? field('Description for people who cannot see it (alt text)', alt) : null,
+          el(
+            'label',
+            {},
+            'Address',
+            el('div', { className: 'addr' }, el('span', { textContent: `${BASE}/media/` }), path),
+            el('span', {
+              className: 'hint',
+              textContent: 'Optional. Earlier addresses keep working, so pages using this file never break.',
+            }),
+          ),
+          el('div', { className: 'actions' }, save),
+          el('h3', { textContent: 'More' }),
+          el(
+            'div',
+            { className: 'actions' },
+            button(
+              'Copy address',
+              guard(async () => {
+                await navigator.clipboard.writeText(location.origin + m.url);
+                toast('Address copied.');
+              }),
+            ),
+            el('a', { className: 'button', href: m.url, target: '_blank', rel: 'noopener', textContent: 'Open ↗' }),
+            canPublish ? button('Replace…', () => replace.click()) : null,
+            replace,
+            isPic(m) && m.width > 16 && m.mime !== 'image/gif' ? button('Resize…', guard(resize)) : null,
+            button(
+              'Duplicate',
+              guard(async () => {
+                const row = await api(`/media/${m.id}/duplicate`, { method: 'POST' });
+                ui.open = row.id;
+                await redraw();
+                toast('Duplicated.');
+              }),
+            ),
+            canPublish
+              ? button(
+                  'Delete',
+                  guard(async () => {
+                    if (!(await confirmBox(`Delete ${m.name}? Pages using it will show a broken file. This cannot be undone.`, 'Delete')))
+                      return;
+                    await api('/media/' + m.id, { method: 'DELETE' });
+                    ui.selected.delete(m.id);
+                    await redraw();
+                    toast('Deleted.');
+                  }),
+                  'danger',
+                )
+              : null,
+          ),
+        );
+      };
+      drawGrid();
+      drawSel();
+      drawDetail();
+      const uploadButton = el('label', { className: 'button primary upload-button' }, 'Upload files', file);
+      return [
+        head(
+          'Media',
+          'Pictures and PDFs you can use on your pages. Choose one to rename it, give it an address, replace, resize or copy it.',
+          uploadButton,
+          fromUrl,
+        ),
+        el('div', { className: 'media-bar' }, search, kinds, sort, count),
+        selBar,
+        el('div', { className: 'media-body' }, grid, detail),
       ];
     },
 

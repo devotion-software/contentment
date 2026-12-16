@@ -85,7 +85,8 @@ pre {
 
 /* ---- Controls ---------------------------------------------------------------------------------- */
 button,
-a.button {
+a.button,
+label.button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -108,14 +109,16 @@ a.button:hover {
   color: var(--ink);
 }
 button.primary,
-a.button.primary {
+a.button.primary,
+label.button.primary {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;
   font-weight: 600;
 }
 button.primary:hover,
-a.button.primary:hover {
+a.button.primary:hover,
+label.button.primary:hover {
   background: var(--accent-ink);
   border-color: var(--accent-ink);
   color: #fff;
@@ -1145,3 +1148,42 @@ main#app:not(.shell) h1 {
 .row.start { justify-content: flex-start; align-items: flex-end; }
 .row.start label { margin: 0; }
 .row.start input[type='color'] { width: 64px; height: 36px; padding: 2px; }
+
+/* Media: a grid of files beside the chosen one's details. */
+.upload-button { position: relative; overflow: hidden; cursor: pointer; }
+.upload-button input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.media-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; }
+.media-bar input[type='search'] { flex: 1 1 260px; max-width: 420px; margin: 0; }
+.media-bar select { width: auto; margin: 0; }
+.sel-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; margin-bottom: 12px; border-radius: 10px; background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); }
+.sel-bar[hidden] { display: none; }
+.sel-bar strong { margin-right: 6px; }
+.media-body { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
+.media-body > .media-grid { flex: 999 1 420px; min-width: 0; }
+.media-body > .media-detail { flex: 1 1 300px; max-width: 400px; position: sticky; top: 20px; margin: 0; display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; min-width: 0; }
+.media-body > .media-detail[hidden] { display: none; }
+@media (max-width: 760px) { .media-body > .media-detail { max-width: none; position: static; } }
+.media-grid .tile { position: relative; cursor: pointer; transition: box-shadow .12s, border-color .12s; }
+.media-grid .tile:hover { border-color: #c4cad4; }
+.media-grid .tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.media-grid .tile.current { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.media-grid .tile.picked .pic { outline: 3px solid var(--accent); outline-offset: -3px; }
+.media-grid .tile .body { gap: 3px; }
+.media-grid .tile .hint { font-size: 12px; }
+.media-grid .pick { position: absolute; top: 8px; left: 8px; z-index: 1; margin: 0; display: flex; padding: 4px; border-radius: 6px; background: rgba(255, 255, 255, .92); box-shadow: 0 1px 3px rgba(16, 24, 40, .2); opacity: 0; transition: opacity .12s; }
+.media-grid .tile:hover .pick,
+.media-grid .tile.picked .pick,
+.media-grid .pick:focus-within,
+.media-grid:has(.picked) .pick { opacity: 1; }
+@media (hover: none) { .media-grid .pick { opacity: 1; } }
+.media-grid .pick input { width: 16px; height: 16px; margin: 0; }
+.media-detail h2 { margin: 0; font-size: 17px; overflow-wrap: anywhere; }
+.media-detail h3 { margin: 6px 0 0; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.media-detail label { margin: 0; }
+.media-detail .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.media-preview { border-radius: 10px; background: repeating-conic-gradient(#eef0f3 0 25%, #fff 0 50%) 0 0 / 16px 16px; display: flex; align-items: center; justify-content: center; min-height: 120px; max-height: 260px; overflow: hidden; color: var(--muted); font-weight: 600; }
+.media-preview img { max-width: 100%; max-height: 260px; object-fit: contain; display: block; }
+.media-detail .addr { display: flex; align-items: center; margin-top: 4px; border: 1px solid var(--field); border-radius: 8px; overflow: hidden; background: #fff; }
+.media-detail .addr span { padding: 0 2px 0 9px; font: 12px ui-monospace, monospace; color: var(--muted); white-space: nowrap; }
+.media-detail .addr input { border: 0; margin: 0; min-width: 0; flex: 1; padding-left: 2px; font: 13px ui-monospace, monospace; box-shadow: none; }
+.media-detail .hint { display: block; margin-top: 4px; font-weight: 400; }

@@ -2,10 +2,17 @@
 import * as s from '../security.js';
 import { Conflict } from '../storage.js';
 import { HttpError, BASE_HEADERS, readBody, json, readJson, forTokens } from './shared.js';
+import { fetchPublic } from '../fetchpublic.js';
+
+const EXT = 'png|jpg|gif|webp|pdf';
+// A readable address chosen for a file: up to five lower-case folders and a name, ending in the file's own extension.
+const PATH = new RegExp(`^(?:[a-z0-9][a-z0-9._-]{0,59}/){0,4}[a-z0-9][a-z0-9._-]{0,99}\\.(${EXT})$`);
 
 export function setupMedia(ctx) {
   const { route, storage, records, base, maxUploadBytes, imagesReady, publicAge } = ctx;
 
+  // url: the chosen address if there is one, else the file's own. ?v= changes when the file is replaced, so
+  // browsers fetch the new one; addresses saved before still work, and catch up once their cached copy expires.
   const mediaRow = (m) => ({
     id: m.id,
     name: m.name,
@@ -14,8 +21,61 @@ export function setupMedia(ctx) {
     width: m.width,
     height: m.height,
     alt: m.alt,
-    url: `${base}/media/${m.file}`,
+    path: m.path ?? null,
+    createdAt: m.createdAt,
+    updatedAt: m.updatedAt ?? m.createdAt,
+    url: `${base}/media/${m.path ?? m.file}${m.v ? `?v=${m.v}` : ''}`,
+    file: `${base}/media/${m.file}`,
   });
+  const found = async (id) => {
+    const m = await records.read(`meta/${id}.json`);
+    if (!m || m.pending) throw new HttpError(404, 'No such file');
+    return m;
+  };
+  const extOf = (m) => m.file.split('.').pop();
+  /** Checks an upload and returns { body, kind, size } (size: width and height for pictures). */
+  const checkFile = async (buf) => {
+    const kind = s.sniff(buf);
+    if (!kind) throw new HttpError(415, 'Only PNG, JPEG, GIF, WebP and PDF files are allowed');
+    const images = await imagesReady;
+    if (images && kind.mime.startsWith('image/')) {
+      try {
+        const { buffer, ...size } = await images.inspect(buf, kind.ext);
+        return { body: buffer, kind, size };
+      } catch (e) {
+        throw new HttpError(400, e.message);
+      }
+    }
+    return { body: buf, kind, size: {} };
+  };
+  /** Stores a new file in the library. */
+  const addFile = async ({ body, kind, size }, { name, alt = '' }) => {
+    const id = s.token();
+    const file = `${id}.${kind.ext}`;
+    await storage.verify();
+    await storage.put(`media/${file}`, body, { type: kind.mime, onlyIfNew: true });
+    const m = {
+      id,
+      file,
+      mime: kind.mime,
+      size: body.length,
+      ...size,
+      createdAt: Date.now(),
+      name: String(name || file).slice(0, 200),
+      alt: String(alt).slice(0, 500),
+    };
+    await records.create(`meta/${id}.json`, m);
+    return m;
+  };
+  /** Puts new bytes in place of a file's, keeping its id and addresses. Smaller copies are made again when asked. */
+  const overwrite = async (m, { body, size }) => {
+    await storage.put(`media/${m.file}`, body, { type: m.mime });
+    for (const w of (await imagesReady)?.widths ?? []) await storage.delete(`media/${m.id}-${w}.webp`).catch(() => {});
+    return records.update(
+      `meta/${m.id}.json`,
+      (row) => row && { ...row, ...size, size: body.length, v: (row.v ?? 0) + 1, updatedAt: Date.now() },
+    );
+  };
   route('GET', '/media', forTokens('editor'), async () =>
     json(
       (await records.list('meta/'))
@@ -116,35 +176,99 @@ export function setupMedia(ctx) {
   });
 
   route('POST', '/media', forTokens('editor'), async ({ req, url }) => {
-    const buf = await readBody(req, maxUploadBytes);
-    const kind = s.sniff(buf);
-    if (!kind) throw new HttpError(415, 'Only PNG, JPEG, GIF, WebP and PDF files are allowed');
-    const id = s.token();
-    const file = `${id}.${kind.ext}`;
-    const images = await imagesReady;
-    let size = {};
-    let body = buf;
-    if (images && kind.mime.startsWith('image/')) {
-      try {
-        ({ buffer: body, ...size } = await images.inspect(buf, kind.ext));
-      } catch (e) {
-        throw new HttpError(400, e.message);
+    const m = await addFile(await checkFile(await readBody(req, maxUploadBytes)), {
+      name: url.searchParams.get('name'),
+      alt: url.searchParams.get('alt') ?? '',
+    });
+    return json(mediaRow(m), 201);
+  });
+
+  // From a web address: the server downloads it (public addresses only) and checks it like any upload.
+  route('POST', '/media/from-url', forTokens('editor'), async ({ req }) => {
+    const b = await readJson(req);
+    const { body, finalUrl } = await fetchPublic(b.url, { maxBytes: maxUploadBytes });
+    const checked = await checkFile(body);
+    const last = decodeURIComponent(finalUrl.pathname.split('/').pop() || '').replace(/[^\w .()-]/g, '');
+    const m = await addFile(checked, { name: b.name || last || finalUrl.hostname, alt: b.alt ?? '' });
+    return json(mediaRow(m), 201);
+  });
+
+  // Name, description (alt) and readable address. A new address keeps the old ones working, so pages never break.
+  route('PATCH', '/media/([\\w-]+)', forTokens('editor'), async ({ req, params: [id] }) => {
+    const b = await readJson(req);
+    const m = await found(id);
+    let path = m.path ?? null;
+    if (b.path !== undefined) {
+      path = b.path === null || b.path === '' ? null : String(b.path).trim().replace(/^\/+/, '').toLowerCase();
+      if (path !== null) {
+        if (!PATH.test(path))
+          throw new HttpError(400, 'Use lower-case letters, digits, dots, dashes and / between folders, ending in the file’s type');
+        if (path.split('.').pop() !== extOf(m)) throw new HttpError(400, `The address must end in .${extOf(m)}`);
+        if (await records.read(`meta/${path.split('/').pop().split('.')[0]}.json`)) throw new HttpError(409, 'That address is taken');
+        if ((await records.list('meta/')).some((o) => o.id !== id && o.paths?.includes(path)))
+          throw new HttpError(409, 'That address is taken');
       }
     }
-    await storage.verify();
-    await storage.put(`media/${file}`, body, { type: kind.mime, onlyIfNew: true });
-    const m = {
-      id,
-      file,
-      mime: kind.mime,
-      size: body.length,
-      ...size,
-      createdAt: Date.now(),
-      name: (url.searchParams.get('name') || file).slice(0, 200),
-      alt: (url.searchParams.get('alt') ?? '').slice(0, 500),
-    };
-    await records.create(`meta/${id}.json`, m);
-    return json(mediaRow(m), 201);
+    const next = await records.update(`meta/${id}.json`, (row) => {
+      if (!row) return null;
+      const out = { ...row, updatedAt: Date.now() };
+      if (b.name !== undefined) out.name = String(b.name).trim().slice(0, 200) || row.name;
+      if (b.alt !== undefined) out.alt = String(b.alt).slice(0, 500);
+      if (b.path !== undefined) {
+        if (path) out.path = path;
+        else delete out.path;
+        out.paths = [...new Set([...(row.paths ?? []), ...(path ? [path] : [])])];
+      }
+      return out;
+    });
+    if (!next) throw new HttpError(404, 'No such file');
+    return json(mediaRow(next));
+  });
+
+  // Replace with a new upload of the same type: everything that shows it shows the new one.
+  route('PUT', '/media/([\\w-]+)/file', forTokens('publisher'), async ({ req, params: [id] }) => {
+    const m = await found(id);
+    const checked = await checkFile(await readBody(req, maxUploadBytes));
+    if (checked.kind.mime !== m.mime)
+      throw new HttpError(415, `Replace it with another ${extOf(m).toUpperCase()} file, so its address stays right`);
+    return json(mediaRow(await overwrite(m, checked)));
+  });
+
+  // Resize a picture: in place (publisher), or as a new copy.
+  route('POST', '/media/([\\w-]+)/resize', forTokens('editor'), async ({ req, user, params: [id] }) => {
+    const b = await readJson(req);
+    const m = await found(id);
+    const images = await imagesReady;
+    if (!images) throw new HttpError(400, 'Resizing needs the "sharp" package on the server');
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(m.mime))
+      throw new HttpError(400, 'Only PNG, JPEG and WebP pictures can be resized');
+    const width = Number(b.width);
+    if (!Number.isInteger(width) || width < 16 || !(width < m.width))
+      throw new HttpError(400, `Choose a width from 16 to ${m.width - 1} pixels`);
+    if (!b.copy && user.role === 'editor') throw new HttpError(403, 'Only publishers can resize a file in place; make a copy instead');
+    const object = await storage.get(`media/${m.file}`);
+    if (!object) throw new HttpError(404, 'No such file');
+    const { buffer, ...size } = await images.resize(object.body, width, extOf(m));
+    if (b.copy) {
+      const copy = await addFile(
+        { body: buffer, kind: { ext: extOf(m), mime: m.mime }, size },
+        { name: `${m.name} (${size.width}px)`, alt: m.alt },
+      );
+      return json(mediaRow(copy), 201);
+    }
+    return json(mediaRow(await overwrite(m, { body: buffer, size })));
+  });
+
+  route('POST', '/media/([\\w-]+)/duplicate', forTokens('editor'), async ({ params: [id] }) => {
+    const m = await found(id);
+    const object = await storage.get(`media/${m.file}`);
+    if (!object) throw new HttpError(404, 'No such file');
+    const size = m.width ? { width: m.width, height: m.height } : {};
+    const copy = await addFile(
+      { body: object.body, kind: { ext: extOf(m), mime: m.mime }, size },
+      { name: `${m.name} (copy)`, alt: m.alt },
+    );
+    return json(mediaRow(copy), 201);
   });
 
   route('DELETE', '/media/([\\w-]+)', forTokens('publisher'), async ({ params: [id] }) => {
@@ -160,10 +284,15 @@ export function setupMedia(ctx) {
   /** GET <base>/media/<file>: the response, or null when the address is not a media file. */
   async function serveMedia(req, url, path) {
     const media = /^\/media\/([\w-]+\.(png|jpg|gif|webp|pdf))$/.exec(path);
-    if (req.method !== 'GET' || !media) return null;
-    // Served through here so the bucket or folder can stay private.
-    const m = await records.read(`meta/${media[1].split('.')[0]}.json`, publicAge);
-    const object = m && !m.pending && m?.file === media[1] && (await storage.get(`media/${m.file}`));
+    const chosen = media ? null : /^\/media\/(.+)$/.exec(path);
+    if (req.method !== 'GET' || !(media || (chosen && PATH.test(chosen[1])))) return null;
+    // Served through here so the bucket or folder can stay private. A file is found by its own name, or by an
+    // address someone chose for it (old chosen addresses keep working).
+    let m = media && (await records.read(`meta/${media[1].split('.')[0]}.json`, publicAge));
+    if (m && m.file !== media[1]) m = null;
+    const wanted = media ? media[1] : chosen[1];
+    if (!m && PATH.test(wanted)) m = (await records.list('meta/', publicAge)).find((o) => o.paths?.includes(wanted)) ?? null;
+    const object = m && !m.pending && (await storage.get(`media/${m.file}`));
     if (!object) throw new HttpError(404, 'Not found');
     let { body, mime } = { body: object.body, mime: m.mime };
     // ?w=640 gives a smaller copy, made once and kept. Only the listed widths are allowed, and never an enlargement.
