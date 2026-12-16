@@ -15,22 +15,8 @@ import {
   fieldsOut,
   richPaths,
 } from '../collections.js';
-import {
-  HttpError,
-  RANK,
-  PAGE,
-  liveOf,
-  exists,
-  itemPath,
-  describe,
-  mustExist,
-  checkRev,
-  setDraft,
-  json,
-  readJson,
-  forTokens,
-  COLLECTION_SCOPE,
-} from './shared.js';
+import { HttpError, RANK, PAGE, liveOf, exists, itemPath, json, readJson, forTokens, COLLECTION_SCOPE } from './shared.js';
+import { ownerOf, draftsOf, personal, checkOwnRev, checkSeenRev, setOwnDraft, describeFor, visibleTo, previewValue } from './drafts.js';
 
 export const ITEMS = '/collections/([a-z][a-z0-9_-]*)/items';
 
@@ -89,11 +75,15 @@ export function setupItems(ctx) {
     }
   }
 
-  // Only the published fields: never drafts or who wrote them.
+  // Only the published fields: never drafts or who wrote them. A preview link ({ by }) shows its maker's drafts.
   const publicItem = (row, draft = false) => {
     if (!exists(row)) return null;
-    if (draft)
-      return { ...row.draft, id: row.id, slug: row.slug, createdAt: row.createdAt, publishedAt: row.firstPublished ?? row.createdAt };
+    if (draft) {
+      const value = previewValue(row, draft);
+      return value
+        ? { ...value, id: row.id, slug: row.slug, createdAt: row.createdAt, publishedAt: row.firstPublished ?? row.createdAt }
+        : null;
+    }
     const live = liveOf(row);
     return live
       ? {
@@ -134,17 +124,22 @@ export function setupItems(ctx) {
 
   // The searchable form of each stored item, worked out once per version. Cached records are never changed in
   // place, so the record object itself is the key; a doc with a scheduled change is redone once that time comes.
-  const docs = { true: new WeakMap(), false: new WeakMap() };
+  // Kept per person whose drafts a preview shows ('' for what is published).
+  const docs = new Map();
   function docOf(c, row, draft, now) {
-    const known = docs[draft].get(row);
+    const who = draft ? draft.by : '';
+    if (!docs.has(who)) {
+      if (docs.size > 50) docs.clear();
+      docs.set(who, new WeakMap());
+    }
+    const known = docs.get(who).get(row);
     if (known && (known.nextAt === null || known.nextAt > now)) return known;
-    const doc = indexDoc(c, row, now, { draft });
-    docs[draft].set(row, doc);
+    const doc = indexDoc(c, row, now, { draft: draft ? draftsOf(row)[draft.by]?.value : undefined });
+    docs.get(who).set(row, doc);
     return doc;
   }
 
   async function search(c, options, { draft = false } = {}) {
-    draft = !!draft; // a preview link's record: collection items still have one shared draft
     const q = parseQuery(c, options);
     let found;
     if (storage.index && !draft) {
@@ -168,7 +163,6 @@ export function setupItems(ctx) {
   /** Published items: find('posts', { where, search, sort, limit, offset, expand }). */
   const find = async (name, options = {}, mode) => search(collectionFor(name), options, mode);
   async function findBySlug(name, slug, options = {}, { draft = false } = {}) {
-    draft = !!draft; // a preview link's record: collection items still have one shared draft
     const c = collectionFor(name);
     const ref = await records.read(`slugs/${c.name}/${s.sha256(String(slug))}.json`, draft ? 0 : publicAge);
     const row = ref && (await records.read(itemPath(c.name, ref.id), draft ? 0 : publicAge));
@@ -184,6 +178,7 @@ export function setupItems(ctx) {
       c,
       path,
       history: `history/${s.sha256(path)}/`,
+      personal: true,
       publishable: async (value) => {
         const clean = cleanItem(c, value, richOpts);
         checkRequired(c, clean);
@@ -221,37 +216,49 @@ export function setupItems(ctx) {
     ),
   );
   // Id and title of every item, for relation pickers.
-  route('GET', '/collections/([a-z][a-z0-9_-]*)/options', forTokens('editor', COLLECTION_SCOPE), async ({ params: [name] }) => {
+  route('GET', '/collections/([a-z][a-z0-9_-]*)/options', forTokens('editor', COLLECTION_SCOPE), async ({ user, params: [name] }) => {
     const c = collectionFor(name);
     return json(
       (await records.list(`items/${c.name}/`))
-        .filter(exists)
+        .filter((r) => exists(r) && visibleTo(r, user))
         .slice(0, 500)
-        .map((r) => ({ id: r.id, title: String(r.draft[c.titleField] ?? '') || r.slug }))
+        .map((r) => {
+          const e = describeFor(r, user);
+          const value = e.value ?? e.shared[0]?.value ?? {};
+          return { id: r.id, title: String(value[c.titleField] ?? '') || r.slug };
+        })
         .sort((a, b) => a.title.localeCompare(b.title)),
     );
   });
 
   // The dashboard's list: drafts, newest first.
-  route('GET', ITEMS, forTokens('editor', COLLECTION_SCOPE), async ({ url, params: [name] }) => {
+  route('GET', ITEMS, forTokens('editor', COLLECTION_SCOPE), async ({ url, user, params: [name] }) => {
     const c = collectionFor(name);
     const term = (url.searchParams.get('search') ?? '').toLowerCase();
     const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0);
     if (!term) {
       // No search: order by last change using the listing alone and read only the rows on this page.
       const names = (await records.keys(`items/${c.name}/`)).slice().sort((a, b) => b.modified - a.modified || (a.key < b.key ? 1 : -1));
+      // Items nobody has published and whose drafts are not shared with this person stay out of sight.
       const page = (await Promise.all(names.slice(offset, offset + PAGE).map(({ key }) => records.read(key)))).filter(exists);
-      return json({ total: names.length, items: page.map(describe) });
+      const seen = page.filter((r) => visibleTo(r, user));
+      return json({ total: names.length - (page.length - seen.length), items: seen.map((r) => describeFor(r, user)) });
     }
     const rows = (await records.list(`items/${c.name}/`))
-      .filter(exists)
-      .filter((r) => `${r.slug} ${JSON.stringify(r.draft)}`.toLowerCase().includes(term))
+      .filter((r) => exists(r) && visibleTo(r, user))
+      .map((r) => describeFor(r, user))
+      .filter((e) => `${e.slug} ${JSON.stringify([e.value, e.shared.map((d) => d.value)])}`.toLowerCase().includes(term))
       .sort((a, b) => b.createdAt - a.createdAt);
-    return json({ total: rows.length, items: rows.slice(offset, offset + PAGE).map(describe) });
+    return json({ total: rows.length, items: rows.slice(offset, offset + PAGE) });
   });
 
-  route('GET', `${ITEMS}/([\\w-]+)`, forTokens('editor', COLLECTION_SCOPE), async ({ params: [name, id] }) =>
-    json(describe(mustExist(await records.read(itemDoc(name, id).path)))),
+  /** The row, if it exists and this person can see something of it. */
+  const seeable = (row, user) => {
+    if (!exists(row) || !visibleTo(row, user)) throw new HttpError(404, 'No such content');
+    return row;
+  };
+  route('GET', `${ITEMS}/([\\w-]+)`, forTokens('editor', COLLECTION_SCOPE), async ({ user, params: [name, id] }) =>
+    json(describeFor(seeable(await records.read(itemDoc(name, id).path), user), user)),
   );
 
   async function claimSlug(c, wanted, id) {
@@ -271,22 +278,25 @@ export function setupItems(ctx) {
     const id = randomBytes(12).toString('hex');
     // The slug is fixed for good, so links to the item keep working.
     const slug = await claimSlug(c, slugify(wanted || clean[c.titleField]), id);
-    const row = setDraft({ id, slug, createdAt: Date.now(), rev: 0, releases: [] }, clean, user);
+    // A new item is its maker's draft until they share or publish it.
+    const row = setOwnDraft({ id, slug, createdAt: Date.now(), rev: 0, releases: [], drafts: {} }, clean, user);
     await records.create(itemPath(c.name, id), row);
     await reindex(c, itemPath(c.name, id));
-    return json(describe(row), 201);
+    return json(describeFor(row, user), 201);
   });
 
   route('PUT', `${ITEMS}/([\\w-]+)`, forTokens('editor', COLLECTION_SCOPE), async ({ req, user, params: [name, id] }) => {
     const doc = itemDoc(name, id);
     const { value, rev } = await readJson(req);
     return json(
-      describe(
-        await records.update(doc.path, (row) => {
-          mustExist(row);
-          checkRev(row, rev);
-          return setDraft(row, cleanItem(doc.c, value, richOpts), user);
+      describeFor(
+        await records.update(doc.path, (old) => {
+          // Saving changes the person's own draft, so only their own earlier saves can clash with it.
+          const row = personal(seeable(old, user));
+          checkOwnRev(row, ownerOf(user), rev);
+          return setOwnDraft(row, cleanItem(doc.c, value, richOpts), user);
         }),
+        user,
       ),
     );
   });
@@ -294,16 +304,21 @@ export function setupItems(ctx) {
   route('POST', `${ITEMS}/([\\w-]+)/unpublish`, forTokens('publisher', COLLECTION_SCOPE), async ({ req, user, params: [name, id] }) => {
     const doc = itemDoc(name, id);
     const { rev } = await readJson(req);
-    const row = await records.update(doc.path, async (row) => {
-      mustExist(row);
-      checkRev(row, rev);
+    const row = await records.update(doc.path, async (old) => {
+      const row = personal(seeable(old, user));
+      const me = ownerOf(user);
+      checkSeenRev(row, me, rev);
+      const live = liveOf(row);
       for (const v of row.releases.filter((x) => x.publishAt <= Date.now())) await records.create(`${doc.history}${v.id}.json`, v);
       row.releases = [];
+      row.rev += 1;
+      // What was live stays as a draft everyone who edits can see, so the item is not lost from view.
+      if (live && !row.drafts[me]) row.drafts[me] = { value: live.value, rev: row.rev, at: Date.now(), by: user.email, share: 'all' };
       return row;
     });
     await doc.changed();
     await hooks.emit({ event: 'unpublished', ...doc.identify(row), by: user.email });
-    return json(describe(row));
+    return json(describeFor(row, user));
   });
 
   route('DELETE', `${ITEMS}/([\\w-]+)`, forTokens('editor', COLLECTION_SCOPE), async ({ req, user, params: [name, id] }) => {
@@ -312,11 +327,13 @@ export function setupItems(ctx) {
     let slug,
       wasLive = false;
     await records.update(doc.path, (row) => {
-      mustExist(row);
-      checkRev(row, rev);
+      seeable(row, user);
+      checkSeenRev(row, ownerOf(user), rev);
       wasLive = !!liveOf(row);
-      // Editors may delete their drafts; anything visitors have seen or will see needs a publisher.
+      // Editors may delete their drafts; anything visitors have seen or will see, or others are working on, needs a publisher.
       if (row.firstPublished && RANK[user.role] < RANK.publisher) throw new HttpError(403, 'Only a publisher can delete this');
+      if (RANK[user.role] < RANK.publisher && Object.keys(draftsOf(row)).some((o) => o !== ownerOf(user)))
+        throw new HttpError(403, 'Others have drafts of this, so only a publisher can delete it');
       slug = row.slug;
       return { deleted: true, rev: row.rev };
     });

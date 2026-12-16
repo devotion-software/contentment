@@ -26,6 +26,15 @@ export function setupBundle(ctx) {
   const cleanVersions = (row, clean) => ({
     ...row,
     ...(row.draft !== undefined && row.draft !== null && { draft: clean(row.draft) }),
+    // Personal drafts are cleaned like every other value; anything that is not one is dropped.
+    ...(row.drafts &&
+      typeof row.drafts === 'object' && {
+        drafts: Object.fromEntries(
+          Object.entries(row.drafts)
+            .filter(([, d]) => d && typeof d === 'object' && d.value !== undefined && d.value !== null)
+            .map(([by, d]) => [by, { ...d, value: clean(d.value) }]),
+        ),
+      }),
     releases: (Array.isArray(row.releases) ? row.releases : []).map((v) => ({ ...v, value: clean(v.value) })),
   });
   /** Lines of an export (async iterable of strings without line ends). users: false leaves out accounts and tokens. */

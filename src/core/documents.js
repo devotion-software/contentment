@@ -64,15 +64,17 @@ export function setupDocuments(ctx) {
     for (const c of collections.values()) {
       if (!mine && !allowsCollection(user.scope, c.name)) continue;
       for (const r of (await records.list(`items/${c.name}/`)).filter(exists)) {
-        if (r.review?.state === 'requested')
-          out.push({
-            kind: 'item',
-            collection: c.name,
-            id: r.id,
-            title: String(r.draft[c.titleField] ?? r.slug),
-            ...r.review,
-            stale: r.review.rev !== r.rev,
-          });
+        for (const [owner, d] of Object.entries(draftsOf(r)))
+          if (d.review?.state === 'requested')
+            out.push({
+              kind: 'item',
+              collection: c.name,
+              id: r.id,
+              title: String(d.value?.[c.titleField] ?? r.slug),
+              ...d.review,
+              by: owner,
+              stale: d.review.rev !== d.rev,
+            });
       }
     }
     return json(out.sort((a, b) => b.at - a.at));
@@ -134,22 +136,6 @@ export function setupDocuments(ctx) {
     );
   });
 
-  // Share your draft of a page entry: with everyone who edits ('all'), with chosen people (email addresses), or nobody.
-  route('POST', '/entries/([^/]+)/share', forTokens('editor', PAGE_SCOPE), async ({ req, user, params: [key] }) => {
-    const b = await readJson(req);
-    const share = parseShare(b.with);
-    const row = await change(key, (old) => {
-      mustExist(old);
-      const row = personal(old);
-      const d = row.drafts[ownerOf(user)];
-      if (!d) throw new HttpError(400, 'You have no draft of this to share');
-      if (share) d.share = share;
-      else delete d.share;
-      return row;
-    });
-    return json(describeFor(row, user));
-  });
-
   /*
    * Publishing, history and discard work the same for page content and collection items.
    * resolve() says where a document lives and what is particular to it.
@@ -208,6 +194,20 @@ export function setupDocuments(ctx) {
       return json(out(doc, row, user));
     });
 
+    // Share your draft: with everyone who edits ('all'), with chosen people (email addresses), or nobody.
+    on('POST', '/share', 'editor', async ({ req, user }, doc) => {
+      const share = parseShare((await readJson(req)).with);
+      const row = await change(doc, (old) => {
+        const row = personal(mustExist(old));
+        const d = row.drafts[ownerOf(user)];
+        if (!d) throw new HttpError(400, 'You have no draft of this to share');
+        if (share) d.share = share;
+        else delete d.share;
+        return row;
+      });
+      return json(out(doc, row, user));
+    });
+
     on('POST', '/discard', 'editor', async ({ req, user }, doc) => {
       const { rev } = await readJson(req);
       const row = await change(doc, (old) => {
@@ -218,7 +218,11 @@ export function setupDocuments(ctx) {
           const [, d] = draftFor(row, user);
           if (rev !== d.rev) throw new HttpError(409, 'This draft was changed meanwhile. Reload to see the latest version');
           delete row.drafts[ownerOf(user)];
-          if (empty(row)) return { key: row.key, deleted: true, rev: row.rev };
+          if (empty(row)) {
+            // Items are removed with Delete, which also frees their address.
+            if (!doc.discardRemoves) throw new HttpError(400, 'Nothing would be left of this: delete it instead');
+            return { key: row.key, deleted: true, rev: row.rev };
+          }
           row.rev += 1;
           return row;
         }

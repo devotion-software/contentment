@@ -52,7 +52,18 @@ test('pages: create, publish, serve, archive and delete', async () => {
   assert.equal(await call('/about-us'), null, 'a draft is not served');
 
   const id = made.data.id;
-  const published = await call(`${ITEMS}/${id}/publish`, { method: 'POST', as: pub, body: { rev: made.data.rev } });
+  // The editor's new page is theirs alone until they ask for a review, which shows it to publishers.
+  assert.equal((await call(`${ITEMS}/${id}`, { as: pub })).status, 404);
+  assert.equal((await call(ITEMS, { as: pub })).data.items.length, 0);
+  const asked = await call(`${ITEMS}/${id}/review`, { method: 'POST', as: ed, body: { rev: made.data.rev } });
+  assert.equal(asked.status, 200);
+  const seen = await call(`${ITEMS}/${id}`, { as: pub });
+  assert.equal(seen.data.shared[0].by, 'editor@x.test');
+  const published = await call(`${ITEMS}/${id}/publish`, {
+    method: 'POST',
+    as: pub,
+    body: { rev: seen.data.shared[0].rev, from: 'editor@x.test' },
+  });
   assert.equal(published.status, 200, JSON.stringify(published.data));
   const page = await call('/about-us/');
   assert.equal(page.status, 200);
@@ -67,10 +78,10 @@ test('pages: create, publish, serve, archive and delete', async () => {
   assert.equal((await call('/about-us', { method: 'HEAD' })).status, 200);
 
   // A second page may not take the same address, nor the CMS's own.
-  const twin = await call(ITEMS, { method: 'POST', as: ed, body: { value: { title: 'Twin', path: '/about-us', body: [] } } });
+  const twin = await call(ITEMS, { method: 'POST', as: pub, body: { value: { title: 'Twin', path: '/about-us', body: [] } } });
   const tried = await call(`${ITEMS}/${twin.data.id}/publish`, { method: 'POST', as: pub, body: { rev: twin.data.rev } });
   assert.equal(tried.status, 409);
-  const cmsPath = await call(ITEMS, { method: 'POST', as: ed, body: { value: { title: 'Sneaky', path: '/cms', body: [] } } });
+  const cmsPath = await call(ITEMS, { method: 'POST', as: pub, body: { value: { title: 'Sneaky', path: '/cms', body: [] } } });
   assert.equal(
     (await call(`${ITEMS}/${cmsPath.data.id}/publish`, { method: 'POST', as: pub, body: { rev: cmsPath.data.rev } })).status,
     400,

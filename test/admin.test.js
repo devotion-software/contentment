@@ -301,6 +301,8 @@ test('imports clean content like the API does, and exports leave out two-step se
   await call('POST', '/entries/intro/publish', { rev: 1 });
   const post = (await call('POST', '/collections/posts/items', { value: { title: 'P', body: '<p>ok</p>' } })).data;
   await call('POST', `/collections/posts/items/${post.id}/publish`, { rev: post.rev });
+  // Unpublished personal drafts travel in the file too, and must be cleaned like everything else.
+  await call('PUT', '/entries/intro', { type: 'rich', value: '<p>ok</p><p>draft</p>', rev: 2 });
 
   const lines = await save(a.cms, join(a.dir, 'out.ndjson'), { users: true });
   assert.ok(!lines.join('\n').includes(secret), 'the two-step secret is not exported');
@@ -320,7 +322,9 @@ test('imports clean content like the API does, and exports leave out two-step se
   await b.cms.importBundle(linesOf(join(b.dir, 'hostile.ndjson')));
   const intro = (await b.cms.getContent(['intro'])).intro.value;
   const body = (await b.cms.findBySlug('posts', post.slug)).body;
-  for (const html of [intro, body]) {
+  const draft = (await b.cms.entries()).find((e) => e.key === 'intro').drafts[0].value;
+  assert.match(draft, /draft/);
+  for (const html of [intro, body, draft]) {
     assert.match(html, /<p>ok<\/p>/);
     assert.doesNotMatch(html, /<script|javascript:/);
   }

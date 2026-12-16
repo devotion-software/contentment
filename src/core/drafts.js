@@ -1,5 +1,5 @@
 /*
- * Personal drafts for page content. Each person's unpublished edits are their own: others keep seeing what is
+ * Personal drafts for page content and collection items. Each person's unpublished edits are their own: others keep seeing what is
  * published until the draft is published or its owner shares it (with everyone, or with chosen people). Asking for a
  * review shares the draft with publishers.
  *
@@ -85,8 +85,7 @@ export function describeFor(row, user) {
     .map((v) => ({ id: v.id, at: v.publishAt }));
   const others = Object.entries(drafts).filter(([owner]) => owner !== me);
   return {
-    key: row.key,
-    type: row.type,
+    ...(row.id ? { id: row.id, slug: row.slug, createdAt: row.createdAt } : { key: row.key, type: row.type }),
     value: mine ? mine.value : (live?.value ?? null),
     rev: mine ? mine.rev : row.rev,
     mine: !!mine,
@@ -103,6 +102,21 @@ export function describeFor(row, user) {
       .map(([by, d]) => ({ by, value: d.value, rev: d.rev, at: d.at, review: d.review?.state === 'requested' ? d.review : undefined })),
     otherDrafts: others.filter(([owner, d]) => !canSee(d, owner, user)).length,
   };
+}
+
+/** Whether `user` can see anything of the row: what is live, their own draft or one shared with them. */
+export function visibleTo(row, user) {
+  if (liveOf(row)) return true;
+  return Object.entries(draftsOf(row)).some(([owner, d]) => canSee(d, owner, user));
+}
+
+/** The value a preview link shows: the draft of whoever made the link, or else what is live. */
+export const previewValue = (row, preview) => (preview && draftsOf(row)[preview.by]?.value) ?? liveOf(row)?.value;
+
+/** Checks the revision a person last saw: of their own draft if they have one, otherwise of the row. */
+export function checkSeenRev(row, owner, rev) {
+  const d = draftsOf(row)[owner];
+  if (rev !== (d ? d.rev : row.rev)) throw new HttpError(409, 'This was changed meanwhile. Reload to see the latest version');
 }
 
 /** Every draft of an entry, for scripts and the command line (`contentment list`). */

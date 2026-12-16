@@ -13,6 +13,7 @@ import render from 'dom-serializer';
 import { PAGE_PATH } from '../collections.js';
 import { escapeHtml, splitLang } from '../seo.js';
 import { HttpError, exists, liveOf } from './shared.js';
+import { draftsOf } from './drafts.js';
 
 export const PAGES = 'pages';
 
@@ -112,8 +113,9 @@ export function setupPages(ctx) {
     const draft = await ctx.previewOk(url.searchParams.get('cms-preview'));
     let found = (await livePages()).find((p) => p.path === path);
     if (draft && !found) {
-      const row = (await rows(0)).find((r) => r.draft?.path === path);
-      if (row) found = { row, value: row.draft };
+      // The preview's maker's draft of a page that is not published.
+      const row = (await rows(0)).find((r) => draftsOf(r)[draft.by]?.value.path === path);
+      if (row) found = { row, value: draftsOf(row)[draft.by].value };
     }
     if (!found) return null;
     const html = pageHtml(

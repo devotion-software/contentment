@@ -253,11 +253,11 @@ const column = (type, v) => {
   return { s: norm(v), n: null };
 };
 
-/** What is searchable about an item. draft: use the draft, as for previews. Databases store this; files compute it on demand. */
+/** What is searchable about an item. draft: a draft value to use instead (previews). Databases store this; files compute it on demand. */
 export function indexDoc(collection, row, now = Date.now(), { draft = false } = {}) {
   if (!row || row.deleted) return null;
   const live = draft
-    ? { value: row.draft, publishAt: row.createdAt }
+    ? { value: draft, publishAt: row.createdAt }
     : row.releases.filter((v) => v.publishAt <= now).sort((a, b) => b.publishAt - a.publishAt)[0];
   const future = row.releases.filter((v) => v.publishAt > now).map((v) => v.publishAt);
   const doc = { collection: collection.name, visible: !!live, nextAt: future.length ? Math.min(...future) : null, text: '', fields: {} };

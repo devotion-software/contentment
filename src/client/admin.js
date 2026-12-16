@@ -203,6 +203,8 @@
     changed: ['Unpublished changes', 'warn'],
     unpublished: ['Not published', 'warn'],
   };
+  /** What an item shows you: your draft, else what is live, else a draft someone shared with you. */
+  const valueOf = (item) => item.value ?? item.shared?.[0]?.value ?? {};
   const statusBadge = (doc) =>
     doc.scheduled?.length
       ? badge(`Scheduled ${new Date(doc.scheduled[0].at).toLocaleString()}`)
@@ -521,7 +523,7 @@
     // Pages Contentment serves itself (the pages option), made and archived here.
     const madeIn = collections.find((c) => c.served);
     const made = madeIn ? await allItems(madeIn) : [];
-    site.made = new Map(made.filter((i) => i.status !== 'unpublished').map((i) => [i.value.path, i]));
+    site.made = new Map(made.filter((i) => i.status !== 'unpublished').map((i) => [valueOf(i).path, i]));
     site.madeIn = madeIn;
     if (!site.byPath.has(pagesUi.selected)) pagesUi.selected = site.pages[0]?.path ?? '/';
 
@@ -656,9 +658,9 @@
         el(
           'span',
           { className: 'grow' },
-          el('strong', { textContent: titleOf(c, item.value) }),
+          el('strong', { textContent: titleOf(c, valueOf(item)) }),
           ' ',
-          el('code', { className: 'muted', textContent: item.value.path || '(no address)' }),
+          el('code', { className: 'muted', textContent: valueOf(item).path || '(no address)' }),
           ' ',
           live ? statusBadge(item) : badge('Not on the site', 'muted'),
         ),
@@ -666,8 +668,8 @@
           'Edit',
           guard(() => openItem(c, item.id)),
         ),
-        live && item.value.path
-          ? el('a', { className: 'button', href: item.value.path, target: '_blank', rel: 'noopener' }, 'View ', icon('ext', 14))
+        live && valueOf(item).path
+          ? el('a', { className: 'button', href: valueOf(item).path, target: '_blank', rel: 'noopener' }, 'View ', icon('ext', 14))
           : null,
         canPublish && (live || item.scheduled.length)
           ? button(
@@ -691,7 +693,7 @@
         textContent:
           'Contentment serves these itself, at their own address, once published. Archived pages are kept but not shown on the site.',
       }),
-      el('ul', { className: 'plain' }, ...made.sort((a, b) => (a.value.path ?? '').localeCompare(b.value.path ?? '')).map(row)),
+      el('ul', { className: 'plain' }, ...made.sort((a, b) => (valueOf(a).path ?? '').localeCompare(valueOf(b).path ?? '')).map(row)),
     );
   }
 
@@ -1335,14 +1337,7 @@
             }
             return row({
               title: seo ? label(e.key) : preview(e.type, shownValue(e)) || label(e.key),
-              badges: [
-                e.value === null ? badge('Not published', 'muted') : statusBadge(e),
-                reviewBadge(e),
-                e.share ? badge(e.share === 'all' ? 'Shared with everyone' : `Shared with ${e.share.length}`, 'muted') : null,
-                e.shared?.length
-                  ? badge(e.shared.length === 1 ? `Draft from ${e.shared[0].by}` : `${e.shared.length} shared drafts`, 'warn')
-                  : null,
-              ],
+              badges: [e.value === null ? badge('Not published', 'muted') : statusBadge(e), reviewBadge(e), ...shareBadges(e)],
               text: seo ? preview(e.type, shownValue(e)) : null,
               meta: [
                 seo ? null : el('code', { textContent: e.key }),
@@ -1428,8 +1423,14 @@
 
   /** Review buttons for a page entry or item. path is its API path; again() reloads the screen. */
   /** Who sees your draft: only you, everyone who edits, or chosen people. Resolves true when changed. */
-  async function shareDraft(e, path) {
-    const chosen = await modal(`Share your draft of "${label(e.key)}"`, (done) => {
+  /** Who your draft is shared with, and the drafts others shared with you. */
+  const shareBadges = (e) => [
+    e.share ? badge(e.share === 'all' ? 'Shared with everyone' : `Shared with ${e.share.length}`, 'muted') : null,
+    e.shared?.length ? badge(e.shared.length === 1 ? `Draft from ${e.shared[0].by}` : `${e.shared.length} shared drafts`, 'warn') : null,
+  ];
+
+  async function shareDraft(e, path, title = label(e.key)) {
+    const chosen = await modal(`Share your draft of "${title}"`, (done) => {
       const now = e.share === 'all' ? 'all' : Array.isArray(e.share) ? 'some' : 'none';
       const radio = (value, text) =>
         el('label', { className: 'choice' }, el('input', { type: 'radio', name: 'share', value, checked: now === value }), ` ${text}`);
@@ -1466,9 +1467,16 @@
     return true;
   }
 
-  /** Other people's drafts shared with you: take one as your own, publish it, or send a review back. */
-  async function sharedDrafts(e, path) {
-    const picked = await modal(`Drafts of "${label(e.key)}" shared with you`, (done) => [
+  /**
+   * Other people's drafts shared with you: take one as your own, publish it, or send a review back.
+   * For collection items, give the title, how to show a value and the body that saves a value as your draft.
+   */
+  async function sharedDrafts(
+    e,
+    path,
+    { title = label(e.key), show = (v) => preview(e.type, v), body = (v) => ({ type: e.type, value: v, rev: e.rev }) } = {},
+  ) {
+    const picked = await modal(`Drafts of "${title}" shared with you`, (done) => [
       el(
         'div',
         { className: 'changes' },
@@ -1479,7 +1487,7 @@
             el(
               'span',
               {},
-              el('strong', { textContent: preview(e.type, d.value) || '(empty)' }),
+              el('strong', { textContent: show(d.value) || '(empty)' }),
               el('br'),
               el('small', { textContent: `${d.by} · ${new Date(d.at).toLocaleString()}${d.review ? ' · asked for a review' : ''}` }),
             ),
@@ -1500,11 +1508,11 @@
       ),
     ]);
     if (picked?.use) {
-      await api(path, { method: 'PUT', body: { type: e.type, value: picked.use.value, rev: e.rev } });
+      await api(path, { method: 'PUT', body: body(picked.use.value) });
       toast(`Copied ${picked.use.by}'s draft into yours.`);
     } else if (picked?.publish) {
       const d = picked.publish;
-      if (!(await confirmBox(`Publish ${d.by}'s draft of "${label(e.key)}"?`, 'Publish'))) return false;
+      if (!(await confirmBox(`Publish ${d.by}'s draft of "${title}"?`, 'Publish'))) return false;
       await api(path + '/publish', { method: 'POST', body: { rev: d.rev, from: d.by } });
       toast('Published.');
     } else if (picked?.decline) {
@@ -1527,8 +1535,8 @@
         cls,
       );
     const out = [];
-    // Page content (which has `mine`): only your own draft can be sent. Collection items have one shared draft.
-    if (!canPublish && (doc.mine ?? doc.status !== 'published')) {
+    // Only your own draft can be sent for review.
+    if (!canPublish && doc.mine) {
       out.push(
         act(doc.review?.state === 'requested' && !doc.review.stale ? 'Review requested' : 'Ask for review…', async () => {
           const note = await askNote('Ask for a review', 'Send', 'What should the reviewer look at?');
@@ -2583,7 +2591,7 @@
 
   // ---- Collections ------------------------------------------------------------
   const collections = await api('/collections');
-  const titleOf = (c, value) => String(value[c.titleField] ?? '') || '(untitled)';
+  const titleOf = (c, value) => String(value?.[c.titleField] ?? '') || '(untitled)';
 
   /** A form for every field. Returns the element and a function reading its values. */
   let activeRich = null; // the rich-text box that last had the cursor
@@ -2849,7 +2857,7 @@
   /** Takes an item off the website and keeps it (for site pages: archiving). True when done. */
   async function archive(c, item) {
     const ask = c.served
-      ? `Archive "${titleOf(c, item.value)}"? It comes off the website at ${item.value.path} and is kept here, so you can publish it again.`
+      ? `Archive "${titleOf(c, valueOf(item))}"? It comes off the website at ${valueOf(item).path} and is kept here, so you can publish it again.`
       : 'Remove this from the website? The draft is kept.';
     if (!(await confirmBox(ask, c.served ? 'Archive' : 'Unpublish'))) return false;
     await api(`/collections/${c.name}/items/${item.id}/unpublish`, { method: 'POST', body: { rev: item.rev } });
@@ -2859,7 +2867,9 @@
   }
   /** Deletes an item and its history for good. True when done. */
   async function removeItem(c, item) {
-    if (!(await confirmBox(`Delete "${titleOf(c, item.value)}" and its history? This cannot be undone.`, 'Delete'))) return false;
+    const others = item.shared?.length || item.otherDrafts ? ' Everyone’s drafts of it go too.' : '';
+    if (!(await confirmBox(`Delete "${titleOf(c, valueOf(item))}" and its history?${others} This cannot be undone.`, 'Delete')))
+      return false;
     await api(`/collections/${c.name}/items/${item.id}`, { method: 'DELETE', body: { rev: item.rev } });
     if (c.served) sessionStorage.removeItem(SCAN_KEY);
     toast('Deleted.');
@@ -2869,7 +2879,9 @@
   async function itemEditor(c, id) {
     const path = `/collections/${c.name}/items`;
     let item = id ? await api(`${path}/${id}`) : null;
-    const form = fieldsForm(c.fields, item?.value ?? {});
+    // Drafts are personal: you edit your own, or what is live, or else start from a draft someone shared with you.
+    const shown = item && valueOf(item);
+    const form = fieldsForm(c.fields, shown ?? {});
     // Compare with what was last saved, so changes from pickers count too.
     const snapshot = () => {
       try {
@@ -2905,27 +2917,56 @@
     const fact = (k, v) => v && facts.append(el('dt', { textContent: k }), el('dd', { textContent: v, title: v }));
     fact('Status', item ? (STATUS[item.status]?.[0] ?? item.status) : 'New, not saved');
     if (item?.scheduled.length) fact('Scheduled', new Date(item.scheduled[0].at).toLocaleString());
-    fact('Address', c.served ? item?.value.path : item?.slug);
+    fact('Address', c.served ? shown?.path : item?.slug);
+    if (item) fact('Your draft', item.mine ? 'Yes' : 'None yet');
     if (item?.updatedAt) fact('Saved', ago(item.updatedAt));
     const publishButton = canPublish ? act('Publish', () => publish(), 'primary') : null;
+    const scheduleButton = canPublish
+      ? act('Schedule…', async () => {
+          const at = await askTime();
+          if (at) await publish(at);
+        })
+      : null;
     // Nothing to publish when the saved version is already live and nothing has been typed since.
     const syncPublish = () => {
-      if (publishButton) publishButton.disabled = item?.status === 'published' && !unsavedChanges();
+      // Publish acts on your own draft (saving first); drafts others shared are published from Shared drafts.
+      if (publishButton) publishButton.disabled = scheduleButton.disabled = !!item && !item.mine && !unsavedChanges();
     };
     syncPublish();
     form.box.addEventListener('input', syncPublish);
     form.box.addEventListener('change', syncPublish);
     const side = [
       item ? reviewButtons(item, `${path}/${id}`, redraw) : [],
-      item && (c.url || c.served)
-        ? act('Preview link', async () => {
-            await previewLink(c.served ? item.value.path : c.url.replace('{slug}', item.slug));
+      item?.shared.length
+        ? act(`Shared drafts (${item.shared.length})…`, async () => {
+            const body = (value) => ({ value, rev: item.rev });
+            if (await sharedDrafts(item, `${path}/${id}`, { title: titleOf(c, shown), show: (v) => titleOf(c, v), body })) await redraw();
           })
         : null,
-      c.served && live ? act('View page', () => window.open(item.value.path, '_blank', 'noopener')) : null,
+      item?.mine
+        ? act(item.share ? 'Sharing…' : 'Share…', async () => {
+            if (await shareDraft(item, `${path}/${id}`, titleOf(c, shown))) await redraw();
+          })
+        : null,
+      item && (c.url || c.served)
+        ? act('Preview link', async () => {
+            await previewLink(c.served ? shown.path : c.url.replace('{slug}', item.slug));
+          })
+        : null,
+      c.served && live ? act('View page', () => window.open(shown.path, '_blank', 'noopener')) : null,
       item
         ? act('History', async () => {
-            if (await history(item, `${path}/${id}`, titleOf(c, item.value), (v) => titleOf(c, v))) await redraw();
+            if (await history(item, `${path}/${id}`, titleOf(c, shown), (v) => titleOf(c, v))) await redraw();
+          })
+        : null,
+      // Throwing away your draft goes back to what is live (an item nobody else has drafts of is deleted instead).
+      item?.mine && (live || item.shared.length || item.otherDrafts)
+        ? act('Discard my draft', async () => {
+            if (!(await confirmBox('Throw away your draft? Others’ drafts and what is published stay as they are.', 'Discard'))) return;
+            await api(`${path}/${id}/discard`, { method: 'POST', body: { rev: item.rev } });
+            unsavedChanges = () => false;
+            await redraw();
+            toast('Draft discarded.');
           })
         : null,
     ]
@@ -2961,9 +3002,9 @@
           el(
             'h1',
             {},
-            item ? titleOf(c, item.value) : c.served ? 'New page' : `New ${c.label.toLowerCase()} item`,
+            item ? titleOf(c, shown) : c.served ? 'New page' : `New ${c.label.toLowerCase()} item`,
             ' ',
-            ...(item ? [statusBadge(item), reviewBadge(item)] : []),
+            ...(item ? [statusBadge(item), reviewBadge(item), ...shareBadges(item)] : []),
           ),
         ),
       ),
@@ -2991,12 +3032,7 @@
                   await redraw();
                   toast('Draft saved.');
                 }),
-                canPublish
-                  ? act('Schedule…', async () => {
-                      const at = await askTime();
-                      if (at) await publish(at);
-                    })
-                  : null,
+                scheduleButton,
               ),
             ),
           ),
@@ -3037,8 +3073,8 @@
         listOf(
           items.map((item) =>
             row({
-              title: titleOf(c, item.value),
-              badges: [statusBadge(item), reviewBadge(item)],
+              title: titleOf(c, valueOf(item)),
+              badges: [statusBadge(item), reviewBadge(item), ...shareBadges(item)],
               meta: [item.slug, item.updatedAt ? `Changed ${ago(item.updatedAt)}` : null],
               actions: [button('Edit', edit(item.id))],
             }),
