@@ -21,7 +21,7 @@
     seoKey,
   } = window.Contentment;
   const app = document.getElementById('app');
-  const notice = el('p', { className: 'error', role: 'status' });
+  const notice = el('p', { className: 'error', role: 'alert' });
   const guard = (fn) => async (event) => {
     event?.preventDefault?.();
     notice.textContent = '';
@@ -29,6 +29,7 @@
       await fn();
     } catch (e) {
       notice.textContent = e.message;
+      if (notice.isConnected && notice.getBoundingClientRect().top < 0) notice.scrollIntoView({ block: 'nearest' });
     }
   };
   const input = (props) => el('input', props);
@@ -39,13 +40,178 @@
     return s;
   };
 
+  // ---- Small pieces of the page ---------------------------------------------------------------------
+  const ICONS = {
+    pages: 'M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6',
+    list: 'M4 6h16M4 12h16M4 18h10',
+    media:
+      'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM21 16l-5-5-9 9M9 8.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3',
+    seo: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4',
+    review: 'M9 11l3 3 8-8M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9',
+    redirects: 'M5 12h14M13 6l6 6-6 6',
+    people:
+      'M9 4.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM2.5 20c0-3.5 3-5.5 6.5-5.5s6.5 2 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c2 .7 3.5 2.4 3.5 5.2',
+    activity: 'M3 12h4l3-8 4 16 3-8h4',
+    backup: 'M12 3v12M7 10l5 5 5-5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2',
+    account: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21c0-4 4-6 8-6s8 2 8 6',
+    more: 'M5 12h.01M12 12h.01M19 12h.01',
+    check: 'M5 12l5 5L20 7',
+  };
+  const icon = (name, size = 18) => {
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    for (const [k, v] of Object.entries({
+      width: size,
+      height: size,
+      viewBox: '0 0 24 24',
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': name === 'more' ? 3 : 1.8,
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      'aria-hidden': 'true',
+    }))
+      svg.setAttribute(k, v);
+    const path = document.createElementNS(NS, 'path');
+    path.setAttribute('d', ICONS[name]);
+    svg.append(path);
+    return svg;
+  };
+
+  /** A short confirmation in the corner that goes away by itself. */
+  const toasts = el('div', { className: 'toasts', role: 'status' });
+  toasts.setAttribute('aria-live', 'polite');
+  const toast = (text) => {
+    if (!toasts.isConnected) document.body.append(toasts);
+    const t = el('div', { className: 'toast' }, icon('check'), el('span', { textContent: text }));
+    toasts.append(t);
+    setTimeout(() => t.remove(), 4000);
+  };
+
+  /** The heading of a screen: title, a line under it, and buttons on the right. */
+  const head = (title, intro, ...buttons) =>
+    el(
+      'div',
+      { className: 'head' },
+      el('div', {}, el('h1', { textContent: title }), intro ? el('p', { textContent: intro }) : null),
+      buttons.some(Boolean) ? el('div', { className: 'actions' }, ...buttons) : null,
+    );
+
+  /** One row in a .list panel. */
+  const row = ({ title, badges = [], meta = [], text, lead, actions = [] }) =>
+    el(
+      'div',
+      { className: 'item' },
+      lead ?? null,
+      el(
+        'div',
+        { className: 'main' },
+        el('div', { className: 'title' }, title, ...badges.filter(Boolean)),
+        text ? el('div', { className: 'text', textContent: text }) : null,
+        meta.length
+          ? el(
+              'div',
+              { className: 'meta' },
+              ...meta.filter(Boolean).map((m) => (typeof m === 'string' ? el('span', { textContent: m }) : m)),
+            )
+          : null,
+      ),
+      actions.some(Boolean) ? el('div', { className: 'actions' }, ...actions.filter(Boolean)) : null,
+    );
+  const listOf = (rows, empty) =>
+    rows.length ? el('div', { className: 'list' }, ...rows) : el('div', { className: 'list empty', textContent: empty });
+  const badge = (text, kind = '') => el('span', { className: `badge ${kind}`.trim(), textContent: text });
+
+  /** A "More" button with a small menu. Entries are buttons, or null, or 'line' for a divider. */
+  function more(label, entries) {
+    const items = entries.filter(Boolean);
+    if (!items.length) return null;
+    const menu = el('div', { className: 'menu', hidden: true });
+    const toggle = el(
+      'button',
+      { type: 'button', className: 'icon', ariaLabel: label, title: label, ariaExpanded: 'false' },
+      icon('more', 16),
+    );
+    toggle.setAttribute('aria-haspopup', 'true');
+    const close = () => {
+      menu.hidden = true;
+      toggle.ariaExpanded = 'false';
+      removeEventListener('click', outside, true);
+      removeEventListener('keydown', escape, true);
+    };
+    const outside = (e) => {
+      if (!wrap.contains(e.target)) close();
+    };
+    const escape = (e) => {
+      if (e.key === 'Escape') {
+        close();
+        toggle.focus();
+      }
+    };
+    toggle.onclick = () => {
+      if (!menu.hidden) return close();
+      for (const m of document.querySelectorAll('.menu:not([hidden])')) m.hidden = true;
+      menu.hidden = false;
+      toggle.ariaExpanded = 'true';
+      addEventListener('click', outside, true);
+      addEventListener('keydown', escape, true);
+      menu.querySelector('button')?.focus();
+    };
+    menu.append(...items.map((b) => (b === 'line' ? el('hr') : b)));
+    menu.addEventListener('click', (e) => {
+      if (e.target.closest('button')) close();
+    });
+    const wrap = el('div', { className: 'menu-wrap' }, toggle, menu);
+    return wrap;
+  }
+
+  const STATUS = {
+    published: ['Published', 'ok'],
+    changed: ['Unpublished changes', 'warn'],
+    unpublished: ['Not published', 'warn'],
+  };
+  const statusBadge = (doc) =>
+    doc.scheduled?.length
+      ? badge(`Scheduled ${new Date(doc.scheduled[0].at).toLocaleString()}`)
+      : badge(...(STATUS[doc.status] ?? [doc.status, 'muted']));
+  const ago = (t) => {
+    const s = (Date.now() - new Date(t)) / 1000;
+    if (!(s >= 0)) return new Date(t).toLocaleString();
+    if (s < 60) return 'just now';
+    if (s < 3600) return `${Math.round(s / 60)} min ago`;
+    if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+    return new Date(t).toLocaleDateString();
+  };
+
+  // ---- Before signing in ----------------------------------------------------------------------------
   const me = await api('/me');
   setCsrf(me.csrf);
-  if (!me.user && me.external) {
+  const siteName = me.site || location.host;
+  const gate = (title, intro, ...kids) => {
+    app.className = 'gate';
     app.replaceChildren(
-      el('h1', { textContent: 'Sign in required' }),
-      el('p', { textContent: 'Sign in to the website with an account that can edit content.' }),
-      ...(me.loginUrl ? [el('a', { href: me.loginUrl, textContent: 'Go to sign in' })] : []),
+      el(
+        'div',
+        { className: 'inner' },
+        el(
+          'div',
+          { className: 'intro' },
+          el('div', { className: 'logo', textContent: siteName.trim().charAt(0).toUpperCase() || 'C', ariaHidden: 'true' }),
+          el('h1', { textContent: title }),
+          intro ? el('p', { textContent: intro }) : null,
+        ),
+        ...kids,
+      ),
+    );
+  };
+
+  if (!me.user && me.external) {
+    gate(
+      'Sign in required',
+      'Sign in to the website with an account that can edit content.',
+      me.loginUrl
+        ? el('div', { className: 'card' }, el('a', { className: 'button primary', href: me.loginUrl, textContent: 'Go to sign in' }))
+        : null,
     );
     return;
   }
@@ -64,7 +230,8 @@
       location.hash = '';
       location.reload();
     });
-    app.replaceChildren(el('h1', { textContent: 'Choose a new password' }), form);
+    gate('Choose a new password', `For ${siteName}`, form);
+    next.focus();
     return;
   }
   if (!me.user) {
@@ -73,6 +240,12 @@
     const form = el(
       'form',
       { className: 'card' },
+      ...(me.sso
+        ? [
+            el('a', { className: 'button', href: `${BASE}/api/sso/start`, textContent: `Sign in with ${me.sso.label}` }),
+            el('div', { className: 'or', textContent: 'or' }),
+          ]
+        : []),
       field('Email', email),
       field('Password', password),
       el('button', { className: 'primary', textContent: 'Sign in' }),
@@ -83,7 +256,6 @@
       const second = el(
         'form',
         { className: 'card' },
-        el('p', { textContent: 'Enter the 6-digit code from your authenticator app, or a recovery code.' }),
         field('Code', code),
         el('button', { className: 'primary', textContent: 'Continue' }),
         notice,
@@ -92,7 +264,7 @@
         await api('/login/2fa', { method: 'POST', body: { ticket, code: code.value } });
         location.reload();
       });
-      app.replaceChildren(el('h1', { textContent: 'Two-step check' }), second);
+      gate('Two-step check', 'Enter the 6-digit code from your authenticator app, or a recovery code.', second);
       code.focus();
     };
     form.onsubmit = guard(async () => {
@@ -107,23 +279,22 @@
       twoStep(ssoTicket);
       return;
     }
-    const extra = [];
+    const below = el('div', { className: 'below' });
     if (me.canReset) {
-      extra.push(
+      below.append(
         button(
           'Forgot password?',
           guard(async () => {
-            if (!email.value) throw new Error('Type your email above first');
+            if (!email.value) {
+              email.focus();
+              throw new Error('Type your email above first');
+            }
             await api('/password/forgot', { method: 'POST', body: { email: email.value } });
-            notice.textContent = 'If that address has an account, an email is on its way.';
+            toast('If that address has an account, an email is on its way.');
           }),
         ),
       );
     }
-    if (me.sso)
-      extra.unshift(
-        el('p', {}, el('a', { className: 'button primary', href: `${BASE}/api/sso/start`, textContent: `Sign in with ${me.sso.label}` })),
-      );
     const problem = /^#sso-error=([\w-]+)$/.exec(location.hash)?.[1];
     if (problem)
       notice.textContent =
@@ -139,10 +310,12 @@
           disabled: 'Your account is switched off.',
           admin: 'Admins sign in here with their email and password, not single sign-on.',
         }[problem] ?? 'Sign-in failed.';
-    app.replaceChildren(el('h1', { textContent: 'Sign in' }), form, ...extra);
+    gate(`Sign in to ${siteName}`, 'Edit your site’s content.', form, below);
+    email.focus();
     return;
   }
 
+  // ---- Signed in ------------------------------------------------------------------------------------
   const role = me.user.role;
   const canPublish = role !== 'editor';
   const view = el('div');
@@ -158,7 +331,7 @@
           ? el('div', {
               contentEditable: 'true',
               innerHTML: entry.value,
-              style: 'border:1px solid #c8ced8;border-radius:7px;padding:8px;max-height:45vh;overflow:auto',
+              style: 'border:1px solid #d4d8df;border-radius:8px;padding:10px 12px;max-height:45vh;overflow:auto;line-height:1.6',
             })
           : el('textarea', { value: entry.value, rows: 6 });
       return [
@@ -174,73 +347,112 @@
   }
 
   const label = (key) => (key === 'seo-default' ? 'Site defaults' : key.startsWith('seo:') ? `/${key.slice(4).replaceAll(':', '/')}` : key);
+  const TYPES = { text: 'Text', rich: 'Formatted text', image: 'Image', link: 'Link', seo: 'Search and sharing' };
 
+  const filters = {}; // per screen: which filter button is on
   async function entryList(tab, keep, empty, before = []) {
     const entries = (await api('/entries')).filter(keep);
-    const search = input({ placeholder: 'Search content…', type: 'search' });
+    const search = input({ placeholder: 'Search content', type: 'search', ariaLabel: 'Search content' });
     const list = el('div');
+    const kinds = [
+      ['all', 'All', () => true],
+      ['draft', 'Not published', (e) => e.status !== 'published'],
+      ['live', 'Published', (e) => e.status === 'published'],
+    ];
+    filters[tab] ??= 'all';
+    const seg = el('div', { className: 'seg', role: 'group', ariaLabel: 'Show' });
     const show = () => {
       const q = search.value.toLowerCase();
-      const found = entries.filter((e) => `${label(e.key)} ${preview(e.type, e.value)}`.toLowerCase().includes(q));
-      list.replaceChildren(
-        ...found.map((e) => {
-          const path = '/entries/' + encodeURIComponent(e.key);
-          const badge = e.scheduled.length ? `scheduled ${new Date(e.scheduled[0].at).toLocaleString()}` : e.status;
-          return el(
-            'div',
-            { className: 'card' },
-            el('h3', {}, label(e.key), el('span', { className: 'badge', textContent: badge }), reviewBadge(e)),
-            el('p', { textContent: preview(e.type, e.value) }),
-            el(
-              'div',
-              { className: 'actions' },
-              button(
-                'Edit',
-                guard(async () => {
-                  const value = await editValue(e);
-                  if (value === null) return;
-                  await api(path, { method: 'PUT', body: { type: e.type, value, rev: e.rev } });
-                  await open(tab);
-                }),
-              ),
-              canPublish
-                ? button(
-                    'Publish',
-                    guard(async () => {
-                      if (!(await confirmBox(`Publish "${label(e.key)}" now?`, 'Publish'))) return;
-                      await api(path + '/publish', { method: 'POST', body: { rev: e.rev } });
-                      await open(tab);
-                    }),
-                    'primary',
-                  )
-                : null,
-              canPublish
-                ? button(
-                    'Schedule',
-                    guard(async () => {
-                      const at = await askTime();
-                      if (!at) return;
-                      await api(path + '/publish', { method: 'POST', body: { rev: e.rev, at } });
-                      await open(tab);
-                    }),
-                  )
-                : null,
-              ...reviewButtons(e, path, () => open(tab)),
-              button(
-                'History',
-                guard(async () => {
-                  if (await history(e)) await open(tab);
-                }),
-              ),
-            ),
+      const pass = kinds.find((k) => k[0] === filters[tab])[2];
+      const found = entries.filter((e) => pass(e) && `${label(e.key)} ${preview(e.type, e.value)}`.toLowerCase().includes(q));
+      seg.replaceChildren(
+        ...kinds.map(([key, text, test]) => {
+          const b = button(
+            '',
+            () => {
+              filters[tab] = key;
+              show();
+            },
+            '',
           );
+          b.append(text, ' ', el('span', { className: 'count', textContent: String(entries.filter(test).length) }));
+          b.setAttribute('aria-pressed', String(filters[tab] === key));
+          return b;
         }),
       );
-      if (!found.length) list.append(el('p', { textContent: entries.length ? 'No matches.' : empty }));
+      list.replaceChildren(
+        listOf(
+          found.map((e) => {
+            const path = '/entries/' + encodeURIComponent(e.key);
+            const seo = e.type === 'seo';
+            const publish = canPublish
+              ? button(
+                  'Publish',
+                  guard(async () => {
+                    if (!(await confirmBox(`Publish "${label(e.key)}" now?`, 'Publish'))) return;
+                    await api(path + '/publish', { method: 'POST', body: { rev: e.rev } });
+                    await open(tab);
+                    toast('Published.');
+                  }),
+                  'primary',
+                )
+              : null;
+            if (publish && e.status === 'published') {
+              publish.disabled = true;
+              publish.title = 'Nothing new to publish';
+            }
+            return row({
+              title: seo ? label(e.key) : preview(e.type, e.value) || label(e.key),
+              badges: [statusBadge(e), reviewBadge(e)],
+              text: seo ? preview(e.type, e.value) : null,
+              meta: [
+                seo ? null : el('code', { textContent: e.key }),
+                TYPES[e.type] ?? e.type,
+                e.updatedAt ? `Changed ${ago(e.updatedAt)}` : null,
+              ],
+              actions: [
+                button(
+                  'Edit',
+                  guard(async () => {
+                    const value = await editValue(e);
+                    if (value === null) return;
+                    await api(path, { method: 'PUT', body: { type: e.type, value, rev: e.rev } });
+                    await open(tab);
+                    toast('Draft saved.');
+                  }),
+                ),
+                publish,
+                more(`More actions for ${label(e.key)}`, [
+                  canPublish
+                    ? button(
+                        'Schedule…',
+                        guard(async () => {
+                          const at = await askTime();
+                          if (!at) return;
+                          await api(path + '/publish', { method: 'POST', body: { rev: e.rev, at } });
+                          await open(tab);
+                          toast('Scheduled.');
+                        }),
+                      )
+                    : null,
+                  ...reviewButtons(e, path, () => open(tab)),
+                  button(
+                    'History',
+                    guard(async () => {
+                      if (await history(e)) await open(tab);
+                    }),
+                  ),
+                ]),
+              ],
+            });
+          }),
+          entries.length ? 'Nothing matches.' : empty,
+        ),
+      );
     };
     search.oninput = show;
     show();
-    return [...before, search, el('br'), list];
+    return [...before, el('div', { className: 'toolbar' }, search, seg), list];
   }
 
   const isSeo = (e) => e.type === 'seo';
@@ -273,15 +485,18 @@
     const out = [];
     if (!canPublish && doc.status !== 'published') {
       out.push(
-        act(doc.review?.state === 'requested' && !doc.review.stale ? 'Review requested' : 'Ask for review', async () => {
+        act(doc.review?.state === 'requested' && !doc.review.stale ? 'Review requested' : 'Ask for review…', async () => {
           const note = await askNote('Ask for a review', 'Send', 'What should the reviewer look at?');
-          if (note !== null) await api(path + '/review', { method: 'POST', body: { rev: doc.rev, note } });
+          if (note !== null) {
+            await api(path + '/review', { method: 'POST', body: { rev: doc.rev, note } });
+            toast('Sent for review.');
+          }
         }),
       );
     }
     if (canPublish && doc.review?.state === 'requested') {
       out.push(
-        act('Send back', async () => {
+        act('Send back…', async () => {
           const note = await askNote('Send back with a note', 'Send back', 'What needs changing?');
           if (note !== null) await api(path + '/review/decline', { method: 'POST', body: { note } });
         }),
@@ -300,9 +515,9 @@
   }
   const reviewBadge = (doc) =>
     doc.review?.state === 'requested'
-      ? el('span', { className: 'badge', textContent: doc.review.stale ? 'review requested (edited since)' : 'review requested' })
+      ? badge(doc.review.stale ? 'Review requested (edited since)' : 'Review requested')
       : doc.review?.state === 'changes'
-        ? el('span', { className: 'badge', textContent: 'changes requested' })
+        ? badge('Changes requested', 'danger')
         : null;
 
   async function commentsDialog(doc, path) {
@@ -317,9 +532,8 @@
               ? el('p', { textContent: 'No comments yet.' })
               : el(
                   'div',
-                  { className: 'card' },
-                  el('p', { textContent: c.text }),
-                  el('small', { textContent: `${c.by} · ${when(c.at)} ` }),
+                  { className: 'item' },
+                  el('span', {}, el('span', { textContent: c.text }), el('br'), el('small', { textContent: `${c.by} · ${when(c.at)}` })),
                   c.by === me.user.email || role === 'admin'
                     ? button(
                         'Remove',
@@ -366,7 +580,7 @@
   function scopeEditor(current, withPages = true) {
     const picks = collections.map((c) => ({
       c,
-      box: el('input', { type: 'checkbox', checked: !current?.collections || current.collections.includes(c.name), style: 'width:auto' }),
+      box: el('input', { type: 'checkbox', checked: !current?.collections || current.collections.includes(c.name) }),
     }));
     const mode = el('select');
     mode.append(
@@ -385,7 +599,7 @@
       'div',
       { className: 'subform' },
       ...(collections.length
-        ? [el('p', { textContent: 'Collections they can work in:' }), ...picks.map(({ c, box }) => el('label', {}, box, ` ${c.label}`))]
+        ? [el('p', { textContent: 'Collections they can work in:' }), ...picks.map(({ c, box }) => el('label', {}, box, c.label))]
         : []),
       ...(withPages ? [field('Page content', mode), field('Key prefixes', prefixes)] : []),
     );
@@ -416,7 +630,15 @@
       : '';
 
   const views = {
-    Content: () => entryList('Content', (e) => !isSeo(e), 'Nothing yet. Open your site and use “Edit page”.'),
+    async Content() {
+      return entryList('Content', (e) => !isSeo(e), 'Nothing yet. Open your site and choose “Edit page” to change its text and pictures.', [
+        head(
+          'Pages',
+          'Text and pictures on your site’s pages. To change something where it appears, open the page and choose Edit page.',
+          el('a', { className: 'button', href: '/', textContent: 'Open the site ↗' }),
+        ),
+      ]);
+    },
 
     async SEO() {
       const all = new Set((await api('/entries')).map((e) => e.key));
@@ -425,106 +647,151 @@
         if (!value) return;
         await api('/entries/' + encodeURIComponent(key), { method: 'PUT', body: { type: 'seo', value, rev: 0 } });
         await open('SEO');
+        toast('Draft saved.');
       };
-      const path = input({ placeholder: 'Page address, e.g. /about' });
-      const add = el('form', { className: 'card' }, field('Add settings for a page', path), el('button', { textContent: 'Add page' }));
+      const path = input({ placeholder: '/about', ariaLabel: 'Page address' });
+      const add = el(
+        'form',
+        { className: 'card' },
+        el('h3', { textContent: 'Add settings for a page' }),
+        el('p', { textContent: 'The title and description search engines and social apps show for one address.' }),
+        el('div', { className: 'toolbar' }, path, el('button', { textContent: 'Add page' })),
+      );
+      path.style.cssText = 'flex:1 1 220px;width:auto;margin:0';
       add.onsubmit = guard(async () => {
         const key = path.value.startsWith('/') && seoKey(path.value);
         if (!key) throw new Error('Enter a path such as /about');
         if (all.has(key)) throw new Error('That page already has settings below');
         await create(key);
       });
-      const defaults = all.has('seo-default')
-        ? []
-        : [
-            el(
-              'div',
-              { className: 'actions' },
-              button(
+      return entryList('SEO', isSeo, 'No page settings yet.', [
+        head(
+          'Search and sharing',
+          'How your pages look in search results and when shared.',
+          all.has('seo-default')
+            ? null
+            : button(
                 'Set site defaults',
                 guard(() => create('seo-default')),
+                'primary',
               ),
-            ),
-          ];
-      return entryList('SEO', isSeo, 'No page settings yet.', [add, ...defaults, el('br')]);
+        ),
+        add,
+      ]);
     },
 
     async Media() {
       const items = await api('/media');
       const file = input({ type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp,application/pdf', multiple: true });
       file.onchange = guard(async () => {
+        const n = file.files.length;
         for (const f of file.files) await upload(f);
         await open('Media');
+        toast(n === 1 ? 'Uploaded.' : `Uploaded ${n} files.`);
       });
       return [
-        field('Upload images or PDFs', file),
-        ...items.map((m) =>
+        head('Media', 'Pictures and PDFs you can use on your pages.'),
+        el(
+          'label',
+          { className: 'drop' },
           el(
-            'div',
-            { className: 'card' },
-            m.mime.startsWith('image/') ? el('img', { src: m.url, alt: m.alt || m.name, loading: 'lazy' }) : null,
-            el('h3', { textContent: m.name }),
-            el('p', { textContent: `${Math.ceil(m.size / 1024)} KB · ${m.url}` }),
-            el(
-              'div',
-              { className: 'actions' },
-              button(
-                'Copy address',
-                guard(() => navigator.clipboard.writeText(location.origin + m.url)),
-              ),
-              canPublish
-                ? button(
-                    'Delete',
-                    guard(async () => {
-                      if (!(await confirmBox(`Delete ${m.name}? Pages using it will show a broken file.`, 'Delete'))) return;
-                      await api('/media/' + m.id, { method: 'DELETE' });
-                      await open('Media');
-                    }),
-                  )
-                : null,
-            ),
+            'span',
+            {},
+            el('strong', { textContent: 'Upload images or PDFs' }),
+            el('br'),
+            el('span', { className: 'hint', textContent: 'PNG, JPEG, GIF, WebP or PDF' }),
           ),
+          file,
         ),
+        items.length
+          ? el(
+              'div',
+              { className: 'tiles' },
+              ...items.map((m) =>
+                el(
+                  'div',
+                  { className: 'tile' },
+                  el(
+                    'div',
+                    { className: 'pic' },
+                    m.mime.startsWith('image/')
+                      ? el('img', { src: m.url, alt: m.alt || m.name, loading: 'lazy' })
+                      : el('span', { textContent: 'PDF' }),
+                  ),
+                  el(
+                    'div',
+                    { className: 'body' },
+                    el('div', { className: 'name', textContent: m.name, title: m.name }),
+                    el('div', { className: 'hint', textContent: `${Math.ceil(m.size / 1024)} KB` }),
+                    el(
+                      'div',
+                      { className: 'actions' },
+                      button(
+                        'Copy address',
+                        guard(async () => {
+                          await navigator.clipboard.writeText(location.origin + m.url);
+                          toast('Address copied.');
+                        }),
+                      ),
+                      canPublish
+                        ? button(
+                            'Delete',
+                            guard(async () => {
+                              if (!(await confirmBox(`Delete ${m.name}? Pages using it will show a broken file.`, 'Delete'))) return;
+                              await api('/media/' + m.id, { method: 'DELETE' });
+                              await open('Media');
+                              toast('Deleted.');
+                            }),
+                            'danger',
+                          )
+                        : null,
+                    ),
+                  ),
+                ),
+              ),
+            )
+          : el('div', { className: 'list empty', textContent: 'Nothing uploaded yet.' }),
       ];
     },
 
     async Review() {
       const queue = await api('/reviews');
-      return queue.length
-        ? queue.map((q) =>
-            el(
-              'div',
-              { className: 'card' },
-              el(
-                'h3',
-                {},
-                q.title,
-                el('span', { className: 'badge', textContent: q.kind === 'page' ? 'page content' : q.collection }),
-                q.stale ? el('span', { className: 'badge', textContent: 'edited since' }) : null,
-              ),
-              el('p', { textContent: `Asked by ${q.by} · ${when(q.at)}${q.note ? ` — ${q.note}` : ''}` }),
-              button(
-                'Open',
-                guard(async () => {
-                  if (q.kind === 'item')
-                    view.replaceChildren(
-                      ...(await itemEditor(
-                        collections.find((c) => c.name === q.collection),
-                        q.id,
-                      )),
-                    );
-                  else await open('Content');
-                }),
-                'primary',
-              ),
-            ),
-          )
-        : [el('p', { textContent: 'Nothing is waiting for review.' })];
+      setCount('Review', queue.length);
+      return [
+        head('Review', 'Changes editors have asked a publisher to check.'),
+        listOf(
+          queue.map((q) =>
+            row({
+              title: q.title,
+              badges: [badge(q.kind === 'page' ? 'Page content' : q.collection, 'muted'), q.stale ? badge('Edited since', 'warn') : null],
+              meta: [`Asked by ${q.by}`, when(q.at)],
+              text: q.note || null,
+              actions: [
+                button(
+                  'Open',
+                  guard(async () => {
+                    if (q.kind === 'item')
+                      view.replaceChildren(
+                        ...(await itemEditor(
+                          collections.find((c) => c.name === q.collection),
+                          q.id,
+                        )),
+                      );
+                    else await open('Content');
+                  }),
+                  'primary',
+                ),
+              ],
+            }),
+          ),
+          'Nothing is waiting for review.',
+        ),
+      ];
     },
 
     async Activity() {
-      const wrap = el('div');
-      const more = button(
+      const wrap = el('div', { className: 'list' });
+      const older = button(
         'Show older',
         guard(async () => load()),
       );
@@ -533,45 +800,56 @@
         const r = await api(`/audit?limit=50${next ? `&before=${next}` : ''}`);
         wrap.append(
           ...r.events.map((e) =>
-            el(
-              'div',
-              { className: 'card' },
-              el('p', {}, el('strong', { textContent: e.by }), ` ${e.action}${e.target ? ` · ${e.target}` : ''}`),
-              el('small', { textContent: `${when(e.at)}${e.ip ? ` · ${e.ip}` : ''}` }),
-            ),
+            row({
+              title: el(
+                'span',
+                {},
+                el('strong', { textContent: e.by }),
+                el('span', { style: 'font-weight:400', textContent: ` ${e.action}` }),
+              ),
+              meta: [e.target, when(e.at), e.ip],
+            }),
           ),
         );
         next = r.next;
-        more.hidden = !next;
-        if (!wrap.children.length) wrap.append(el('p', { textContent: 'Nothing recorded yet.' }));
+        older.hidden = !next;
+        if (!wrap.children.length) wrap.append(el('div', { className: 'empty', textContent: 'Nothing recorded yet.' }));
       };
       await load();
-      return [el('p', { textContent: 'Who changed what, newest first. Content itself is never recorded here.' }), wrap, more];
+      return [head('Activity', 'Who changed what, newest first. Content itself is never recorded here.'), wrap, older];
     },
 
     async Backup() {
-      const users = el('input', { type: 'checkbox', checked: true, style: 'width:auto' });
+      const users = el('input', { type: 'checkbox', checked: true });
       const link = el('a', { className: 'button primary', textContent: 'Download backup', href: `${BASE}/api/export` });
       users.onchange = () => {
         link.href = `${BASE}/api/export${users.checked ? '' : '?users=0'}`;
       };
       return [
+        head('Backup', 'Keep a copy of everything, or move the site to other storage.'),
         el(
           'div',
           { className: 'card' },
           el('h3', { textContent: 'Back up everything' }),
           el('p', { textContent: 'One file with all content, drafts, history, uploads, redirects and (if ticked) accounts.' }),
-          el('label', {}, users, ' Include accounts (password hashes and two-step secrets: keep the file private)'),
-          el('br'),
+          el(
+            'label',
+            {},
+            users,
+            'Include accounts',
+            el('br'),
+            el('span', { className: 'hint', textContent: 'Password hashes and two-step secrets: keep the file private.' }),
+          ),
           link,
         ),
         el(
           'div',
           { className: 'card' },
           el('h3', { textContent: 'Restore or move to another storage' }),
+          el('p', {}, 'Run this on the server, into an empty store: ', el('code', { textContent: 'contentment import <file>' })),
           el('p', {
             textContent:
-              'Run on the server: contentment import <file> (into an empty store). The file is checked completely before anything is written. Use the same command to move between files, S3 and databases: export from the old setup, import into the new.',
+              'The file is checked completely before anything is written. Use the same command to move between files, S3 and databases: export from the old setup, import into the new.',
           }),
         ),
       ];
@@ -593,43 +871,46 @@
       const form = el(
         'form',
         { className: 'card' },
-        el('h3', { textContent: 'Send visitors somewhere else' }),
+        el('h3', { textContent: 'Add a redirect' }),
         el('p', {
           textContent:
             'When someone asks for the old address, your site sends them to the new one. Use this when you rename or remove a page.',
         }),
-        field('Old address', from),
-        field('New address', to),
+        el('div', { className: 'stack two' }, field('Old address', from), field('New address', to)),
         field('Kind', status),
         el('button', { className: 'primary', textContent: 'Add redirect' }),
       );
       form.onsubmit = guard(async () => {
         await api('/redirects', { method: 'POST', body: { from: from.value.trim(), to: to.value.trim(), status: Number(status.value) } });
         await open('Redirects');
+        toast('Redirect added.');
       });
       return [
-        form,
-        ...(list.length ? list : [{ none: true }]).map((r) =>
-          r.none
-            ? el('p', { textContent: 'No redirects yet.' })
-            : el(
-                'div',
-                { className: 'card' },
-                el('h3', { textContent: `${r.from} → ${r.to}` }),
-                el('p', {
-                  textContent: `${r.status === 301 || r.status === 308 ? 'Permanent' : 'Temporary'} (${r.status}) · added by ${r.by ?? 'unknown'}`,
-                }),
+        head('Redirects', 'Send visitors from old addresses to new ones.'),
+        listOf(
+          list.map((r) =>
+            row({
+              title: `${r.from} → ${r.to}`,
+              meta: [`${r.status === 301 || r.status === 308 ? 'Permanent' : 'Temporary'} (${r.status})`, `added by ${r.by ?? 'unknown'}`],
+              actions: [
                 button(
                   'Remove',
                   guard(async () => {
                     await api('/redirects/' + r.id, { method: 'DELETE' });
                     await open('Redirects');
+                    toast('Redirect removed.');
                   }),
+                  'danger',
                 ),
-              ),
+              ],
+            }),
+          ),
+          'No redirects yet.',
         ),
+        form,
       ];
     },
+
     async Users() {
       const users = await api('/users');
       const email = input({ type: 'email', required: true });
@@ -639,88 +920,98 @@
         'form',
         { className: 'card' },
         el('h3', { textContent: 'Add a person' }),
-        field('Email', email),
+        el('p', { textContent: 'Editors write drafts, publishers also publish, admins also manage people.' }),
+        el('div', { className: 'stack two' }, field('Email', email), field('Role', newRole)),
         field('Temporary password (12+ characters)', password),
-        field('Role', newRole),
-        el('button', { className: 'primary', textContent: 'Add' }),
+        el('button', { className: 'primary', textContent: 'Add person' }),
       );
       form.onsubmit = guard(async () => {
         await api('/users', { method: 'POST', body: { email: email.value, password: password.value, role: newRole.value } });
         await open('Users');
+        toast('Person added.');
       });
-      const patch = async (u, body) => {
+      const patch = async (u, body, done = 'Saved.') => {
         await api('/users/' + u.id, { method: 'PATCH', body });
         await open('Users');
+        toast(done);
       };
       return [
-        ...users.map((u) => {
-          const s = roleSelect(u.role);
-          s.ariaLabel = `Role for ${u.email}`;
-          s.onchange = guard(() => patch(u, { role: s.value }));
-          return el(
-            'div',
-            { className: 'card' },
-            el(
-              'h3',
-              {},
-              u.email,
-              u.disabled ? el('span', { className: 'badge', textContent: 'disabled' }) : null,
-              u.sso ? el('span', { className: 'badge', textContent: 'single sign-on' }) : null,
-            ),
-            s,
-            el('br'),
-            u.scope ? el('p', { textContent: `Limited to ${describeScope(u.scope)}` }) : null,
-            u.role !== 'admin'
-              ? button(
-                  'Limits',
-                  guard(async () => {
-                    const editor = scopeEditor(u.scope);
-                    const ok = await modal(`Limits for ${u.email}`, (done) => [
-                      el('p', { textContent: 'Choose where this person can work. Admins are never limited.' }),
-                      editor.box,
-                      el(
-                        'div',
-                        { className: 'row' },
-                        button('Cancel', () => done(null)),
-                        button('Save', () => done(true), 'primary'),
-                      ),
-                    ]);
-                    if (ok) await patch(u, { scope: editor.read() });
-                  }),
-                )
-              : null,
-            button(
-              u.disabled ? 'Enable' : 'Disable',
-              guard(() => patch(u, { disabled: !u.disabled })),
-            ),
-            u.totp
-              ? button(
-                  'Reset two-step',
-                  guard(async () => {
-                    if (await confirmBox(`Turn off two-step sign-in for ${u.email}?`, 'Reset')) await patch(u, { resetTotp: true });
-                  }),
-                )
-              : null,
-            button(
-              'Set password',
-              guard(async () => {
-                const pw = await modal(`New password for ${u.email}`, (done) => {
-                  const p = input({ type: 'password', autocomplete: 'new-password', minLength: 12 });
-                  return [
-                    field('Password (12+ characters). They are signed out everywhere.', p),
-                    el(
-                      'div',
-                      { className: 'row' },
-                      button('Cancel', () => done(null)),
-                      button('Set', () => done(p.value), 'primary'),
-                    ),
-                  ];
-                });
-                if (pw) await patch(u, { password: pw });
-              }),
-            ),
-          );
-        }),
+        head('People', 'Who can sign in, and what they can do.'),
+        listOf(
+          users.map((u) => {
+            const s = roleSelect(u.role);
+            s.ariaLabel = `Role for ${u.email}`;
+            s.style.cssText = 'width:auto;margin:0';
+            s.onchange = guard(() => patch(u, { role: s.value }, 'Role changed.'));
+            return row({
+              lead: el('div', { className: 'avatar', textContent: u.email.charAt(0), ariaHidden: 'true' }),
+              title: u.email,
+              badges: [
+                u.disabled ? badge('Switched off', 'danger') : null,
+                u.sso ? badge('Single sign-on', 'muted') : null,
+                u.totp ? badge('Two-step on', 'ok') : null,
+              ],
+              meta: u.scope ? [`Limited to ${describeScope(u.scope)}`] : [],
+              actions: [
+                s,
+                more(`More actions for ${u.email}`, [
+                  u.role !== 'admin'
+                    ? button(
+                        'Limits…',
+                        guard(async () => {
+                          const editor = scopeEditor(u.scope);
+                          const ok = await modal(`Limits for ${u.email}`, (done) => [
+                            el('p', { textContent: 'Choose where this person can work. Admins are never limited.' }),
+                            editor.box,
+                            el(
+                              'div',
+                              { className: 'row' },
+                              button('Cancel', () => done(null)),
+                              button('Save', () => done(true), 'primary'),
+                            ),
+                          ]);
+                          if (ok) await patch(u, { scope: editor.read() });
+                        }),
+                      )
+                    : null,
+                  button(
+                    'Set password…',
+                    guard(async () => {
+                      const pw = await modal(`New password for ${u.email}`, (done) => {
+                        const p = input({ type: 'password', autocomplete: 'new-password', minLength: 12 });
+                        return [
+                          field('Password (12+ characters). They are signed out everywhere.', p),
+                          el(
+                            'div',
+                            { className: 'row' },
+                            button('Cancel', () => done(null)),
+                            button('Set', () => done(p.value), 'primary'),
+                          ),
+                        ];
+                      });
+                      if (pw) await patch(u, { password: pw }, 'Password set.');
+                    }),
+                  ),
+                  u.totp
+                    ? button(
+                        'Reset two-step…',
+                        guard(async () => {
+                          if (await confirmBox(`Turn off two-step sign-in for ${u.email}?`, 'Reset')) await patch(u, { resetTotp: true });
+                        }),
+                      )
+                    : null,
+                  'line',
+                  button(
+                    u.disabled ? 'Switch on' : 'Switch off',
+                    guard(() => patch(u, { disabled: !u.disabled })),
+                    u.disabled ? '' : 'danger',
+                  ),
+                ]),
+              ],
+            });
+          }),
+          'No one yet.',
+        ),
         form,
       ];
     },
@@ -731,20 +1022,23 @@
       const form = el(
         'form',
         { className: 'card' },
-        el('p', { textContent: `${me.user.email} · ${role}` }),
-        field('Current password', current),
-        field('New password (12+ characters)', next),
+        el('h3', { textContent: 'Password' }),
+        el('div', { className: 'stack two' }, field('Current password', current), field('New password (12+ characters)', next)),
         el('button', { textContent: 'Change password' }),
       );
       form.onsubmit = guard(async () => {
         await api('/password', { method: 'POST', body: { current: current.value, next: next.value } });
         form.reset();
-        notice.textContent = 'Password changed.';
+        toast('Password changed.');
       });
-      const twoFactor = el('div', { className: 'card' }, el('h3', { textContent: 'Two-step sign-in' }));
+      const twoFactor = el(
+        'div',
+        { className: 'card' },
+        el('h3', {}, 'Two-step sign-in ', me.totp ? badge('On', 'ok') : badge('Off', 'muted')),
+      );
       if (me.totp) {
         twoFactor.append(
-          el('p', { textContent: 'On. You need a code from your authenticator app to sign in.' }),
+          el('p', { textContent: 'You need a code from your authenticator app to sign in.' }),
           button(
             'Turn off',
             guard(async () => {
@@ -770,7 +1064,7 @@
         );
       } else {
         twoFactor.append(
-          el('p', { textContent: 'Off. Adds a code from an app (Google Authenticator, 1Password, Authy…) to signing in.' }),
+          el('p', { textContent: 'Adds a code from an app (Google Authenticator, 1Password, Authy…) to signing in.' }),
           button(
             'Set up',
             guard(async () => {
@@ -822,6 +1116,7 @@
                 ),
               ]);
             }),
+            'primary',
           ),
         );
       }
@@ -829,23 +1124,28 @@
       const showTokens = async () => {
         const tokens = await api('/tokens');
         list.replaceChildren(
-          ...tokens.map((t) =>
-            el(
-              'div',
-              { className: 'card' },
-              el('h3', {}, t.name, el('span', { className: 'badge', textContent: t.cap })),
-              el('p', { textContent: `Expires ${new Date(t.expires).toLocaleDateString()}` }),
-              button(
-                'Revoke',
-                guard(async () => {
-                  if (!(await confirmBox(`Revoke "${t.name}"? Anything using it stops working.`, 'Revoke'))) return;
-                  await api('/tokens/' + t.id, { method: 'DELETE' });
-                  await showTokens();
-                }),
-              ),
+          listOf(
+            tokens.map((t) =>
+              row({
+                title: t.name,
+                badges: [badge(t.cap, 'muted')],
+                meta: [`Expires ${new Date(t.expires).toLocaleDateString()}`],
+                actions: [
+                  button(
+                    'Revoke',
+                    guard(async () => {
+                      if (!(await confirmBox(`Revoke "${t.name}"? Anything using it stops working.`, 'Revoke'))) return;
+                      await api('/tokens/' + t.id, { method: 'DELETE' });
+                      await showTokens();
+                      toast('Token revoked.');
+                    }),
+                    'danger',
+                  ),
+                ],
+              }),
             ),
+            'No tokens.',
           ),
-          ...(tokens.length ? [] : [el('p', { textContent: 'No tokens.' })]),
         );
       };
       const name = input({ placeholder: 'e.g. Claude on my laptop', required: true, maxLength: 60 });
@@ -871,8 +1171,7 @@
             'A token lets an agent (through the Contentment MCP server) work as you, with at most the access you choose. Prefer “Edit drafts”.',
         }),
         field('Name', name),
-        field('Access', access),
-        field('Expires after (days)', days),
+        el('div', { className: 'stack two' }, field('Access', access), field('Expires after (days)', days)),
         el('details', {}, el('summary', { textContent: 'Limit what this token can reach (optional)' }), tokenScope.box),
         el('button', { textContent: 'Create token' }),
         made,
@@ -883,14 +1182,15 @@
           body: { name: name.value, cap: access.value, days: Number(days.value), scope: tokenScope.read() ?? undefined },
         });
         made.replaceChildren(
-          el('p', { textContent: 'Copy this now. It is shown only once:' }),
+          el('p', { textContent: 'Copy this now. It is shown only once:', style: 'margin-top:14px' }),
           el('input', { value: t.token, readOnly: true, onfocus: (e) => e.target.select() }),
         );
         name.value = '';
         await showTokens();
       });
       if (!me.external) await showTokens();
-      return me.external ? [form] : [form, twoFactor, create, list];
+      const top = head('Account', `${me.user.email} · ${role}`);
+      return me.external ? [top, form] : [top, form, twoFactor, create, el('h2', { textContent: 'Your tokens' }), list];
     },
   };
 
@@ -905,6 +1205,9 @@
     if (!optionsCache.has(name)) optionsCache.set(name, api(`/collections/${name}/options`));
     return optionsCache.get(name);
   };
+
+  // Pickers and list buttons change values without typing; this tells the editor something changed.
+  const changed = (node) => node.dispatchEvent(new Event('change', { bubbles: true }));
 
   /** One control per field. Lists hold a small form per entry. Returns { box, read }. */
   function fieldsForm(fields, value, inner = false) {
@@ -927,28 +1230,47 @@
             notice.textContent = t;
           },
         });
-        box.append(el('div', {}, el('p', { textContent: label }), el('div', { className: 'actions' }, tools), area));
+        box.append(el('div', { className: 'field-block' }, el('span', { className: 'fieldset-label', textContent: label }), tools, area));
         readers[f.name] = () => area.innerHTML;
         continue;
       }
       if (f.type === 'image' || f.type === 'link') {
         let current = v ?? (f.type === 'image' ? { src: '', alt: '' } : { href: '', text: '' });
-        const summary = el('span');
+        const summary = el('span', { className: 'value' });
+        const thumb = f.type === 'image' ? el('img', { className: 'thumb', alt: '' }) : null;
         const show = () => {
-          summary.textContent = ' ' + (current.src || current.href || 'none');
+          summary.textContent =
+            current.src || current.href
+              ? f.type === 'image'
+                ? current.alt || current.src
+                : `${current.text || current.href} → ${current.href}`
+              : 'None chosen';
+          if (thumb) {
+            thumb.hidden = !current.src;
+            if (current.src) thumb.src = current.src;
+          }
         };
         const choose = button(
-          `Choose ${f.label}`,
+          f.type === 'image' ? 'Choose image' : 'Edit link',
           guard(async () => {
             const next = await (f.type === 'image' ? pickImage : editLink)(current);
             if (next) {
               current = next;
               show();
+              changed(summary);
             }
           }),
         );
+        choose.ariaLabel = `${f.type === 'image' ? 'Choose' : 'Edit'} ${f.label}`;
         show();
-        box.append(el('p', {}, el('span', { textContent: label + ' ' }), choose, summary));
+        box.append(
+          el(
+            'div',
+            { className: 'field-block' },
+            el('span', { className: 'fieldset-label', textContent: label }),
+            el('div', { className: 'picker' }, thumb, summary, choose),
+          ),
+        );
         readers[f.name] = () => current;
         continue;
       }
@@ -956,8 +1278,10 @@
         control = el('select', f.many ? { multiple: true, size: 6 } : {});
         if (!f.many) control.append(el('option', { value: '', textContent: '—' }));
         const chosen = new Set(f.many ? (v ?? []) : v ? [v] : []);
+        let loaded = false;
         optionsFor(f.collection)
           .then((list) => {
+            loaded = true;
             control.append(...list.map((o) => el('option', { value: o.id, textContent: o.title, selected: chosen.has(o.id) })));
             // Anything chosen earlier that no longer exists stays visible so it is not dropped silently.
             for (const id of chosen)
@@ -967,14 +1291,21 @@
           .catch((e) => {
             notice.textContent = e.message;
           });
-        readers[f.name] = () => (f.many ? [...control.selectedOptions].map((o) => o.value) : control.value || null);
+        // Until the choices arrive the stored value stands, so a quick save never clears it.
+        // A list keeps its stored order while the same items stay chosen.
+        readers[f.name] = () => {
+          if (!loaded) return f.many ? [...chosen] : (v ?? null);
+          if (!f.many) return control.value || null;
+          const picked = [...control.selectedOptions].map((o) => o.value);
+          return picked.length === chosen.size && picked.every((id) => chosen.has(id)) ? [...chosen] : picked;
+        };
         box.append(field(f.many ? `${label} (hold Ctrl or ⌘ to choose several)` : label, control));
         continue;
       }
       if (f.type === 'list') {
         const rows = el('div');
         const entries = [];
-        const addButton = button(`Add ${f.label.toLowerCase()}`, () => add({}));
+        const addButton = button(`+ Add ${f.label.toLowerCase()}`, () => add({}));
         const refresh = () => {
           addButton.hidden = entries.length >= f.max;
         };
@@ -988,7 +1319,12 @@
             entries.splice(at, 1);
             entries.splice(to, 0, entry);
             rows.replaceChildren(...entries.map((x) => x.node));
+            changed(rows);
           };
+          const up = button('↑', move(-1));
+          up.ariaLabel = 'Move up';
+          const down = button('↓', move(1));
+          down.ariaLabel = 'Move down';
           entry.node = el(
             'div',
             { className: 'card block' },
@@ -996,35 +1332,44 @@
             el(
               'div',
               { className: 'actions' },
-              button('↑', move(-1)),
-              button('↓', move(1)),
-              button('Remove', () => {
-                entries.splice(entries.indexOf(entry), 1);
-                entry.node.remove();
-                refresh();
-              }),
+              up,
+              down,
+              button(
+                'Remove',
+                () => {
+                  entries.splice(entries.indexOf(entry), 1);
+                  entry.node.remove();
+                  refresh();
+                  changed(rows);
+                },
+                'danger',
+              ),
             ),
           );
           entries.push(entry);
           rows.append(entry.node);
           refresh();
+          changed(rows);
         }
         for (const row of v ?? []) add(row);
-        box.append(el('div', {}, el('p', { textContent: label }), rows, addButton));
+        box.append(
+          el('div', { className: 'field-block' }, el('span', { className: 'fieldset-label', textContent: label }), rows, addButton),
+        );
         readers[f.name] = () => entries.map((e) => e.form.read());
         continue;
       }
       if (f.type === 'boolean') {
-        control = input({ type: 'checkbox', checked: !!v, style: 'width:auto' });
+        control = input({ type: 'checkbox', checked: !!v });
         readers[f.name] = () => control.checked;
-      } else {
-        if (f.type === 'select') {
-          control = el('select');
-          control.append(...['', ...f.options].map((o) => el('option', { value: o, textContent: o || '—' })));
-        } else control = input({ type: f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : 'text', step: 'any' });
-        control.value = v ?? '';
-        readers[f.name] = () => control.value;
+        box.append(el('label', {}, control, label));
+        continue;
       }
+      if (f.type === 'select') {
+        control = el('select');
+        control.append(...['', ...f.options].map((o) => el('option', { value: o, textContent: o || '—' })));
+      } else control = input({ type: f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : 'text', step: 'any' });
+      control.value = v ?? '';
+      readers[f.name] = () => control.value;
       box.append(field(label, control));
     }
     return { box, read: () => Object.fromEntries(Object.entries(readers).map(([k, read]) => [k, read()])) };
@@ -1083,7 +1428,6 @@
     const path = `/collections/${c.name}/items`;
     let item = id ? await api(`${path}/${id}`) : null;
     const form = fieldsForm(c.fields, item?.value ?? {});
-    const status = el('p');
     // Compare with what was last saved, so changes from pickers count too.
     const snapshot = () => {
       try {
@@ -1108,74 +1452,132 @@
       await save();
       await api(`${path}/${id}/publish`, { method: 'POST', body: { rev: item.rev, at } });
       await redraw();
-      notice.textContent = at ? 'Scheduled.' : 'Published.';
+      toast(at ? 'Scheduled.' : 'Published.');
     };
     const live = item && item.status !== 'unpublished';
-    if (item)
-      status.textContent =
-        `${item.status} · address: ${item.slug}` +
-        (item.scheduled.length ? ` · scheduled ${new Date(item.scheduled[0].at).toLocaleString()}` : '');
-    return [
-      el('h2', { textContent: item ? titleOf(c, item.value) : `New: ${c.label}` }),
-      status,
-      ...(item ? [reviewBadge(item)] : []),
-      el('div', { className: 'card' }, form.box),
-      el(
-        'div',
-        { className: 'actions' },
-        act('← Back', back),
-        act('Save draft', async () => {
-          await save();
-          await redraw();
-          notice.textContent = 'Draft saved.';
-        }),
-        canPublish ? act('Publish', () => publish(), 'primary') : null,
-        canPublish
-          ? act('Schedule', async () => {
-              const at = await askTime();
-              if (at) await publish(at);
-            })
-          : null,
-        ...(item ? reviewButtons(item, `${path}/${id}`, redraw) : []),
-        item && c.url
-          ? act('Preview link', async () => {
-              await previewLink(c.url.replace('{slug}', item.slug));
-            })
-          : null,
-        item
-          ? act('History', async () => {
-              if (await history(item, `${path}/${id}`, titleOf(c, item.value), (v) => titleOf(c, v))) await redraw();
-            })
-          : null,
-        canPublish && (live || item?.scheduled.length)
-          ? act('Unpublish', async () => {
-              if (!(await confirmBox('Remove this from the website? The draft is kept.', 'Unpublish'))) return;
-              await api(`${path}/${id}/unpublish`, { method: 'POST', body: { rev: item.rev } });
-              await redraw();
-            })
-          : null,
-        item
-          ? act('Delete', async () => {
+    const backLink = el('a', { className: 'back', href: `#${c.name}`, textContent: `← ${c.label}` });
+    backLink.onclick = guard(back);
+    const facts = el('dl', { className: 'facts' });
+    const fact = (k, v) => v && facts.append(el('dt', { textContent: k }), el('dd', { textContent: v }));
+    fact('Status', item ? (STATUS[item.status]?.[0] ?? item.status) : 'New, not saved');
+    if (item?.scheduled.length) fact('Scheduled', new Date(item.scheduled[0].at).toLocaleString());
+    fact('Address', item?.slug);
+    if (item?.updatedAt) fact('Saved', ago(item.updatedAt));
+    const publishButton = canPublish ? act('Publish', () => publish(), 'primary') : null;
+    // Nothing to publish when the saved version is already live and nothing has been typed since.
+    const syncPublish = () => {
+      if (publishButton) publishButton.disabled = item?.status === 'published' && !unsavedChanges();
+    };
+    syncPublish();
+    form.box.addEventListener('input', syncPublish);
+    form.box.addEventListener('change', syncPublish);
+    const side = [
+      item ? reviewButtons(item, `${path}/${id}`, redraw) : [],
+      item && c.url
+        ? act('Preview link', async () => {
+            await previewLink(c.url.replace('{slug}', item.slug));
+          })
+        : null,
+      item
+        ? act('History', async () => {
+            if (await history(item, `${path}/${id}`, titleOf(c, item.value), (v) => titleOf(c, v))) await redraw();
+          })
+        : null,
+    ]
+      .flat()
+      .filter(Boolean);
+    const danger = [
+      canPublish && (live || item?.scheduled.length)
+        ? act('Unpublish', async () => {
+            if (!(await confirmBox('Remove this from the website? The draft is kept.', 'Unpublish'))) return;
+            await api(`${path}/${id}/unpublish`, { method: 'POST', body: { rev: item.rev } });
+            await redraw();
+            toast('Unpublished.');
+          })
+        : null,
+      item
+        ? act(
+            'Delete',
+            async () => {
               if (!(await confirmBox(`Delete "${titleOf(c, item.value)}" and its history? This cannot be undone.`, 'Delete'))) return;
               await api(`${path}/${id}`, { method: 'DELETE', body: { rev: item.rev } });
               unsavedChanges = () => false;
               await back();
-            })
-          : null,
+              toast('Deleted.');
+            },
+            'danger',
+          )
+        : null,
+    ].filter(Boolean);
+    return [
+      backLink,
+      el(
+        'div',
+        { className: 'head' },
+        el(
+          'div',
+          {},
+          el(
+            'h1',
+            {},
+            item ? titleOf(c, item.value) : `New ${c.label.toLowerCase()} item`,
+            ' ',
+            ...(item ? [statusBadge(item), reviewBadge(item)] : []),
+          ),
+        ),
+      ),
+      el(
+        'div',
+        { className: 'editor' },
+        el('div', { className: 'card' }, form.box),
+        el(
+          'aside',
+          {},
+          el(
+            'section',
+            { className: 'card' },
+            el('h2', { textContent: 'Publishing' }),
+            facts,
+            el(
+              'div',
+              { className: 'stack' },
+              publishButton,
+              el(
+                'div',
+                { className: canPublish ? 'stack two' : 'stack' },
+                act('Save draft', async () => {
+                  await save();
+                  await redraw();
+                  toast('Draft saved.');
+                }),
+                canPublish
+                  ? act('Schedule…', async () => {
+                      const at = await askTime();
+                      if (at) await publish(at);
+                    })
+                  : null,
+              ),
+            ),
+          ),
+          side.length || danger.length
+            ? el('section', { className: 'card side-actions' }, ...side, side.length && danger.length ? el('hr') : null, ...danger)
+            : null,
+        ),
       ),
     ];
   }
 
   // Collections get their own keys, so one named "media" or "users" never replaces a built-in screen.
-  const labels = Object.fromEntries(Object.keys(views).map((k) => [k, k]));
+  const NAMES = { Content: 'Pages', SEO: 'SEO', Users: 'People' };
+  const labels = Object.fromEntries(Object.keys(views).map((k) => [k, NAMES[k] ?? k]));
   for (const c of collections) {
     const key = `collection:${c.name}`;
-    labels[key] = Object.hasOwn(views, c.label) ? `${c.label} (collection)` : c.label;
+    labels[key] = Object.values(labels).includes(c.label) ? `${c.label} (collection)` : c.label;
     views[key] = async () => {
       const at = (state[c.name] ??= { search: '', offset: 0 });
       const { items, total } = await api(`/collections/${c.name}/items?search=${encodeURIComponent(at.search)}&offset=${at.offset}`);
       const edit = (id) => guard(async () => view.replaceChildren(...(await itemEditor(c, id))));
-      const search = input({ type: 'search', placeholder: 'Search, then press Enter', value: at.search });
+      const search = input({ type: 'search', placeholder: 'Search, then press Enter', value: at.search, ariaLabel: `Search ${c.label}` });
       search.onchange = guard(async () => {
         Object.assign(at, { search: search.value, offset: 0 });
         await open(`collection:${c.name}`);
@@ -1189,63 +1591,136 @@
           }),
         );
       return [
-        el('div', { className: 'actions' }, button('New', edit(null), 'primary')),
-        el('br'),
-        search,
-        el('br'),
-        ...items.map((item) =>
-          el(
-            'div',
-            { className: 'card' },
-            el(
-              'h3',
-              {},
-              titleOf(c, item.value),
-              el('span', { className: 'badge', textContent: item.scheduled.length ? 'scheduled' : item.status }),
-            ),
-            el('div', { className: 'actions' }, button('Edit', edit(item.id))),
+        head(labels[key], total ? `${total} ${total === 1 ? 'item' : 'items'}` : null, button('New', edit(null), 'primary')),
+        el('div', { className: 'toolbar' }, search),
+        listOf(
+          items.map((item) =>
+            row({
+              title: titleOf(c, item.value),
+              badges: [statusBadge(item), reviewBadge(item)],
+              meta: [item.slug, item.updatedAt ? `Changed ${ago(item.updatedAt)}` : null],
+              actions: [button('Edit', edit(item.id))],
+            }),
           ),
+          at.search ? 'Nothing matches.' : 'Nothing here yet. Choose New to add the first one.',
         ),
-        el('p', { textContent: total ? `${at.offset + 1}–${at.offset + items.length} of ${total}` : 'Nothing here yet.' }),
-        el(
-          'div',
-          { className: 'actions' },
-          at.offset > 0 ? page('Previous', Math.max(0, at.offset - 25)) : null,
-          at.offset + items.length < total ? page('Next', at.offset + 25) : null,
-        ),
-      ];
+        total > items.length
+          ? el(
+              'div',
+              { className: 'pager' },
+              el('span', { textContent: `${at.offset + 1}–${at.offset + items.length} of ${total}` }),
+              el(
+                'div',
+                { className: 'actions' },
+                at.offset > 0 ? page('Previous', Math.max(0, at.offset - 25)) : null,
+                at.offset + items.length < total ? page('Next', at.offset + 25) : null,
+              ),
+            )
+          : null,
+      ].filter(Boolean);
     };
   }
 
-  const tabs = Object.keys(views).filter((t) =>
+  const allowed = (t) =>
     me.external
       ? !['Users', 'Account'].includes(t)
       : (!['Users', 'Activity', 'Backup'].includes(t) || role === 'admin') &&
         (t !== 'Redirects' || canPublish) &&
-        (t !== 'Review' || canPublish),
+        (t !== 'Review' || canPublish);
+  const GROUPS = [
+    ['Content', ['Content', ...collections.map((c) => `collection:${c.name}`), 'Media', 'SEO']],
+    ['Publishing', ['Review', 'Redirects']],
+    ['Site', ['Users', 'Activity', 'Backup']],
+  ];
+  const ICON_OF = {
+    Content: 'pages',
+    Media: 'media',
+    SEO: 'seo',
+    Review: 'review',
+    Redirects: 'redirects',
+    Users: 'people',
+    Activity: 'activity',
+    Backup: 'backup',
+    Account: 'account',
+  };
+  const tabs = new Map();
+  const tab = (t) => {
+    const b = el(
+      'button',
+      { type: 'button', className: 'tab' },
+      icon(ICON_OF[t] ?? 'list'),
+      el('span', { className: 'label', textContent: labels[t] }),
+      el('span', { className: 'count' }),
+    );
+    b.onclick = guard(() => open(t));
+    tabs.set(t, b);
+    return b;
+  };
+  const accountButton = () => {
+    const b = button(
+      'Account',
+      guard(() => open('Account')),
+    );
+    tabs.set('Account', b);
+    return b;
+  };
+  function setCount(t, n) {
+    const c = tabs.get(t)?.querySelector('.count');
+    if (c) c.textContent = n ? String(n) : '';
+  }
+  const side = el(
+    'nav',
+    { className: 'side', ariaLabel: 'Dashboard' },
+    el(
+      'div',
+      { className: 'brand' },
+      el('div', { className: 'logo', textContent: siteName.trim().charAt(0).toUpperCase() || 'C', ariaHidden: 'true' }),
+      el('div', {}, el('strong', { textContent: siteName }), el('span', { textContent: 'Content dashboard' })),
+    ),
+    el(
+      'div',
+      { className: 'groups' },
+      ...GROUPS.map(([title, names]) => names.filter(allowed)).map((names, i) =>
+        names.length
+          ? el('div', { className: 'group' }, el('div', { className: 'group-title', textContent: GROUPS[i][0] }), ...names.map(tab))
+          : null,
+      ),
+    ),
+    el(
+      'div',
+      { className: 'me' },
+      el(
+        'div',
+        { className: 'who' },
+        el('div', { className: 'avatar', textContent: me.user.email.charAt(0), ariaHidden: 'true' }),
+        el('div', {}, el('strong', { textContent: me.user.email, title: me.user.email }), el('span', { textContent: role })),
+      ),
+      el(
+        'div',
+        { className: 'actions' },
+        allowed('Account') ? accountButton() : null,
+        el('a', { className: 'button', href: '/', textContent: 'View site ↗' }),
+        signOutButton(me, guard) ?? '',
+      ),
+    ),
   );
-  const nav = el('nav');
+
   async function open(name) {
     if (unsavedChanges() && !(await confirmBox('You have changes that are not saved. Leave without saving them?', 'Leave'))) return;
     unsavedChanges = () => false;
-    for (const b of nav.children) b.classList.toggle('on', b.dataset.tab === name);
+    for (const [t, b] of tabs) {
+      if (t === name) b.setAttribute('aria-current', 'page');
+      else b.removeAttribute('aria-current');
+    }
     view.replaceChildren(...(await views[name]()));
+    scrollTo(0, 0);
   }
-  nav.append(
-    ...tabs.map((t) => {
-      const b = button(
-        labels[t],
-        guard(() => open(t)),
-      );
-      b.dataset.tab = t;
-      return b;
-    }),
-    button('View site', () => {
-      location.href = '/';
-    }),
-    signOutButton(me, guard) ?? '',
-  );
-  app.replaceChildren(el('h1', { textContent: 'Content dashboard' }), nav, notice, view);
+  app.className = 'shell';
+  app.replaceChildren(side, el('div', { className: 'content' }, el('div', { className: 'inner' }, notice, view)));
+  if (canPublish && allowed('Review'))
+    api('/reviews')
+      .then((q) => setCount('Review', q.length))
+      .catch(() => {});
   const [, hashName, hashId] = /^#([a-z][a-z0-9_-]*)(?:\/([\w-]+))?$/.exec(location.hash) ?? [];
   const wanted = collections.find((c) => c.name === hashName);
   await guard(async () => {

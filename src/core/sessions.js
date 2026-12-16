@@ -8,7 +8,8 @@ import { cleanScope, narrow } from '../access.js';
 import { HttpError, RANK, CAPS, SESSION_MS, BASE_HEADERS, userPath, sessionPath, tokenPath, json, readJson } from './shared.js';
 
 export function setupSessions(ctx) {
-  const { route, builtIn, storage, records, limits, collections, auth, mail, origin, base, secureCookies, sso, ssoConfig, richText } = ctx;
+  const { route, builtIn, storage, records, limits, collections, auth, mail, origin, base, secureCookies, sso, ssoConfig, richText, seo } =
+    ctx;
   const COOKIE = secureCookies ? '__Host-contentment' : 'contentment';
   const dummyHash = auth ? null : s.hashPassword(s.token());
 
@@ -212,6 +213,7 @@ export function setupSessions(ctx) {
       cap: user?.cap,
       totp: user?.totp,
       sso: ssoConfig && { label: ssoConfig.label },
+      site: typeof seo?.siteName === 'string' ? seo.siteName.slice(0, 80) : undefined, // shown on the sign-in screen
       embeds: !!richText?.embeds,
       direct: !!storage.presign,
       canReset: !!mail,
