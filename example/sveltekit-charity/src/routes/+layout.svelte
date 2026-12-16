@@ -126,9 +126,10 @@
   nav a:not(.button) { color: var(--ink); text-decoration: none; font-weight: 500; padding: 6px 0; border-bottom: 2px solid transparent; }
   .items > li > a:hover, .items > li > a[aria-current='page'] { border-color: var(--clay); }
   nav .button { padding: 0.6em 1.3em; }
-  .caret { width: 22px; height: 22px; padding: 0; border: 0; background: none; color: var(--ink); cursor: pointer; border-radius: 4px; }
-  .caret::before { content: ''; display: block; width: 6px; height: 6px; margin: 4px auto 0; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform 0.15s; }
-  .shown .caret::before { transform: rotate(-135deg); margin-top: 8px; }
+  .caret { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; background: none; color: var(--ink); cursor: pointer; border-radius: 4px; }
+  /* A V drawn from a square's two lower sides; nudged so the V itself, not the square, is level with the words. */
+  .caret::before { content: ''; width: 6px; height: 6px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); transition: transform 0.15s; }
+  .shown .caret::before { transform: translateY(2px) rotate(-135deg); }
   /* Drop-downs open on hover or focus on wide screens, and by the arrow button anywhere. */
   .sub { position: absolute; top: 100%; left: -16px; min-width: 200px; padding: 8px; background: #fff; border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 14px 30px rgb(30 45 35 / 0.14); display: none; z-index: 20; }
   .sub a { display: block; padding: 8px 10px !important; border: 0 !important; border-radius: 8px; white-space: nowrap; }
