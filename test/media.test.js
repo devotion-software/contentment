@@ -73,9 +73,12 @@ test('renaming, describing and giving a file a readable address', async (t) => {
   // Bad or taken addresses are refused.
   for (const path of ['../x.png', 'a b.png', 'x.jpg', 'x.html', '.png', 'a//b.png'])
     assert.equal((await call(`/api/media/${id}`, { method: 'PATCH', as: ed, body: { path } })).status, 400, path);
-  const other = await call('/api/media?name=other.png', { method: 'POST', as: ed, raw: PNG });
+  const other = await call('/api/media?name=other.png', { method: 'POST', as: ed, raw: await picture(40) });
   assert.equal((await call(`/api/media/${other.data.id}`, { method: 'PATCH', as: ed, body: { path: 'dogs/biscuit.png' } })).status, 409);
-  assert.equal((await call(`/api/media/${other.data.id}`, { method: 'PATCH', as: ed, body: { path: `${id}.png` } })).status, 409);
+  // An address shaped like another file's own name can never take that file's place.
+  await call(`/api/media/${other.data.id}`, { method: 'PATCH', as: ed, body: { path: `${id}.png` } });
+  const own = await call(`/media/${id}.png`);
+  assert.deepEqual([own.status, own.data.length], [200, PNG.length]);
   assert.equal((await call('/media/nothing/here.png')).status, 404);
 
   // Deleting the file frees its addresses.
