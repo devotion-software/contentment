@@ -186,9 +186,11 @@
     .sec-img { max-height: 90px; max-width: 160px; border-radius: 6px; object-fit: cover; }
     .device { position: fixed; inset: 0; z-index: 2147483001; display: flex; flex-direction: column; background: #e7eaef; font: 13px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif; color: #343a46; }
     .sizebar { padding-right: 12px; column-gap: 10px; }
-    .sizebar label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #343a46; }
+    .sizebar label { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; color: #343a46; }
     .sizebar label[hidden], .sizebar .muted[hidden] { display: none; }
-    .sizebar input { width: 5.5em; margin: 0; padding: 4px 6px; }
+    /* No taller than the buttons, so the size bar is the same height as the editing bar. */
+    .sizebar input { width: 5em; height: 28px; margin: 0; padding: 0 4px 0 8px; box-sizing: border-box; font-size: 13px; }
+    .bar .sep[hidden] { display: none; }
     .sizebar .muted { font-size: 13px; color: #5d6573; }
     .bar button[aria-pressed='true'].ghost { background: rgba(36, 86, 214, .1); color: #2456d6; }
     .device-stage { flex: 1; min-height: 0; overflow: auto; display: flex; justify-content: center; padding: 16px 32px 84px; }
@@ -2617,6 +2619,7 @@
         e.source.postMessage({ contentment: 'finished', pending: pendingEdits(), editing }, location.origin);
       });
       leave.hidden = true;
+      leave.previousElementSibling.hidden = true; // its divider
       if (window.name.endsWith(':edit')) await setEditing(true);
       // The size follows the frame's width (Tablet and Phone outside change it).
       const sayWhich = () => {
