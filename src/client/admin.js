@@ -222,6 +222,9 @@
 
   // ---- Before signing in ----------------------------------------------------------------------------
   const me = await api('/me');
+  // The site's password rules (the passwords option), for the boxes where a new password is chosen.
+  const pwMin = me.password?.minLength ?? 12;
+  const pwHint = me.password?.hint ?? '12+ characters';
   setCsrf(me.csrf);
   // branding: the site's own name, logo, accent colour and sign-in message, when the site sets them.
   const brand = me.brand ?? {};
@@ -269,11 +272,11 @@
   }
   const resetToken = /^#reset=([\w-]+)$/.exec(location.hash)?.[1];
   if (!me.user && resetToken) {
-    const next = input({ type: 'password', autocomplete: 'new-password', required: true, minLength: 12 });
+    const next = input({ type: 'password', autocomplete: 'new-password', required: true, minLength: pwMin });
     const form = el(
       'form',
       { className: 'card' },
-      field('New password (12+ characters)', next),
+      field(`New password (${pwHint})`, next),
       el('button', { className: 'primary', textContent: 'Set password' }),
       notice,
     );
@@ -3098,7 +3101,7 @@
     async Users() {
       const users = await api('/users');
       const email = input({ type: 'email', required: true });
-      const password = input({ type: 'password', autocomplete: 'new-password', required: true, minLength: 12 });
+      const password = input({ type: 'password', autocomplete: 'new-password', required: true, minLength: pwMin });
       const newRole = roleSelect('editor');
       const form = el(
         'form',
@@ -3106,7 +3109,7 @@
         el('h3', { textContent: 'Add a person' }),
         el('p', { textContent: 'Editors write drafts, publishers also publish, admins also manage people.' }),
         el('div', { className: 'stack two' }, field('Email', email), field('Role', newRole)),
-        field('Temporary password (12+ characters)', password),
+        field(`Temporary password (${pwHint})`, password),
         el('button', { className: 'primary', textContent: 'Add person' }),
       );
       form.onsubmit = guard(async () => {
@@ -3162,9 +3165,9 @@
                     'Set password…',
                     guard(async () => {
                       const pw = await modal(`New password for ${u.email}`, (done) => {
-                        const p = input({ type: 'password', autocomplete: 'new-password', minLength: 12 });
+                        const p = input({ type: 'password', autocomplete: 'new-password', minLength: pwMin });
                         return [
-                          field('Password (12+ characters). They are signed out everywhere.', p),
+                          field(`Password (${pwHint}). They are signed out everywhere.`, p),
                           el(
                             'div',
                             { className: 'row' },
@@ -3202,12 +3205,12 @@
 
     async Account() {
       const current = input({ type: 'password', autocomplete: 'current-password', required: true });
-      const next = input({ type: 'password', autocomplete: 'new-password', required: true, minLength: 12 });
+      const next = input({ type: 'password', autocomplete: 'new-password', required: true, minLength: pwMin });
       const form = el(
         'form',
         { className: 'card' },
         el('h3', { textContent: 'Password' }),
-        el('div', { className: 'stack two' }, field('Current password', current), field('New password (12+ characters)', next)),
+        el('div', { className: 'stack two' }, field('Current password', current), field(`New password (${pwHint})`, next)),
         el('button', { textContent: 'Change password' }),
       );
       form.onsubmit = guard(async () => {

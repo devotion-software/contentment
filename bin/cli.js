@@ -226,7 +226,7 @@ try {
       let password = process.env.CMS_PASSWORD;
       if (!password) {
         const rl = createInterface({ input: process.stdin, output: process.stdout });
-        const asking = rl.question('Password (12+ characters, typing is hidden): ');
+        const asking = rl.question(`Password (${cms.passwordHint}, typing is hidden): `);
         rl._writeToOutput = () => {};
         password = await asking;
         rl.close();

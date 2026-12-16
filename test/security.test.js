@@ -370,3 +370,32 @@ test("with the auth option the session check value changes daily, and yesterday'
   const fresh = (await (await cms.handle(new Request(`${O}/cms/api/me`))).json()).csrf;
   assert.notEqual(fresh, csrf);
 });
+
+test('password rules: a site option, with a floor of 8 characters', async (t) => {
+  const { checkPassword, passwordRules } = await import('../src/security.js');
+  // The default: 12 characters, nothing else.
+  assert.throws(() => checkPassword('short'), /12\+ characters/);
+  checkPassword('twelve chars');
+  const rules = passwordRules({ minLength: 8, uppercase: true, numbers: true, symbols: true });
+  assert.equal(rules.hint, '8+ characters, with an uppercase letter, a number and a symbol');
+  assert.throws(() => checkPassword('abcdefgh', rules), /uppercase/);
+  assert.throws(() => checkPassword('Abcdefg1', rules), /Password needs/);
+  checkPassword('Abcdef1!', rules);
+  // Characters, not bytes: eight accented letters are eight.
+  checkPassword('éééééééé', passwordRules({ minLength: 8 }));
+  assert.throws(() => passwordRules({ minLength: 6 }), /8 to 128/);
+  assert.throws(() => passwordRules({ digits: true }), /Unknown passwords option/);
+  assert.throws(() => passwordRules({ numbers: 'yes' }), /true or false/);
+  assert.throws(() => createCMS({ passwords: { minLength: 4 } }), /8 to 128/);
+
+  // The option reaches accounts and /me.
+  const dir = mkdtempSync(join(tmpdir(), 'cms-pw-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cms = createCMS({ storage: { type: 'file', dir }, origin: ORIGIN, passwords: { minLength: 8, numbers: true } });
+  t.after(() => cms.close());
+  await assert.rejects(cms.createUser('a@site.test', 'no numbers here', 'admin'), /a number/);
+  await cms.createUser('a@site.test', 'pass1234', 'admin');
+  assert.equal(cms.passwordHint, '8+ characters, with a number');
+  const me = await (await cms.handle(new Request(`${ORIGIN}/cms/api/me`))).json();
+  assert.deepEqual(me.password, { minLength: 8, hint: '8+ characters, with a number' });
+});

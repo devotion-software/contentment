@@ -235,6 +235,7 @@ export function setupSessions(ctx) {
       embeds: !!richText?.embeds,
       direct: !!storage.presign,
       canReset: !!mail,
+      password: ctx.passwordRules && { minLength: ctx.passwordRules.minLength, hint: ctx.passwordRules.hint },
       external: !!auth,
       loginUrl: auth?.loginUrl,
       logoutUrl: auth?.logoutUrl,
@@ -358,7 +359,7 @@ export function setupSessions(ctx) {
   builtIn('POST', '/password/reset', null, async ({ req, ip }) => {
     const { token, password } = await readJson(req);
     await limits.hit(`reset-ip:${ip}`, 20);
-    s.checkPassword(password);
+    s.checkPassword(password, ctx.passwordRules);
     const path = `resets/${s.sha256(String(token))}.json`;
     const rec = await records.read(path);
     if (!rec || rec.expires < Date.now()) throw new HttpError(400, 'This link has expired. Ask for a new one.');
@@ -420,7 +421,7 @@ export function setupSessions(ctx) {
     await limits.hit(`pw:${user.id}`, 5);
     if (!(await s.verifyPassword(String(current), (await records.read(userPath(user.id))).hash)))
       throw new HttpError(403, 'Current password is wrong');
-    s.checkPassword(next);
+    s.checkPassword(next, ctx.passwordRules);
     const hash = await s.hashPassword(next);
     const u = await records.update(userPath(user.id), (row) => ({ ...row, hash, epoch: row.epoch + 1 }));
     await records.update(sessionPath(user.tokenHash), (row) => row && { ...row, epoch: u.epoch }); // signed out meanwhile: leave it gone

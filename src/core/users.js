@@ -78,7 +78,7 @@ export function setupUsers(ctx) {
   async function createUser(email, password, role = 'editor') {
     if (auth) throw new HttpError(400, 'Users are managed by the host site');
     email = s.checkEmail(email);
-    s.checkPassword(password);
+    s.checkPassword(password, ctx.passwordRules);
     if (!Object.hasOwn(RANK, role)) throw new HttpError(400, 'Unknown role');
     const id = s.sha256(email);
     const user = { id, email, role, disabled: false, epoch: 0, hash: await s.hashPassword(password) };
@@ -149,7 +149,7 @@ export function setupUsers(ctx) {
     if (role !== undefined && !Object.hasOwn(RANK, role)) throw new HttpError(400, 'Unknown role');
     let hash;
     if (password !== undefined) {
-      s.checkPassword(password);
+      s.checkPassword(password, ctx.passwordRules);
       hash = await s.hashPassword(password);
     }
     const u = await records.read(userPath(id));
@@ -176,7 +176,7 @@ export function setupUsers(ctx) {
   // ---- For the CLI ------------------------------------------------------------------
   const userCount = async () => (await records.list('users/')).length;
   async function setPassword(email, password) {
-    s.checkPassword(password);
+    s.checkPassword(password, ctx.passwordRules);
     const hash = await s.hashPassword(password);
     const u = await records.update(userPath(s.sha256(s.checkEmail(email))), (row) => {
       if (!row) throw new HttpError(404, 'No such user');

@@ -323,6 +323,11 @@ export interface CMSOptions {
    * (clean UTF-8 only, always served as plain text); video: MP4 and WebM.
    */
   uploadTypes?: Array<'images' | 'pdf' | 'text' | 'video'>;
+  /**
+   * What every new password needs (built-in logins). minLength: 8 to 128, default 12. The character rules are off
+   * by default; each one, when true, asks for at least one such character.
+   */
+  passwords?: { minLength?: number; lowercase?: boolean; uppercase?: boolean; numbers?: boolean; symbols?: boolean };
   /** Number of proxies in front of the site (0 to 10), for visitor addresses. Default 0. */
   trustProxy?: number;
   /** Let your own site sign people in instead of the built-in logins. */

@@ -66,8 +66,38 @@ export function sameSecret(a, b) {
 }
 export const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 
-export function checkPassword(p) {
-  if (typeof p !== 'string' || p.length < 12 || p.length > 200) fail('Password must be 12 to 200 characters');
+/**
+ * The passwords option: what every new password must have. Length counts characters as people see them; it never
+ * goes below 8. Character rules are off by default (length does more for strength than required symbols do).
+ */
+const CHAR_RULES = {
+  lowercase: [/\p{Ll}/u, 'a lowercase letter'],
+  uppercase: [/\p{Lu}/u, 'an uppercase letter'],
+  numbers: [/\p{N}/u, 'a number'],
+  symbols: [/[^\p{L}\p{N}\s]/u, 'a symbol'],
+};
+export function passwordRules(o = {}) {
+  if (o === null || typeof o !== 'object' || Array.isArray(o)) throw new TypeError('passwords must be an object');
+  const { minLength = 12, ...flags } = o;
+  if (!Number.isInteger(minLength) || minLength < 8 || minLength > 128)
+    throw new TypeError('passwords.minLength must be a whole number from 8 to 128');
+  for (const [k, v] of Object.entries(flags)) {
+    if (!Object.hasOwn(CHAR_RULES, k)) throw new TypeError(`Unknown passwords option: ${k}`);
+    if (typeof v !== 'boolean') throw new TypeError(`passwords.${k} must be true or false`);
+  }
+  const needs = Object.keys(CHAR_RULES).filter((k) => flags[k]);
+  const words = needs.map((k) => CHAR_RULES[k][1]);
+  const list = words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words[0];
+  // The hint shown beside password boxes, such as "12+ characters, with an uppercase letter and a number".
+  const hint = `${minLength}+ characters${list ? `, with ${list}` : ''}`;
+  return Object.freeze({ minLength, needs: Object.freeze(needs), hint });
+}
+const DEFAULT_RULES = passwordRules();
+export function checkPassword(p, rules = DEFAULT_RULES) {
+  if (typeof p !== 'string' || p.length > 200) fail('Password must be at most 200 characters');
+  const short = [...p].length < rules.minLength;
+  const missing = rules.needs.filter((k) => !CHAR_RULES[k][0].test(p));
+  if (short || missing.length) fail(`Password needs ${rules.hint}`);
 }
 export function checkEmail(e) {
   if (typeof e !== 'string' || e.length > 200 || !/^[^\s@]+@[^\s@]+$/.test(e)) fail('Enter a valid email');

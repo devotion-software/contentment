@@ -595,6 +595,15 @@ codes. Sign-in then asks for a code after the password. A code works once, wrong
 minutes), and tokens cannot touch these settings. Lost phone? An admin can press **Reset two-step** on the Users
 tab, or run `contentment reset-2fa <email>`. The secret is stored in the user's record, so keep storage private.
 
+**Password rules:** new passwords need 12 or more characters unless you say otherwise. `passwords` sets the rules:
+
+```js
+createCMS({ passwords: { minLength: 10, uppercase: true, numbers: true } }); // also lowercase, symbols
+```
+
+`minLength` goes from 8 to 128. Existing passwords keep working; the rules apply when one is set or changed, and the
+dashboard says what is needed beside each new-password box.
+
 **Password reset by email:** Contentment does not send mail itself. Give it a function:
 
 ```js
@@ -714,7 +723,7 @@ The API: `PATCH /api/media/<id>` (`name`, `alt`, `path`), `PUT /api/media/<id>/f
 `storage`, `cacheMs` (how stale visitors' content may be: 5000 on S3, 0 on files), `basePath` (`/cms`),
 `branding` (`{ name, logo, color, message }` for the sign-in screen and dashboard: `logo` is an https:// address or a path on your site, `color` a hex colour dark enough for white text, the default accent colour that each person can change for themselves under **Account**, `message` a line under the sign-in heading; `name` defaults to `seo.siteName`),
 `adminPath` (the dashboard's address, default `/cms/admin`: for example `/editor`; the old address then answers 404), `origin`, `secureCookies` (`true`),
-`maxUploadBytes` (10 MB), `uploadTypes` (see above), `trustProxy` (proxies in front of the site, for visitor addresses), `auth`, `richText` (`{ embeds: true }` lets editors add YouTube and Vimeo videos),
+`maxUploadBytes` (10 MB), `uploadTypes` (see above), `passwords` (rules for new passwords, see below), `trustProxy` (proxies in front of the site, for visitor addresses), `auth`, `richText` (`{ embeds: true }` lets editors add YouTube and Vimeo videos),
 `images` (`false` turns picture handling off), `languages` (`['en', 'fr']`), `webhooks`, `onPublish`, `audit`, `sso`,
 `mcp` (`true` offers the hosted MCP address), `cache` (a shared cache for several instances).
 
