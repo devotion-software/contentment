@@ -334,13 +334,15 @@ export interface CMSOptions {
   audit?: false | { retainDays?: number };
   sso?: SsoOption;
   /**
-   * Pages editors create, archive and delete in the dashboard, served by Contentment at their own address
-   * (title, address, description, sections). `template` is the page around them: HTML, a path or file URL of an
-   * HTML file, or a function; it needs an element with `data-cms-page`. Uses the collection name "pages".
+   * Pages editors create, archive and delete on the dashboard's Pages screen (title, address, description, sections).
+   * On by default; false turns them off. Contentment serves them at their own address inside `template` (HTML, a path
+   * or file URL of an HTML file, or a function; it needs an element with `data-cms-page`), unless `serve: false`, for
+   * frameworks that draw them in their own layout with `findPage`. Uses the collection name "site-pages".
    */
   pages?:
-    | true
+    | boolean
     | {
+        serve?: boolean;
         template?:
           | string
           | URL
@@ -367,14 +369,32 @@ export interface CMS {
   /** Answers Contentment's own addresses (under basePath, /sitemap.xml, /robots.txt...), or null for everything else. */
   handle(request: Request, options?: { ip?: string; context?: unknown }): Promise<Response | null>;
   /** Published page content by key (all of it without keys). With languages, a translation of x is x@fr. */
-  getContent(keys?: string[], options?: { draft?: boolean }): Promise<Record<string, ContentEntry>>;
+  getContent(keys?: string[], options?: { draft?: false | { by: string } }): Promise<Record<string, ContentEntry>>;
+  /**
+   * A page editors made on the Pages screen, by address ("/about", "/fr/about"), or null. `html` is its sections as
+   * safe HTML. Pass the result of previewOk as draft to show a preview link's drafts.
+   */
+  findPage(
+    path: string,
+    options?: { draft?: false | { by: string } },
+  ): Promise<{
+    id: string;
+    slug: string;
+    title: string;
+    path: string;
+    description: string;
+    body: unknown[];
+    html: string;
+    publishedAt: number | null;
+    modifiedAt: number | null;
+  } | null>;
   /** Published items of a collection. */
-  find<T = Item>(collection: string, options?: FindOptions, mode?: { draft?: boolean }): Promise<FindResult<T>>;
+  find<T = Item>(collection: string, options?: FindOptions, mode?: { draft?: false | { by: string } }): Promise<FindResult<T>>;
   findBySlug<T = Item>(
     collection: string,
     slug: string,
     options?: Pick<FindOptions, 'expand'>,
-    mode?: { draft?: boolean },
+    mode?: { draft?: false | { by: string } },
   ): Promise<T | null>;
   /** Rebuilds the database search index (databases only; it also rebuilds itself when fields change). */
   reindex(): Promise<void>;
@@ -399,7 +419,8 @@ export interface CMS {
   userCount(): Promise<number>;
   exportBundle(options?: { users?: boolean }): AsyncIterable<string>;
   importBundle(lines: () => AsyncIterable<string>, options?: { force?: boolean }): Promise<unknown>;
-  previewOk(token: string): Promise<boolean>;
+  /** For a valid preview link, whose drafts it shows ({ by }); otherwise false. Pass it on as `draft`. */
+  previewOk(token: string): Promise<false | { by: string }>;
   imagesEnabled(): Promise<boolean>;
   /** Waits for webhook deliveries in flight (useful before a serverless function returns). */
   settleWebhooks(): Promise<void>;

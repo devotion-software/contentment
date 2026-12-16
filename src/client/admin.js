@@ -409,14 +409,16 @@
   async function scanSite(progress) {
     const MAX = 200;
     const admin = me.admin || `${BASE}/admin`;
-    const pathOf = (href, from) => {
+    // ownSite: the address comes from Contentment's own sitemap, whose host (seo.siteUrl) can differ from where the
+    // dashboard is open (a development server, a staging copy); its path still names one of this site's pages.
+    const pathOf = (href, from, ownSite = false) => {
       let u;
       try {
         u = new URL(href, location.origin + from);
       } catch {
         return null;
       }
-      if (u.origin !== location.origin || !/^https?:$/.test(u.protocol)) return null;
+      if ((!ownSite && u.origin !== location.origin) || !/^https?:$/.test(u.protocol)) return null;
       const p = u.pathname === '/' ? '/' : u.pathname.replace(/\/+$/, '');
       if (p === admin || p.startsWith(`${BASE}/`) || /\.(?!html?$)[a-z0-9]{1,5}$/i.test(p)) return null;
       // Item pages that take ?slug= keep it; every other query string is the same page.
@@ -426,7 +428,8 @@
     try {
       const r = await fetch('/sitemap.xml', { cache: 'no-cache' }); // pages may have been published or archived since
       if (r.ok)
-        for (const m of (await r.text()).matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g)) queue.push(pathOf(m[1].replaceAll('&amp;', '&'), '/'));
+        for (const m of (await r.text()).matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g))
+          queue.push(pathOf(m[1].replaceAll('&amp;', '&'), '/', true));
     } catch {
       /* no sitemap: links will do */
     }
@@ -691,7 +694,7 @@
       el('p', {
         className: 'muted',
         textContent:
-          'Contentment serves these itself, at their own address, once published. Archived pages are kept but not shown on the site.',
+          'Each one appears on the site at its own address once published. Archived pages are kept here but not shown on the site.',
       }),
       el('ul', { className: 'plain' }, ...made.sort((a, b) => (valueOf(a).path ?? '').localeCompare(valueOf(b).path ?? '')).map(row)),
     );
@@ -2900,7 +2903,7 @@
       id = item.id;
       saved = snapshot();
     };
-    const back = () => open(`collection:${c.name}`);
+    const back = () => open(c.served ? 'Pages' : `collection:${c.name}`);
     const redraw = async () => view.replaceChildren(...(await itemEditor(c, id)));
     const act = (label, fn, cls) => button(label, guard(fn), cls);
     const publish = async (at) => {
@@ -2911,7 +2914,11 @@
       toast(at ? 'Scheduled.' : 'Published.');
     };
     const live = item && item.status !== 'unpublished';
-    const backLink = el('a', { className: 'back', href: `#${c.name}`, textContent: `← ${c.label}` });
+    const backLink = el('a', {
+      className: 'back',
+      href: c.served ? hashFor('Pages') : `#${c.name}`,
+      textContent: `← ${c.served ? 'Pages' : c.label}`,
+    });
     backLink.onclick = guard(back);
     const facts = el('dl', { className: 'facts' });
     const fact = (k, v) => v && facts.append(el('dt', { textContent: k }), el('dd', { textContent: v, title: v }));
@@ -3105,7 +3112,8 @@
         (t !== 'Redirects' || canPublish) &&
         (t !== 'Review' || canPublish);
   const GROUPS = [
-    ['Content', ['Pages', 'Content', ...collections.map((c) => `collection:${c.name}`), 'Media', 'SEO']],
+    // Pages made in the dashboard are managed on the Pages screen, not as a collection of their own.
+    ['Content', ['Pages', 'Content', ...collections.filter((c) => !c.served).map((c) => `collection:${c.name}`), 'Media', 'SEO']],
     ['Publishing', ['Review', 'Redirects']],
     ['Site', ['Users', 'Activity', 'Backup']],
   ];
@@ -3238,7 +3246,7 @@
   /** Shows one collection item (id null: a new one). */
   async function openItem(c, id, { push = true } = {}) {
     if (!(await leaveOk())) return false;
-    mark(`collection:${c.name}`);
+    mark(c.served ? 'Pages' : `collection:${c.name}`);
     remember(hashFor(`collection:${c.name}`, id ?? 'new'), push);
     view.replaceChildren(...(await itemEditor(c, id)));
     scrollTo(0, 0);
@@ -3248,7 +3256,7 @@
   async function route({ push = false } = {}) {
     const [, name, id] = /^#(_?[a-z][a-z0-9_-]*)(?:\/([\w-]+))?$/.exec(location.hash) ?? [];
     const c = collections.find((x) => x.name === name);
-    if (c) return id ? openItem(c, id === 'new' ? null : id, { push }) : open(`collection:${c.name}`, { push });
+    if (c) return id ? openItem(c, id === 'new' ? null : id, { push }) : open(c.served ? 'Pages' : `collection:${c.name}`, { push });
     const builtIn = Object.keys(SLUGS).find((k) => name === SLUGS[k] || name === `_${SLUGS[k]}`);
     return open(builtIn && allowed(builtIn) ? builtIn : 'Pages', { push });
   }

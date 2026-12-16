@@ -12,10 +12,11 @@ import { findOne, findAll, appendChild, removeElement } from 'domutils';
 import render from 'dom-serializer';
 import { PAGE_PATH } from '../collections.js';
 import { escapeHtml, splitLang } from '../seo.js';
+import { sectionsHtml } from '../sections.js';
 import { HttpError, exists, liveOf } from './shared.js';
 import { draftsOf } from './drafts.js';
 
-export const PAGES = 'pages';
+export const PAGES = 'site-pages';
 
 const DEFAULT_TEMPLATE = (base) => `<!doctype html>
 <html lang="en">
@@ -39,7 +40,8 @@ const DEFAULT_TEMPLATE = (base) => `<!doctype html>
 
 function loadTemplate(option, base) {
   const t = option === true ? {} : option;
-  if (!t || typeof t !== 'object') throw new TypeError('pages must be true or { template }');
+  if (!t || typeof t !== 'object') throw new TypeError('pages must be true, false or { template, serve }');
+  if (t.serve !== undefined && typeof t.serve !== 'boolean') throw new TypeError('pages.serve must be true or false');
   if (t.template === undefined) return () => DEFAULT_TEMPLATE(base);
   if (typeof t.template === 'function') return t.template;
   const isUrl = t.template instanceof URL;
@@ -81,8 +83,10 @@ function pageHtml(template, row, value, siteName) {
 
 export function setupPages(ctx) {
   const { pagesOption, records, publicAge, base, adminUrl, seo } = ctx;
-  if (!pagesOption) return { servePage: async () => null, livePages: async () => [] };
+  if (!pagesOption) return { servePage: async () => null, livePages: async () => [], findPage: async () => null };
   const template = loadTemplate(pagesOption, base);
+  // serve: false leaves showing pages to the site (a framework route calling findPage); the dashboard still manages them.
+  const serving = pagesOption === true || pagesOption.serve !== false;
   const reserved = (path) => path === base || path.startsWith(`${base}/`) || path === adminUrl || path.startsWith(`${adminUrl}/`);
 
   const rows = async (age) => (await records.list(`items/${PAGES}/`, age)).filter(exists);
@@ -103,20 +107,46 @@ export function setupPages(ctx) {
     if (taken) throw new HttpError(409, `Another published page already uses ${value.path}`);
   };
 
+  /** The page at an address ("/fr/about" is /about), or null. A preview ({ by }) shows its maker's drafts first. */
+  async function lookup(pathname, draft) {
+    const raw = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+    if (!PAGE_PATH.test(raw) || reserved(raw)) return null;
+    const { path } = splitLang(ctx.languages, raw);
+    if (draft)
+      for (const row of await rows(0)) {
+        const value = draftsOf(row)[draft.by]?.value;
+        if (value?.path === path) return { row, value };
+      }
+    const live = (await livePages()).find((p) => p.path === path);
+    return live ? { row: live.row, value: live.value, at: live.at } : null;
+  }
+
+  /**
+   * For sites that draw pages themselves: the published page at an address, with its sections as HTML (built by
+   * sectionsHtml, so safe to insert), or null. Pass { draft } from previewOk to show a preview link's drafts.
+   */
+  async function findPage(pathname, { draft = false } = {}) {
+    const found = await lookup(String(pathname || '/'), draft);
+    if (!found) return null;
+    const { row, value } = found;
+    return {
+      id: row.id,
+      slug: row.slug,
+      title: value.title,
+      path: value.path,
+      description: value.description ?? '',
+      body: value.body ?? [],
+      html: sectionsHtml(value.body ?? []),
+      publishedAt: row.firstPublished ?? null,
+      modifiedAt: found.at ?? null,
+    };
+  }
+
   /** The response for a page address, or null when no published page has it (the site answers instead). */
   async function servePage(req, url) {
-    if (req.method !== 'GET' && req.method !== 'HEAD') return null;
-    const raw = url.pathname.length > 1 ? url.pathname.replace(/\/+$/, '') : url.pathname;
-    if (!PAGE_PATH.test(raw) || reserved(raw)) return null;
-    const { path } = splitLang(ctx.languages, raw); // /fr/about is the French version of /about
+    if (!serving || (req.method !== 'GET' && req.method !== 'HEAD')) return null;
     // A preview link shows draft pages too, as for other content.
-    const draft = await ctx.previewOk(url.searchParams.get('cms-preview'));
-    let found = (await livePages()).find((p) => p.path === path);
-    if (draft && !found) {
-      // The preview's maker's draft of a page that is not published.
-      const row = (await rows(0)).find((r) => draftsOf(r)[draft.by]?.value.path === path);
-      if (row) found = { row, value: draftsOf(row)[draft.by].value };
-    }
+    const found = await lookup(url.pathname, await ctx.previewOk(url.searchParams.get('cms-preview')));
     if (!found) return null;
     const html = pageHtml(
       await template({ ...found.value, slug: found.row.slug, id: found.row.id }),
@@ -136,5 +166,5 @@ export function setupPages(ctx) {
     });
   }
 
-  return { servePage, livePages };
+  return { servePage, livePages, findPage };
 }

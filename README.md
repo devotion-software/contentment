@@ -247,25 +247,40 @@ With a **database**, these run as SQL against two indexed tables (`contentment_i
 they run in memory, which suits smaller collections. The index rebuilds itself when fields change;
 `cms.reindex()` forces it.
 
-### Pages that editors create (Contentment does the routing)
+### Pages that editors create
 
-With `pages: true`, editors make whole new pages in the dashboard: **Pages → New page**, give it a title, an address
-such as `/visit/hours`, a description for search engines and the content (sections), then publish. Contentment
-answers at that address itself, so no route or file is needed. **Archive** takes a page off the site and keeps it
-(publish it again to bring it back); **Delete** removes it and its history. Pages have drafts, review, scheduling,
-history and preview links like any item, appear in the sitemap and, with `languages`, also answer under `/fr/...`.
+Built in, nothing to turn on: on the dashboard's **Pages** screen, editors press **New page**, give it a title, an
+address such as `/visit/hours`, a description for search engines and the content (sections), then publish.
+**Archive** takes a page off the site and keeps it (publish it again to bring it back); **Delete** removes it and its
+history. Pages have drafts, review, scheduling, history and preview links like any item, appear in the sitemap and,
+with `languages`, also answer under `/fr/...`. `pages: false` turns them off.
+
+**Plain sites (Contentment does the routing).** `cms.handle` / `toNode(cms)` answers at each published page's address,
+inside a template. Mount it before your own routes: it answers only for published page addresses (never `/cms/...`,
+nor anything with a dot such as `/style.css`) and passes everything else on. A page published at an address your site
+also uses (even `/`) is the one shown.
 
 ```js
 createCMS({ pages: { template: new URL('./page.html', import.meta.url) } });
 ```
 
-The template is your site's page with one element marked `data-cms-page`, where each page goes (as a heading and
-its content; put your own `data-cms-item="pages"` markup with `data-field`s inside it to lay pages out yourself). The
+The template is your site's page with one element marked `data-cms-page`, where each page goes (as a heading and its
+content; put your own `data-cms-item="site-pages"` markup with `data-field`s inside it to lay pages out yourself). The
 `<title>` and description are set for you. Without a template, a plain page is used. Add `/cms/sections.css` or your
-own styles for the blocks. Mount `toNode(cms)` / `cms.handle` before your own routes: it answers only for published
-page addresses (never `/cms/...`, nor anything with a dot such as `/style.css`) and passes everything else on.
-A page published at an address your site also uses (even `/`) is the one shown. Addresses are lower-case words and
-dashes in up to six folders, and two published pages cannot share one. This uses the collection name `pages`.
+own styles for the blocks.
+
+**Frameworks (your site does the routing).** With `pages: { serve: false }`, Contentment leaves the addresses alone
+and a catch-all route draws pages in your own layout with `cms.findPage(path, { draft })`, which gives the title,
+description and `html` (the sections, safe to insert). Your other routes always win over a catch-all. The SvelteKit
+example does this in `src/routes/[...path]`:
+
+```js
+const page = await cms.findPage(url.pathname, { draft: await cms.previewOk(url.searchParams.get('cms-preview')) });
+if (!page) error(404);
+```
+
+Addresses are lower-case words and dashes in up to six folders, and two published pages cannot share one. Pages use
+the collection name `site-pages`; a site with its own collection of that name goes without them unless it asks.
 
 ## Pictures, rich text, relations and repeatable blocks
 

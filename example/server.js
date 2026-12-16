@@ -12,7 +12,8 @@ const cms = createCMS({
   seo: { siteUrl: `http://localhost:${port}`, siteName: 'Example bakery', pages: ['/'], organization: { name: 'Example bakery' } },
   languages: ['en', 'fr'], // pages also work under /fr/ ; editors translate by editing the French page
   richText: { embeds: true }, // lets editors add YouTube and Vimeo videos
-  // Pages editors create in the dashboard (Pages, then New page); Contentment answers at each page's own address.
+  // Pages editors create in the dashboard (Pages, then New page) are built in. Contentment answers at each page's own
+  // address, inside this template (without one, a plain page).
   pages: { template: new URL('./page.html', import.meta.url) },
   collections: {
     authors: { label: 'Authors', fields: { name: { type: 'text', required: true }, bio: 'text' } },

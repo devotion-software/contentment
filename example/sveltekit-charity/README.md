@@ -31,6 +31,7 @@ This example uses Contentment from this repository (`"contentment": "file:../.."
 | `src/lib/server/cms.js` | The one Contentment instance, plus helpers for head tags and draft previews. |
 | `src/hooks.server.js` | Hands `/cms/*`, `/sitemap.xml` and `/robots.txt` to Contentment; redirects for old addresses. |
 | `src/routes/+layout.server.js` | Loads published page content for every page. |
+| `src/routes/[...path]/` | Pages editors create on the dashboard's Pages screen (New page), drawn in the site's layout with `cms.findPage()`. Other routes always come first. |
 | `src/lib/components/` | `Text`, `RichText`, `Picture` and `Link`: render a `data-cms` element with its published value. |
 | `src/app.html` | Adds `/cms/client.js`, which gives signed-in editors the edit bar. |
 

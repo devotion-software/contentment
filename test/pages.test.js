@@ -37,7 +37,7 @@ async function setup(pages = { template: TEMPLATE }) {
   return { cms, call, login, done: async () => (await cms.close(), rmSync(dir, { recursive: true })) };
 }
 
-const ITEMS = '/cms/api/collections/pages/items';
+const ITEMS = '/cms/api/collections/site-pages/items';
 const body = [{ type: 'text', html: '<p>We are <strong>volunteers</strong>.</p><script>alert(1)</script>' }];
 
 test('pages: create, publish, serve, archive and delete', async () => {
@@ -113,9 +113,46 @@ test('pages: default template, and the option is checked', async () => {
   const home = await call('/');
   assert.equal(home.status, 200);
   assert.match(home.text, /\/cms\/client\.js/);
-  assert.match(home.text, /data-cms-item="pages"/);
+  assert.match(home.text, /data-cms-item="site-pages"/);
   assert.equal(await call('/favicon.ico'), null);
   await done();
   assert.throws(() => createCMS({ pages: { template: '<main></main>' } }), /data-cms-page/);
-  assert.throws(() => createCMS({ pages: true, collections: { pages: { fields: { title: 'text' } } } }), /rename/);
+  assert.throws(() => createCMS({ pages: true, collections: { 'site-pages': { fields: { title: 'text' } } } }), /rename/);
+});
+
+test('pages are built in, and frameworks can draw them themselves', async () => {
+  // On without asking; a site's own collection of the same name keeps working (and goes without); false turns them off.
+  assert.doesNotThrow(() => createCMS({ collections: { 'site-pages': { fields: { title: 'text' } } } }));
+  assert.doesNotThrow(() => createCMS({ collections: { pages: { fields: { title: 'text' } } } }));
+
+  const { cms, call, login, done } = await setup({ serve: false });
+  const pub = await login('publisher');
+  const collections = (await call('/cms/api/collections', { as: pub })).data;
+  assert.ok(collections.find((c) => c.name === 'site-pages' && c.served));
+  const made = await call(ITEMS, { method: 'POST', as: pub, body: { value: { title: 'Visit us', path: '/visit', body } } });
+  await call(`${ITEMS}/${made.data.id}/publish`, { method: 'POST', as: pub, body: { rev: made.data.rev } });
+  assert.equal(await call('/visit'), null, 'serve: false leaves the address to the site');
+  const page = await cms.findPage('/visit/');
+  assert.deepEqual([page.title, page.path], ['Visit us', '/visit']);
+  assert.match(page.html, /<strong>volunteers<\/strong>/);
+  assert.doesNotMatch(page.html, /<script/);
+  assert.equal(await cms.findPage('/cms'), null);
+  assert.equal(await cms.findPage('/nowhere'), null);
+
+  // A preview link shows its maker's draft of the page.
+  const live = await call(`${ITEMS}/${made.data.id}`, { as: pub });
+  await call(`${ITEMS}/${made.data.id}`, {
+    method: 'PUT',
+    as: pub,
+    body: { value: { ...live.data.value, title: 'Visit us soon' }, rev: live.data.rev },
+  });
+  const token = (await call('/cms/api/previews', { method: 'POST', as: pub, body: { hours: 1 } })).data.token;
+  assert.equal((await cms.findPage('/visit', { draft: await cms.previewOk(token) })).title, 'Visit us soon');
+  assert.equal((await cms.findPage('/visit')).title, 'Visit us');
+  await done();
+
+  const off = await setup(false);
+  const admin = await off.login('publisher');
+  assert.ok(!(await off.call('/cms/api/collections', { as: admin })).data.some((c) => c.name === 'site-pages'));
+  await off.done();
 });

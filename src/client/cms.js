@@ -1658,9 +1658,14 @@
     for (const name of names)
       tools.append(
         ghost(
-          button(`Manage ${name}`, () => {
-            location.href = `${ADMIN}#${encodeURIComponent(name)}`;
-          }),
+          // Pages made in the dashboard live on its Pages screen.
+          name === 'site-pages'
+            ? button('Manage pages', () => {
+                location.href = `${ADMIN}#pages`;
+              })
+            : button(`Manage ${name}`, () => {
+                location.href = `${ADMIN}#${encodeURIComponent(name)}`;
+              }),
         ),
       );
     // On an item page, editors can open that very item in the dashboard.
@@ -1672,7 +1677,7 @@
         ...(n
           ? [
               ghost(
-                button('Edit this item', () => {
+                button(n.dataset.cmsItem === 'site-pages' ? 'Edit this page' : 'Edit this item', () => {
                   location.href = `${ADMIN}#${encodeURIComponent(n.dataset.cmsItem)}/${encodeURIComponent(n.dataset.cmsId)}`;
                 }),
               ),

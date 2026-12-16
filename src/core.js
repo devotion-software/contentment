@@ -63,13 +63,17 @@ export function createCMS({
   languages: languageOption,
   audit: auditOption,
   sso: ssoOption,
-  pages: pagesOption,
+  pages: pagesWanted,
 } = {}) {
   if (!Number.isInteger(trustProxy) || trustProxy < 0 || trustProxy > 10)
     throw new TypeError('trustProxy is the number of proxies in front of the site (0 to 10)');
   // Pages Contentment serves itself are items of a built-in collection.
-  if (pagesOption && collectionConfig && Object.hasOwn(collectionConfig, PAGES))
+  // Pages editors create in the dashboard are built in (pages: false turns them off). They are items of a built-in
+  // collection; a site that already has a collection of that name keeps it, and goes without, unless it asked for pages.
+  const nameTaken = !!collectionConfig && Object.hasOwn(collectionConfig, PAGES);
+  if (nameTaken && pagesWanted !== undefined && pagesWanted !== false)
     throw new TypeError(`The pages option uses the collection name "${PAGES}": rename your own collection`);
+  const pagesOption = pagesWanted === undefined ? !nameTaken : pagesWanted;
   const collections = defineCollections(pagesOption ? { ...collectionConfig, [PAGES]: PAGES_COLLECTION } : collectionConfig);
   const seo = defineSeo(seoConfig, collections);
   const ssoConfig = defineSso(ssoOption, { auth, origin, roles: ['editor', 'publisher', 'admin'] });
@@ -266,6 +270,7 @@ export function createCMS({
   return {
     handle,
     getContent: ctx.getContent,
+    findPage: ctx.findPage,
     find: ctx.find,
     findBySlug: ctx.findBySlug,
     reindex: ctx.reindexAll,

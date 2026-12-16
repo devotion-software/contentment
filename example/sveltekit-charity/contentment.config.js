@@ -12,6 +12,9 @@ export default {
     pages: ['/', '/about', '/adopt', '/appeals', '/news', '/events', '/get-involved'],
     organization: { name: 'Hollowmere Animal Rescue' },
   },
+  // Pages editors create on the Pages screen are on by default (pages: false turns them off). SvelteKit draws them in
+  // the site's own layout (src/routes/[...path]), so Contentment does not answer for their addresses itself.
+  pages: { serve: false },
   collections: {
     animals: {
       label: 'Animals for adoption',
