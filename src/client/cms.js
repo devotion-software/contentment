@@ -843,14 +843,42 @@
     }
 
     // Leaving the page with unsaved or still-saving text asks first.
+    const pendingEdits = () => {
+      if (unsaved.size || saving) return true;
+      if (!current?.isContentEditable) return false;
+      const stored = entries.get(storeKey(current.dataset.cms));
+      // Text never saved before is compared with what the page showed when editing started.
+      return stored ? JSON.stringify(read(current)) !== JSON.stringify(stored.value) : current.innerHTML !== before.get(current);
+    };
     addEventListener('beforeunload', (e) => {
-      const typing =
-        current?.isContentEditable && JSON.stringify(read(current)) !== JSON.stringify(entries.get(storeKey(current.dataset.cms))?.value);
-      if (unsaved.size || saving || typing) {
+      if (pendingEdits()) {
         e.preventDefault();
         e.returnValue = '';
       }
     });
+    // Sites that change pages without reloading (SvelteKit, Next, Astro view transitions) never fire
+    // beforeunload, so a link followed with unsaved text asks first here.
+    addEventListener(
+      'click',
+      (e) => {
+        const a = e.target.closest?.('a[href]');
+        if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        if ((a.target && a.target !== '_self') || a.hasAttribute('download') || a.closest('[data-cms]')) return;
+        const to = new URL(a.href, location.href);
+        if (to.origin === location.origin && to.pathname === location.pathname && to.search === location.search) return; // same page
+        if (!pendingEdits()) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        // Clicking away usually finishes the edit and saves it: wait for that, and ask only if something is still not saved.
+        (async () => {
+          await new Promise((r) => setTimeout(r, 0));
+          await queue.catch(() => {});
+          if (!pendingEdits() || (await confirmBox('You have changes that are not saved. Leave this page without saving them?', 'Leave')))
+            location.href = to.href;
+        })();
+      },
+      true,
+    );
 
     // Item pages take their SEO from the item, so page settings are offered elsewhere only.
     const pageSeo = document.querySelector('[data-cms-item]')
