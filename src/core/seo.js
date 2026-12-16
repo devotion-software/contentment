@@ -1,0 +1,306 @@
+// SEO and server rendering: page metadata, structured data, renderPage, the sitemap and redirects.
+import * as s from '../security.js';
+import {
+  splitLang,
+  prefixPath,
+  resolveLanguage,
+  seoKey,
+  pathOfKey,
+  parseUrl,
+  matchItem,
+  itemUrl,
+  excerpt,
+  absolute,
+  escapeHtml,
+  metaTags,
+  sitemapXml,
+} from '../seo.js';
+import { renderHtml, pageDefaults, contentKeys } from '../render.js';
+import { plainText } from '../collections.js';
+import { HttpError, liveOf, exists, srcsetFor, json, readJson, forTokens } from './shared.js';
+
+export function setupSeo(ctx) {
+  const { route, storage, records, collections, seo, languages, base, publicAge, imagesReady } = ctx;
+
+  const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v));
+  const publishedSeo = (content, key) => (key && Object.hasOwn(content, key) && content[key].type === 'seo' ? content[key].value : {});
+
+  const iso = (t) => (t ? new Date(t).toISOString() : undefined);
+
+  /** The language of an address, from a prefix such as /fr/ or else the page's own lang attribute. */
+  function languageOf(url, htmlLang) {
+    const raw = parseUrl(url);
+    const { lang, path } = splitLang(languages, raw.path);
+    const wanted =
+      lang ??
+      (languages?.all.includes(
+        String(htmlLang ?? '')
+          .toLowerCase()
+          .split('-')[0],
+      )
+        ? htmlLang.toLowerCase().split('-')[0]
+        : languages?.default);
+    return { lang: wanted ?? null, at: { path, query: raw.query } };
+  }
+
+  async function metadataFor(url, fallback, content, draft = false, htmlLang) {
+    const { lang, at } = languageOf(url, fallback.lang ?? htmlLang);
+    content = resolveLanguage(languages, content, lang);
+    const match = matchItem(collections, at);
+    const item =
+      match &&
+      (await ctx.findBySlug(
+        match.collection.name,
+        match.slug,
+        { expand: match.collection.seo.author && collectionAuthorExpand(match.collection) },
+        { draft },
+      ));
+    const site = publishedSeo(content, 'seo-default');
+    let own;
+    if (item) {
+      const { collection: c } = match;
+      const fieldOf = (type) => [...c.fields.values()].find((f) => f.type === type)?.name;
+      const summary = item[c.seo.description ?? fieldOf('rich')];
+      const isRich = c.fields.get(c.seo.description ?? fieldOf('rich'))?.type === 'rich';
+      own = clean({
+        title: item[c.seo.title ?? c.titleField],
+        description: excerpt(isRich ? plainText(summary ?? '') : summary),
+        image: item[c.seo.image ?? fieldOf('image')]?.src,
+      });
+    } else {
+      const page = publishedSeo(content, seoKey(at.path));
+      own = clean({ title: page.title, description: page.description, image: page.image?.src, noindex: page.noindex });
+    }
+    const meta = {
+      title: own.title || fallback.title || site.title || seo?.siteName || '',
+      description: own.description || fallback.description || site.description || seo?.description || '',
+      image: absolute(seo, own.image || fallback.image || site.image?.src || seo?.image),
+      noindex: !!(own.noindex || draft || (match && !item)),
+      siteName: seo?.siteName,
+      type: item ? 'article' : 'website',
+      status: match && !item ? 404 : 200,
+    };
+    if (seo && (!match || item)) {
+      const path = match ? itemUrl(match.collection, match.slug) : at.path;
+      meta.canonical = seo.siteUrl + prefixPath(languages, lang, path);
+      if (languages && !meta.noindex) {
+        meta.alternates = [
+          ...languages.all.map((l) => ({ lang: l, href: seo.siteUrl + prefixPath(languages, l, path) })),
+          { lang: 'x-default', href: seo.siteUrl + path },
+        ];
+      }
+      if (!meta.noindex) meta.jsonld = structuredData({ item, match, meta, at, lang });
+    }
+    return meta;
+  }
+
+  /** The related item to show an author's name from, when seo.author points at a relation. */
+  const collectionAuthorExpand = (c) => (c.fields.get(c.seo.author)?.type === 'relation' ? c.seo.author : undefined);
+
+  /** Schema.org data for search engines: the site on the home page, an article for item pages. */
+  function structuredData({ item, match, meta, at, lang }) {
+    const context = 'https://schema.org';
+    const org =
+      seo.organization &&
+      clean({
+        '@type': 'Organization',
+        name: seo.organization.name,
+        url: seo.siteUrl,
+        logo: absolute(seo, seo.organization.logo),
+        sameAs: seo.organization.sameAs?.length ? seo.organization.sameAs : undefined,
+      });
+    if (item) {
+      const { collection: c } = match;
+      const a = c.seo.author && item[c.seo.author];
+      const name =
+        typeof a === 'string'
+          ? a
+          : a && typeof a === 'object'
+            ? a[c.fields.get(c.seo.author)?.type === 'relation' ? collections.get(c.fields.get(c.seo.author).collection)?.titleField : '']
+            : undefined;
+      return [
+        clean({
+          '@context': context,
+          '@type': c.seo.schemaType ?? 'Article',
+          headline: meta.title,
+          description: meta.description,
+          image: meta.image,
+          url: meta.canonical,
+          mainEntityOfPage: meta.canonical,
+          inLanguage: lang ?? undefined,
+          datePublished: iso(item.publishedAt),
+          dateModified: iso(item.modifiedAt),
+          author: name ? { '@type': 'Person', name: String(name) } : undefined,
+          publisher: org && { ...org, '@context': undefined },
+        }),
+      ];
+    }
+    if (at.path !== '/') return [];
+    return [
+      clean({ '@context': context, '@type': 'WebSite', name: seo.siteName, url: seo.siteUrl, inLanguage: lang ?? undefined }),
+      ...(org ? [{ '@context': context, ...org }] : []),
+    ];
+  }
+
+  /** Metadata for an address, e.g. for a framework's own head component. */
+  const metadata = async (url, fallback = {}) => metadataFor(url, fallback, await ctx.getContent());
+  const scriptTag = (attribs, text) =>
+    `<script${Object.entries(attribs)
+      .map(([k, v]) => ` ${k}="${escapeHtml(v)}"`)
+      .join('')}>${text}</script>`;
+  /** The same as ready-to-insert, escaped HTML tags. */
+  async function headTags(url, fallback) {
+    return metaTags(await metadata(url, fallback))
+      .map(([name, attribs, text]) => {
+        const pairs = Object.entries(attribs)
+          .map(([k, v]) => ` ${k}="${escapeHtml(v)}"`)
+          .join('');
+        return name === 'title' ? `<title>${escapeHtml(text)}</title>` : name === 'script' ? scriptTag(attribs, text) : `<${name}${pairs}>`;
+      })
+      .join('\n');
+  }
+
+  /** Puts published content and metadata into a page's HTML before it is sent. */
+  const VALID_KEY = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
+  function pageKeys(html, lang, at) {
+    const keys = [...contentKeys(html).filter((k) => VALID_KEY.test(k)), 'seo-default', seoKey(at.path)].filter(Boolean);
+    const translated = languages && lang && lang !== languages.default ? keys.map((k) => `${k}@${lang}`) : [];
+    const all = [...keys, ...translated];
+    return all.length > 400 ? undefined : all; // a page with very many keys: one listing is cheaper
+  }
+
+  async function renderPage(html, { url = '/' } = {}) {
+    const draft = await ctx.previewOk(parseUrl(url).query.get('cms-preview'));
+    if (!draft) {
+      const moved = await redirectFor(url);
+      if (moved) return { html: '', status: moved.status, redirect: moved, preview: false };
+    }
+    const defaults = pageDefaults(html);
+    const { lang, at } = languageOf(url, defaults.lang);
+    // Read only what this page shows (and its SEO settings), not every entry on the site.
+    const everything = await ctx.getContent(pageKeys(html, lang, at), { draft });
+    const content = resolveLanguage(languages, everything, lang);
+    const meta = await metadataFor(url, defaults, everything, draft);
+    const out = await renderHtml(
+      html,
+      {
+        content,
+        locale: lang ?? seo?.locale ?? 'en-GB',
+        srcset: srcsetFor((await imagesReady)?.widths ?? []),
+        richPaths: (name) => ctx.richSets.get(name),
+        async listItems(node) {
+          const a = node.attribs;
+          if (!collections.has(a['data-cms-collection'])) return null;
+          const where = Object.fromEntries(new URLSearchParams(a['data-cms-where'] ?? ''));
+          const options = clean({ sort: a['data-cms-sort'], limit: a['data-cms-limit'], search: a['data-cms-search'] });
+          try {
+            return (
+              await ctx.search(ctx.collectionFor(a['data-cms-collection']), { ...options, expand: a['data-cms-expand'], where }, { draft })
+            ).items;
+          } catch (e) {
+            if (e instanceof HttpError) return null;
+            throw e;
+          }
+        },
+        async item(node) {
+          const name = node.attribs['data-cms-item'];
+          if (!collections.has(name)) return null;
+          const match = matchItem(collections, at);
+          const slug = node.attribs['data-cms-slug'] || (match?.collection.name === name ? match.slug : at.query.get('slug'));
+          return slug ? ctx.findBySlug(name, slug, { expand: node.attribs['data-cms-expand'] }, { draft }) : null;
+        },
+      },
+      draft ? { ...meta, referrer: 'no-referrer' } : meta,
+    ); // the preview secret is in the address: never send it on
+    return { html: out, status: meta.status, preview: draft };
+  }
+
+  async function sitemap() {
+    if (!seo) throw new Error('Set the seo.siteUrl option to build a sitemap');
+    const content = await ctx.getContent();
+    const pages = new Map(seo.pages.map((p) => [parseUrl(p).path, undefined]));
+    for (const key of Object.keys(content)) if (key.startsWith('seo:')) pages.set(pathOfKey(key), undefined);
+    const urls = [...pages.keys()]
+      .filter((p) => !publishedSeo(content, seoKey(p)).noindex && !matchItem(collections, parseUrl(p)))
+      .flatMap((p) => (languages?.all ?? [null]).map((l) => ({ loc: seo.siteUrl + prefixPath(languages, l, p) })));
+    for (const c of collections.values()) {
+      if (!c.seo) continue;
+      for (const row of (await records.list(`items/${c.name}/`, publicAge)).filter(exists)) {
+        const live = liveOf(row);
+        if (live)
+          for (const l of languages?.all ?? [null])
+            urls.push({ loc: seo.siteUrl + prefixPath(languages, l, itemUrl(c, row.slug)), lastmod: live.publishAt });
+      }
+    }
+    return sitemapXml(urls);
+  }
+
+  // ---- Redirects -----------------------------------------------------------------
+  const REDIRECT_FROM = /^\/[a-zA-Z0-9._~/-]*$/;
+  const redirectPath = (path) => `redirects/${s.sha256(path)}.json`;
+  const MAX_REDIRECTS = 2000;
+
+  /** { to, status } if this address has been moved, else null. */
+  async function redirectFor(url) {
+    const { path } = parseUrl(url);
+    if (path === '/' || path.startsWith(`${base}/`) || path === base) return null;
+    const row = await records.read(redirectPath(path), publicAge);
+    return exists(row) ? { to: row.to, status: row.status } : null;
+  }
+
+  const cleanRedirect = async ({ from, to, status = 301 }) => {
+    if (typeof from !== 'string' || typeof to !== 'string') throw new HttpError(400, 'Give an old and a new address');
+    const old = parseUrl(from).path;
+    if (!REDIRECT_FROM.test(from.split(/[?#]/)[0]) || old === '/' || old.length > 300)
+      throw new HttpError(400, 'The old address must be a path such as /old-page');
+    if (old === base || old.startsWith(`${base}/`)) throw new HttpError(400, `Addresses under ${base} cannot be redirected`);
+    if (![301, 302, 307, 308].includes(status)) throw new HttpError(400, 'Status must be 301, 302, 307 or 308');
+    let target;
+    if (to.startsWith('/') && !to.startsWith('//')) {
+      const u = parseUrl(to);
+      if (!REDIRECT_FROM.test(to.split(/[?#]/)[0]) || to.length > 600) throw new HttpError(400, 'The new address is not valid');
+      if (u.path === old) throw new HttpError(400, 'An address cannot redirect to itself');
+      target = to.split('#')[0];
+      // Follow the chain: it must end, and must not come back here.
+      let at = u.path;
+      for (let hop = 0; hop < 6; hop++) {
+        const next = await records.read(redirectPath(at));
+        if (!exists(next)) break;
+        if (!next.to.startsWith('/')) break;
+        at = parseUrl(next.to).path;
+        if (at === old) throw new HttpError(400, 'That would make a loop of redirects');
+        if (hop === 5) throw new HttpError(400, 'Too many redirects in a row');
+      }
+    } else {
+      try {
+        target = s.safeUrl(to);
+      } catch {
+        throw new HttpError(400, 'The new address must start with / or be an https address');
+      }
+      if (!/^https:/.test(target)) throw new HttpError(400, 'The new address must start with / or be an https address');
+    }
+    return { from: old, to: target, status };
+  };
+
+  route('GET', '/redirects', forTokens('publisher'), async () =>
+    json(
+      (await records.list('redirects/'))
+        .filter(exists)
+        .map((r) => ({ id: s.sha256(r.from), from: r.from, to: r.to, status: r.status, by: r.by, createdAt: r.createdAt }))
+        .sort((a, b) => a.from.localeCompare(b.from)),
+    ),
+  );
+  route('POST', '/redirects', forTokens('publisher'), async ({ req, user }) => {
+    const r = await cleanRedirect(await readJson(req));
+    if ((await storage.list('redirects/')).length >= MAX_REDIRECTS) throw new HttpError(400, `At most ${MAX_REDIRECTS} redirects`);
+    await records.update(redirectPath(r.from), () => ({ ...r, by: user.email, createdAt: Date.now() }));
+    return json({ id: s.sha256(r.from), ...r }, 201);
+  });
+  route('DELETE', '/redirects/([a-f0-9]{64})', forTokens('publisher'), async ({ params: [id] }) => {
+    if (!exists(await records.read(`redirects/${id}.json`))) throw new HttpError(404, 'No such redirect');
+    await records.remove(`redirects/${id}.json`);
+    return json({ ok: true });
+  });
+
+  return { renderPage, metadata, headTags, sitemap, redirectFor };
+}
