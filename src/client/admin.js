@@ -2654,6 +2654,222 @@
             toast('Resized.');
           }
         };
+        // Crop, turn and mirror: drawn here as the server will make it (turned, then mirrored, then cropped).
+        const cropRotate = async () => {
+          const pic = new Image();
+          pic.src = m.url;
+          await pic.decode();
+          const got = await modal(`Crop and rotate ${m.name}`, (done) => {
+            let rotate = 0;
+            let flip = false;
+            let ratio = 0; // 0: free
+            let W = 0;
+            let H = 0;
+            let box = { x: 0, y: 0, w: 0, h: 0 };
+            const canvas = el('canvas');
+            const crop = el('div', { className: 'crop', tabIndex: 0, ariaLabel: 'Crop area: drag to move, or use the arrow keys' });
+            const HANDLES = { nw: [0, 0], n: [50, 0], ne: [100, 0], e: [100, 50], se: [100, 100], s: [50, 100], sw: [0, 100], w: [0, 50] };
+            const handles = Object.entries(HANDLES).map(([name, [x, y]]) => {
+              const h = el('span', { className: 'h' });
+              h.dataset.h = name;
+              Object.assign(h.style, { left: `${x}%`, top: `${y}%`, cursor: `${name}-resize` });
+              return h;
+            });
+            crop.append(...handles);
+            const stage = el('div', { className: 'stage' }, canvas, crop);
+            const size = el('span', { className: 'size', ariaLive: 'polite' });
+            let k = 1; // screen pixels per picture pixel
+            const place = () => {
+              Object.assign(crop.style, {
+                left: `${box.x * k}px`,
+                top: `${box.y * k}px`,
+                width: `${box.w * k}px`,
+                height: `${box.h * k}px`,
+              });
+              size.textContent = `${Math.round(box.w)} × ${Math.round(box.h)} px`;
+              // With a fixed shape, only the corners change the size.
+              for (const h of handles) h.hidden = !!ratio && h.dataset.h.length === 1;
+            };
+            // The largest box of the chosen shape, in the middle.
+            const fill = () => {
+              let w = W;
+              let h = H;
+              if (ratio) {
+                if (W / H > ratio) w = H * ratio;
+                else h = W / ratio;
+              }
+              box = { x: (W - w) / 2, y: (H - h) / 2, w, h };
+            };
+            const draw = () => {
+              const side = rotate % 180 !== 0;
+              [W, H] = side ? [m.height, m.width] : [m.width, m.height];
+              const maxW = Math.min(760, innerWidth * 0.96 - 36);
+              const maxH = Math.max(200, Math.min(520, innerHeight * 0.94 - 210));
+              k = Math.min(maxW / W, maxH / H, 1);
+              const cw = Math.round(W * k);
+              const ch = Math.round(H * k);
+              Object.assign(stage.style, { width: `${cw}px`, height: `${ch}px` });
+              const dpr = devicePixelRatio || 1;
+              canvas.width = Math.round(cw * dpr);
+              canvas.height = Math.round(ch * dpr);
+              const c = canvas.getContext('2d');
+              c.setTransform(dpr, 0, 0, dpr, 0, 0);
+              c.translate(cw / 2, ch / 2);
+              if (flip) c.scale(-1, 1);
+              c.rotate((rotate * Math.PI) / 180);
+              c.drawImage(pic, (-m.width * k) / 2, (-m.height * k) / 2, m.width * k, m.height * k);
+              place();
+            };
+            const reset = () => {
+              draw();
+              fill();
+              place();
+            };
+            // Turning a mirrored picture turns the other way underneath, so it looks right on screen.
+            const turn = (deg) => {
+              rotate = (rotate + (flip ? -deg : deg) + 360) % 360;
+              draw();
+              fill();
+              place();
+            };
+            const MIN = 8;
+            const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+            let drag = null;
+            crop.addEventListener('pointerdown', (e) => {
+              e.preventDefault();
+              crop.focus();
+              crop.setPointerCapture(e.pointerId);
+              drag = { h: e.target.dataset.h ?? 'move', x: e.clientX, y: e.clientY, start: { ...box } };
+            });
+            crop.addEventListener('pointermove', (e) => {
+              if (!drag) return;
+              const dx = (e.clientX - drag.x) / k;
+              const dy = (e.clientY - drag.y) / k;
+              const s = drag.start;
+              if (drag.h === 'move') {
+                box = { ...s, x: clamp(s.x + dx, 0, W - s.w), y: clamp(s.y + dy, 0, H - s.h) };
+              } else if (ratio && drag.h.length === 2) {
+                // A corner with a fixed shape: the opposite corner stays put.
+                const ax = drag.h.includes('w') ? s.x + s.w : s.x;
+                const ay = drag.h.includes('n') ? s.y + s.h : s.y;
+                const px = clamp((drag.h.includes('w') ? s.x : s.x + s.w) + dx, 0, W);
+                const py = clamp((drag.h.includes('n') ? s.y : s.y + s.h) + dy, 0, H);
+                let w = Math.max(Math.abs(px - ax), MIN);
+                let h = Math.max(Math.abs(py - ay), MIN);
+                if (w / h > ratio) w = h * ratio;
+                else h = w / ratio;
+                w = Math.min(w, drag.h.includes('w') ? ax : W - ax);
+                h = Math.min(h, drag.h.includes('n') ? ay : H - ay);
+                if (w / h > ratio) w = h * ratio;
+                else h = w / ratio;
+                box = { x: drag.h.includes('w') ? ax - w : ax, y: drag.h.includes('n') ? ay - h : ay, w, h };
+              } else {
+                let { x, y, w, h } = s;
+                if (drag.h.includes('w')) {
+                  x = clamp(s.x + dx, 0, s.x + s.w - MIN);
+                  w = s.x + s.w - x;
+                }
+                if (drag.h.includes('e')) w = clamp(s.w + dx, MIN, W - s.x);
+                if (drag.h.includes('n')) {
+                  y = clamp(s.y + dy, 0, s.y + s.h - MIN);
+                  h = s.y + s.h - y;
+                }
+                if (drag.h.includes('s')) h = clamp(s.h + dy, MIN, H - s.y);
+                box = { x, y, w, h };
+              }
+              place();
+            });
+            const stop = () => (drag = null);
+            crop.addEventListener('pointerup', stop);
+            crop.addEventListener('pointercancel', stop);
+            crop.addEventListener('keydown', (e) => {
+              const step = e.shiftKey ? 10 : 1;
+              const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+              if (!d) return;
+              e.preventDefault();
+              box = { ...box, x: clamp(box.x + d[0], 0, W - box.w), y: clamp(box.y + d[1], 0, H - box.h) };
+              place();
+            });
+            const shape = el(
+              'select',
+              { ariaLabel: 'Shape' },
+              ...[
+                ['0', 'Free shape'],
+                ['orig', 'Original shape'],
+                ['1', 'Square'],
+                ['1.3333', '4:3'],
+                ['1.5', '3:2'],
+                ['1.7778', '16:9'],
+                ['0.8', '4:5 (tall)'],
+              ].map(([value, textContent]) => el('option', { value, textContent })),
+            );
+            shape.onchange = () => {
+              ratio = shape.value === 'orig' ? W / H : Number(shape.value);
+              fill();
+              place();
+            };
+            const result = (copy) => {
+              const r = { x: Math.round(box.x), y: Math.round(box.y) };
+              const crop = {
+                left: r.x,
+                top: r.y,
+                width: Math.min(Math.round(box.w), W - r.x),
+                height: Math.min(Math.round(box.h), H - r.y),
+              };
+              const whole = crop.width === W && crop.height === H;
+              if (!rotate && !flip && whole) return toast('Nothing to change yet: crop, turn or mirror the picture first.');
+              done({ rotate, flip, crop: whole ? null : crop, copy });
+            };
+            reset();
+            return [
+              el(
+                'div',
+                { className: 'cropper' },
+                el(
+                  'div',
+                  { className: 'tools' },
+                  button('↺ Turn left', () => turn(270)),
+                  button('↻ Turn right', () => turn(90)),
+                  button('⇋ Mirror', () => {
+                    flip = !flip;
+                    box.x = W - box.x - box.w;
+                    draw();
+                  }),
+                  shape,
+                  button('Reset', () => {
+                    rotate = 0;
+                    flip = false;
+                    shape.value = '0';
+                    ratio = 0;
+                    draw();
+                    reset();
+                  }),
+                  size,
+                ),
+                stage,
+              ),
+              el(
+                'div',
+                { className: 'row' },
+                button('Cancel', () => done(null)),
+                canPublish ? button('Replace this file', () => result(false)) : null,
+                button('Save as a copy', () => result(true), 'primary'),
+              ),
+            ];
+          });
+          if (!got) return;
+          const row = await api(`/media/${m.id}/edit`, { method: 'POST', body: got });
+          if (got.copy) {
+            ui.open = row.id;
+            await redraw();
+            toast('Copy made.');
+          } else {
+            replaceIn(m, row);
+            drawGrid();
+            drawDetail();
+            toast('Saved.');
+          }
+        };
         detail.replaceChildren(
           isVideo(m)
             ? el('video', { className: 'media-video', src: m.url, controls: true, preload: 'metadata', ariaLabel: m.name })
@@ -2697,6 +2913,7 @@
             el('a', { className: 'button', href: m.url, target: '_blank', rel: 'noopener', textContent: 'Open ↗' }),
             canPublish ? button('Replace…', guard(replaceFrom)) : null,
             replace,
+            isPic(m) && m.mime !== 'image/gif' ? button('Crop and rotate…', guard(cropRotate)) : null,
             isPic(m) && m.width > 16 && m.mime !== 'image/gif' ? button('Resize…', guard(resize)) : null,
             button(
               'Duplicate',

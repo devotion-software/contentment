@@ -285,6 +285,40 @@ export function setupMedia(ctx) {
     return json(mediaRow(await overwrite(m, { body: buffer, size })));
   });
 
+  // Crop, turn and mirror a picture: in place (publisher), or as a new copy. Turning happens first; the crop is
+  // measured on the turned picture, as the dashboard shows it.
+  route('POST', '/media/([\\w-]+)/edit', forTokens('editor'), async ({ req, user, params: [id] }) => {
+    const b = await readJson(req);
+    const m = await found(id);
+    const images = await imagesReady;
+    if (!images) throw new HttpError(400, 'Cropping needs the "sharp" package on the server');
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(m.mime))
+      throw new HttpError(400, 'Only PNG, JPEG and WebP pictures can be cropped or turned');
+    const rotate = b.rotate ?? 0;
+    if (![0, 90, 180, 270].includes(rotate)) throw new HttpError(400, 'Turn by 0, 90, 180 or 270 degrees');
+    const flip = !!b.flip;
+    const [w, h] = rotate % 180 ? [m.height, m.width] : [m.width, m.height];
+    let crop = null;
+    if (b.crop != null) {
+      const c = b.crop;
+      const n = ['left', 'top', 'width', 'height'].map((k) => c?.[k]);
+      if (!n.every(Number.isInteger) || n[0] < 0 || n[1] < 0 || n[2] < 8 || n[3] < 8 || n[0] + n[2] > w || n[1] + n[3] > h)
+        throw new HttpError(400, `The crop must be at least 8 × 8 pixels and inside the ${w} × ${h} picture`);
+      // The whole picture is no crop at all.
+      if (n[2] < w || n[3] < h) crop = { left: n[0], top: n[1], width: n[2], height: n[3] };
+    }
+    if (!rotate && !flip && !crop) throw new HttpError(400, 'Nothing to change: crop, turn or mirror the picture first');
+    if (!b.copy && user.role === 'editor') throw new HttpError(403, 'Only publishers can change a file in place; make a copy instead');
+    const object = await storage.get(`media/${m.file}`);
+    if (!object) throw new HttpError(404, 'No such file');
+    const { buffer, ...size } = await images.edit(object.body, { rotate, flip, crop }, extOf(m));
+    if (b.copy) {
+      const copy = await addFile({ body: buffer, kind: { ext: extOf(m), mime: m.mime }, size }, { name: `${m.name} (edited)`, alt: m.alt });
+      return json(mediaRow(copy), 201);
+    }
+    return json(mediaRow(await overwrite(m, { body: buffer, size })));
+  });
+
   route('POST', '/media/([\\w-]+)/duplicate', forTokens('editor'), async ({ params: [id] }) => {
     const m = await found(id);
     const object = await storage.get(`media/${m.file}`);

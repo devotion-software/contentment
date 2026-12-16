@@ -683,7 +683,8 @@ by type and sort it; tick several files to copy their addresses, duplicate or de
 - give it a readable **address** such as `/cms/media/animals/biscuit.jpg`. Earlier addresses keep working, so pages
   that already use the file never break;
 - **replace** it with a new upload of the same type: every page using it shows the new file;
-- **resize** a picture (with `sharp` installed), as a copy or in place;
+- **crop, turn and mirror** a picture (free shape, original, square, 4:3, 3:2, 16:9 or 4:5), and **resize** it (both with
+  `sharp` installed), as a copy or in place;
 - duplicate or delete it.
 
 **From a web address** downloads a file on the server and checks it like any upload. Only public internet addresses
@@ -691,15 +692,16 @@ on the standard ports are fetched: the server refuses its own and private networ
 redirect), and the size limit applies.
 
 The API: `PATCH /api/media/<id>` (`name`, `alt`, `path`), `PUT /api/media/<id>/file` (the new file as the body),
-`POST /api/media/<id>/resize` (`width`, `copy`), `POST /api/media/<id>/duplicate` and `POST /api/media/from-url`
+`POST /api/media/<id>/resize` (`width`, `copy`), `POST /api/media/<id>/edit` (`rotate`: 0, 90, 180 or 270 clockwise,
+`flip`: mirror left to right, `crop`: `{ left, top, width, height }` measured on the turned picture, `copy`), `POST /api/media/<id>/duplicate` and `POST /api/media/from-url`
 (`url`, `name`).
 
 ## Roles
 
 | Role | Can |
 |---|---|
-| editor | edit drafts, upload media (also from a web address), rename, describe, give addresses to, duplicate and resize copies of media, restore old versions |
-| publisher | also publish, schedule, replace, resize in place and delete media |
+| editor | edit drafts, upload media (also from a web address), rename, describe, give addresses to, duplicate, crop and resize copies of media, restore old versions |
+| publisher | also publish, schedule, replace, crop or resize in place and delete media |
 | admin | also manage users (built-in logins only) |
 
 ## Bigger sites and several servers
@@ -757,7 +759,7 @@ penetration test. Have one done before storing anything sensitive or exposing th
 
 **Not built:**
 - No free-form page builder: a page's layout is its own HTML. Areas marked `sections` let editors add and reorder text, pictures, columns, buttons, quotes and dividers; collection items are edited in the dashboard.
-- Pictures: no focal points or cropping. Resizing needs `sharp` (a native module). Relations cannot filter lists by several values.
+- Pictures: no focal points. Cropping and resizing need `sharp` (a native module). Relations cannot filter lists by several values.
 - Collections and fields are defined in code; there is no screen or MCP tool to change them.
 - Searching the dashboard (not the public site on a database) reads every item of a collection. Public search on a database uses SQL.
 - Limits cover page keys and collections, not individual pages or items, and not uploads. Reviews have one requester and any publisher approves.

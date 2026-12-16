@@ -127,6 +127,56 @@ test('duplicating, replacing and resizing', async (t) => {
   assert.equal((await call('/api/media', { as: ed })).data.length, 3);
 });
 
+test('cropping, turning and mirroring pictures', async (t) => {
+  const { call, login, done } = await setup();
+  t.after(done);
+  const ed = await login('editor');
+  const pub = await login('publisher');
+  // 40 × 20: the left half red, the right half blue.
+  const half = (color) => ({ input: { create: { width: 20, height: 20, channels: 3, background: color } } });
+  const raw = await sharp({ create: { width: 40, height: 20, channels: 3, background: '#000' } })
+    .composite([
+      { ...half('#ff0000'), left: 0, top: 0 },
+      { ...half('#0000ff'), left: 20, top: 0 },
+    ])
+    .png()
+    .toBuffer();
+  const { id } = (await call('/api/media?name=two.png', { method: 'POST', as: ed, raw })).data;
+  const pixel = async (row, x, y) => {
+    const buf = (await call(row.url.replace('/cms', ''))).data;
+    const { data, info } = await sharp(buf).raw().toBuffer({ resolveWithObject: true });
+    const i = (y * info.width + x) * info.channels;
+    return [data[i], data[i + 1], data[i + 2]];
+  };
+  const edit = (body, as = ed) => call(`/api/media/${id}/edit`, { method: 'POST', as, body: { copy: true, ...body } });
+
+  // Turned a quarter clockwise: 20 wide, 40 tall, red (the old left) now on top.
+  const turned = await edit({ rotate: 90 });
+  assert.equal(turned.status, 201);
+  assert.deepEqual([turned.data.width, turned.data.height], [20, 40]);
+  assert.equal(turned.data.name, 'two.png (edited)');
+  assert.deepEqual(await pixel(turned.data, 10, 5), [255, 0, 0]);
+  // The crop is measured on the turned picture: its bottom half is the blue one.
+  const cropped = await edit({ rotate: 90, crop: { left: 0, top: 20, width: 20, height: 20 } });
+  assert.deepEqual([cropped.data.width, cropped.data.height], [20, 20]);
+  assert.deepEqual(await pixel(cropped.data, 10, 10), [0, 0, 255]);
+  // Mirrored: blue on the left.
+  const mirrored = await edit({ flip: true });
+  assert.deepEqual(await pixel(mirrored.data, 5, 10), [0, 0, 255]);
+
+  // Refused: crops outside the turned picture, odd angles, no change, and editors changing the file itself.
+  assert.equal((await edit({ crop: { left: 0, top: 0, width: 40, height: 40 } })).status, 400);
+  assert.equal((await edit({ rotate: 90, crop: { left: 0, top: 0, width: 40, height: 20 } })).status, 400);
+  assert.equal((await edit({ crop: { left: 1.5, top: 0, width: 10, height: 10 } })).status, 400);
+  assert.equal((await edit({ rotate: 45 })).status, 400);
+  assert.equal((await edit({ crop: { left: 0, top: 0, width: 40, height: 20 } })).status, 400);
+  assert.equal((await edit({ rotate: 180, copy: false })).status, 403);
+  const inPlace = await edit({ rotate: 270, copy: false }, pub);
+  assert.equal(inPlace.status, 200);
+  assert.deepEqual([inPlace.data.width, inPlace.data.height], [20, 40]);
+  assert.deepEqual(await pixel(inPlace.data, 10, 35), [255, 0, 0]);
+});
+
 test('uploading from a web address refuses private addresses', async (t) => {
   const { call, login, done } = await setup();
   t.after(done);

@@ -220,6 +220,16 @@
     button.state:hover:not(:disabled) { background: rgba(23, 32, 42, .07); text-decoration: underline; text-underline-offset: 3px; }
     button.state:disabled { cursor: default; background: transparent; color: #343a46; }
     dialog:has(.change) { width: min(760px, 94vw); }
+    dialog:has(.cropper) { width: min(800px, 96vw); max-height: 94vh; }
+    .cropper .tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 10px; }
+    .cropper .tools select { width: auto; }
+    .cropper .tools .size { margin-left: auto; color: #5b6573; font-size: 13px; font-variant-numeric: tabular-nums; }
+    .cropper .stage { position: relative; margin: 0 auto 12px; touch-action: none; user-select: none; overflow: hidden; background: repeating-conic-gradient(#eef0f3 0 25%, #fff 0 50%) 0 0 / 16px 16px; }
+    .cropper canvas { display: block; width: 100%; height: 100%; }
+    .cropper .crop { position: absolute; box-sizing: border-box; cursor: move; outline: 1px solid #fff; box-shadow: 0 0 0 9999px rgba(15, 20, 28, .55); background: linear-gradient(to right, transparent calc(33.33% - .5px), rgba(255, 255, 255, .5) 0 calc(33.33% + .5px), transparent 0 calc(66.67% - .5px), rgba(255, 255, 255, .5) 0 calc(66.67% + .5px), transparent 0), linear-gradient(to bottom, transparent calc(33.33% - .5px), rgba(255, 255, 255, .5) 0 calc(33.33% + .5px), transparent 0 calc(66.67% - .5px), rgba(255, 255, 255, .5) 0 calc(66.67% + .5px), transparent 0); }
+    .cropper .crop:focus-visible { outline: 3px solid #2f6fed; }
+    .cropper .h { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; box-sizing: border-box; background: #fff; border: 1px solid rgba(0, 0, 0, .45); border-radius: 3px; }
+    .cropper .h[hidden] { display: none; }
     .change { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: start; padding: 12px 0; border-top: 1px solid #e4e7ec; }
     .change .pick { margin: 2px 0 0; }
     .change .pick input { width: auto; margin: 0; }
