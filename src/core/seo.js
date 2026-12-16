@@ -220,8 +220,9 @@ export function setupSeo(ctx) {
     const content = await ctx.getContent();
     const pages = new Map(seo.pages.map((p) => [parseUrl(p).path, undefined]));
     for (const key of Object.keys(content)) if (key.startsWith('seo:')) pages.set(pathOfKey(key), undefined);
+    const hidden = await ctx.hiddenPaths();
     const urls = [...pages.keys()]
-      .filter((p) => !publishedSeo(content, seoKey(p)).noindex && !matchItem(collections, parseUrl(p)))
+      .filter((p) => !hidden.has(p) && !publishedSeo(content, seoKey(p)).noindex && !matchItem(collections, parseUrl(p)))
       .flatMap((p) => (languages?.all ?? [null]).map((l) => ({ loc: seo.siteUrl + prefixPath(languages, l, p) })));
     for (const c of collections.values()) {
       if (!c.seo) continue;

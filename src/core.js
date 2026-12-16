@@ -21,6 +21,7 @@ import { setupMedia } from './core/media.js';
 import { setupBundle } from './core/bundle.js';
 import { setupHosted } from './core/hosted.js';
 import { setupPages, PAGES } from './core/pages.js';
+import { setupHidden } from './core/hidden.js';
 
 // A plain path (not a URL object), so bundlers such as Next.js can still find the browser files.
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -141,7 +142,18 @@ export function createCMS({
     auditOption,
     pagesOption,
   };
-  for (const setup of [setupBundle, setupSessions, setupSeo, setupDocuments, setupUsers, setupItems, setupMedia, setupHosted, setupPages])
+  for (const setup of [
+    setupBundle,
+    setupSessions,
+    setupSeo,
+    setupDocuments,
+    setupUsers,
+    setupItems,
+    setupMedia,
+    setupHosted,
+    setupHidden,
+    setupPages,
+  ])
     Object.assign(ctx, setup(ctx));
   ctx.handle = handle;
 
@@ -236,8 +248,13 @@ export function createCMS({
     if (discovery) return discovery;
     const wantsAdmin = req.method === 'GET' && url.pathname === adminUrl;
     if (!wantsSitemap && !wantsAdmin && !url.pathname.startsWith(base + '/')) {
-      // Any other address may be one of the pages Contentment serves (the pages option); otherwise the site answers.
+      // Any other address may be one of the site's pages hidden from the dashboard, or one Contentment serves itself
+      // (the pages option); otherwise the site answers.
       try {
+        const hidden = await ctx.hiddenResponse(req, url, async () =>
+          auth ? await ctx.externalSession(req, context) : await ctx.session(req, ip),
+        );
+        if (hidden) return hidden;
         return await ctx.servePage(req, url);
       } catch (e) {
         console.error('[contentment] could not show a page:', e);
@@ -271,6 +288,7 @@ export function createCMS({
     handle,
     getContent: ctx.getContent,
     findPage: ctx.findPage,
+    isHidden: ctx.isHidden,
     find: ctx.find,
     findBySlug: ctx.findBySlug,
     reindex: ctx.reindexAll,

@@ -156,3 +156,43 @@ test('pages are built in, and frameworks can draw them themselves', async () => 
   assert.ok(!(await off.call('/cms/api/collections', { as: admin })).data.some((c) => c.name === 'site-pages'));
   await off.done();
 });
+
+test('hidden pages: publishers hide the site’s own pages from visitors, editors still see them', async () => {
+  const { cms, call, login, done } = await setup(false);
+  const pub = await login('publisher');
+  const ed = await login('editor');
+  const seo = { method: 'PUT', as: pub, body: { type: 'text', value: 'About' } };
+  await call('/cms/api/entries/about.title', seo);
+  await call('/cms/api/entries/about.title/publish', { method: 'POST', as: pub, body: {} });
+
+  assert.equal(await call('/about'), null, 'not hidden: the site answers');
+  assert.equal((await call('/cms/api/hidden', { method: 'POST', as: ed, body: { path: '/about' } })).status, 403, 'editors cannot hide');
+  for (const path of ['/', '/cms/api/me', 'about', '/cms']) {
+    const r = await call('/cms/api/hidden', { method: 'POST', as: pub, body: { path } });
+    assert.equal(r.status, 400, `${path} cannot be hidden`);
+  }
+  const hid = await call('/cms/api/hidden', { method: 'POST', as: pub, body: { path: '/about/' } });
+  assert.equal(hid.status, 201);
+  assert.equal(hid.data.path, '/about');
+
+  const visitor = await call('/about');
+  assert.equal(visitor.status, 404, 'visitors get not found');
+  assert.match(visitor.text, /Page not found/);
+  assert.equal(visitor.headers.get('cache-control'), 'no-store');
+  assert.equal((await call('/about?x=1')).status, 404, 'with a query string too');
+  assert.equal(await call('/about', { as: ed }), null, 'signed-in editors still reach the page');
+  assert.equal(await call('/about/team'), null, 'pages below it are not hidden');
+  assert.equal(await cms.isHidden('/about'), true);
+  assert.doesNotMatch((await call('/sitemap.xml')).text, /site\.test\/about</, 'left out of the sitemap');
+
+  const list = await call('/cms/api/hidden', { as: ed });
+  assert.deepEqual(
+    list.data.map((h) => h.path),
+    ['/about'],
+  );
+  assert.equal((await call(`/cms/api/hidden/${list.data[0].id}`, { method: 'DELETE', as: ed })).status, 403);
+  assert.equal((await call(`/cms/api/hidden/${list.data[0].id}`, { method: 'DELETE', as: pub })).status, 200);
+  assert.equal(await call('/about'), null, 'shown again');
+  assert.equal(await cms.isHidden('/about'), false);
+  await done();
+});

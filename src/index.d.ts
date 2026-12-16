@@ -388,6 +388,11 @@ export interface CMS {
     publishedAt: number | null;
     modifiedAt: number | null;
   } | null>;
+  /**
+   * Whether publishers hid this address from the dashboard's Pages screen. `handle` already answers "not found" for
+   * hidden pages (except to signed-in editors); use this only where your routes run before it.
+   */
+  isHidden(path: string): Promise<boolean>;
   /** Published items of a collection. */
   find<T = Item>(collection: string, options?: FindOptions, mode?: { draft?: false | { by: string } }): Promise<FindResult<T>>;
   findBySlug<T = Item>(

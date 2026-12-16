@@ -60,6 +60,8 @@ Declared in code, never at runtime. Field types: `text rich image link number bo
 Pages editors create, archive and delete on the dashboard's Pages screen are built in (`pages: false` turns them off).
 Contentment serves them itself (`pages: { template }`, an HTML page with a `data-cms-page` element; mount `toNode(cms)` before
 your routes). Frameworks set `pages: { serve: false }` and add a catch-all route that renders `cms.findPage(path, { draft })`.
+Publishers can also hide the site's own pages (Pages → Hide from visitors): `cms.handle` answers 404 there to visitors, so it must
+run before your routes. Do not hide or show pages unless asked.
 Reserved field names: `id slug createdAt publishedAt`. Names: collection `[a-z][a-z0-9_-]*`, field `[a-z]\w*`.
 Changing fields later is safe: the index rebuilds itself. Removing a field does not delete stored data.
 Query on the server with `await cms.find(name, { where, search, sort, limit, offset })` and `cms.findBySlug(name, slug)`.

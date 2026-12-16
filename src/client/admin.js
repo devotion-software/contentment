@@ -368,6 +368,8 @@
   // ---- Signed in ------------------------------------------------------------------------------------
   const role = me.user.role;
   const canPublish = role !== 'editor';
+  // Hiding a whole page reaches beyond any one person's limits, so people limited to some content cannot.
+  const canHide = canPublish && (role === 'admin' || !me.user.scope);
   const view = el('div');
 
   function editValue(entry) {
@@ -433,6 +435,8 @@
     } catch {
       /* no sitemap: links will do */
     }
+    // Hidden pages are left out of the sitemap, but are still the site's pages.
+    for (const h of await api('/hidden').catch(() => [])) queue.push(h.path);
     const pages = new Map();
     const read = async (path) => {
       const page = { path, title: '', parts: [], links: [], status: 0 };
@@ -528,6 +532,8 @@
     const made = madeIn ? await allItems(madeIn) : [];
     site.made = new Map(made.filter((i) => i.status !== 'unpublished').map((i) => [valueOf(i).path, i]));
     site.madeIn = madeIn;
+    const hidden = new Map((await api('/hidden').catch(() => [])).map((h) => [h.path, h]));
+    for (const p of site.pages) p.hidden = hidden.get(p.path) ?? null;
     for (const p of site.pages) p.made = site.made.get(p.path) ?? null;
     if (!site.byPath.has(pagesUi.selected)) pagesUi.selected = site.pages[0]?.path ?? '/';
 
@@ -639,6 +645,57 @@
       ].filter(Boolean);
     };
     return build();
+  }
+
+  /**
+   * The site's own pages (its code or files) cannot be deleted here, but publishers can hide them: visitors then get
+   * "page not found" there, while signed-in editors still see the page.
+   */
+  function hideControls(p) {
+    const note = (text) => el('p', { className: 'muted small', textContent: text });
+    if (p.hidden)
+      return el(
+        'div',
+        {},
+        note('Hidden: visitors get “page not found” here and it is left out of the sitemap. You still see it because you are signed in.'),
+        canHide
+          ? el(
+              'div',
+              { className: 'actions' },
+              button(
+                'Show again',
+                guard(async () => {
+                  await api('/hidden/' + p.hidden.id, { method: 'DELETE' });
+                  toast('Visitors can see this page again.');
+                  await redrawPages();
+                }),
+              ),
+            )
+          : null,
+      );
+    if (!canHide || p.path === '/' || p.path.includes('?')) return null;
+    return el(
+      'div',
+      {},
+      el(
+        'div',
+        { className: 'actions' },
+        button(
+          'Hide from visitors',
+          guard(async () => {
+            const ok = await confirmBox(
+              `Hide ${p.path} from visitors? They get “page not found” there until you show it again. The page itself is not changed, and links to it from other pages stay.`,
+              'Hide',
+            );
+            if (!ok) return;
+            await api('/hidden', { method: 'POST', body: { path: p.path } });
+            toast('Hidden from visitors.');
+            await redrawPages();
+          }),
+        ),
+      ),
+      note('This page is part of your site’s code, so it cannot be deleted here, but you can hide it.'),
+    );
   }
 
   /** Draws the Pages screen again after a page was archived or deleted. */
@@ -767,6 +824,7 @@
     return true;
   }
   const pageBadges = (p) => [
+    p.hidden ? badge('Hidden from visitors', 'warn') : null,
     p.made ? badge('Made in the dashboard', 'info') : null,
     p.waiting ? badge(`${p.waiting} not published`, 'warn') : null,
     p.orphan ? badge('Nothing links here', 'muted') : null,
@@ -1231,12 +1289,7 @@
               'danger',
             ),
           )
-        : site.madeIn
-          ? el('p', {
-              className: 'muted small',
-              textContent: 'This page is part of your site’s code, so it cannot be archived or deleted here. Pages made with New page can.',
-            })
-          : null,
+        : hideControls(p),
       p.waiting
         ? el('p', {
             className: 'note warn',

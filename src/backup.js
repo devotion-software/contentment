@@ -59,6 +59,7 @@ export async function* exportLines({ storage, collections, users, version, sha25
     yield* dump(await keysOf('tokens/'));
   }
   yield* dump(await keysOf('redirects/'));
+  yield* dump(await keysOf('hidden/'));
   yield* dump(await keysOf('entries/'));
   for (const [, row] of seen.slice()) if (row.key) yield* historyOf(row.key)();
   for (const name of collections) {
@@ -187,6 +188,13 @@ export function checkLine(o, deps, state) {
           key === `redirects/${deps.sha256(row.from)}.json`,
         'bad redirect',
       );
+      break;
+    case 'hidden':
+      need(
+        typeof row.path === 'string' && /^\/[a-zA-Z0-9._~/-]{1,300}$/.test(row.path) && key === `hidden/${deps.sha256(row.path)}.json`,
+        'bad hidden page',
+      );
+      out = { path: row.path, by: typeof row.by === 'string' ? row.by : undefined, at: Number.isFinite(row.at) ? row.at : undefined };
       break;
     case 'meta':
       need(

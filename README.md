@@ -282,6 +282,13 @@ if (!page) error(404);
 Addresses are lower-case words and dashes in up to six folders, and two published pages cannot share one. Pages use
 the collection name `site-pages`; a site with its own collection of that name goes without them unless it asks.
 
+**Hiding the site's own pages.** Pages that are part of your site's code cannot be deleted from the dashboard, but a
+publisher can choose one on the Pages screen and press **Hide from visitors** (and **Show again** later). `cms.handle`
+then answers "page not found" at that address (and its translations) to everyone but signed-in editors, and the
+sitemap leaves it out. The page itself and links to it are not changed. This needs `cms.handle` / `toNode(cms)` to run
+before your own routes, as in the examples; where it cannot, check `await cms.isHidden(path)` yourself. The home page
+and the CMS's own addresses cannot be hidden, and people limited to some content cannot hide pages.
+
 ## Pictures, rich text, relations and repeatable blocks
 
 **Pictures.** Install `sharp` (`npm install sharp`) and uploads are decoded (broken or huge files are refused),
