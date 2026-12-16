@@ -3016,6 +3016,7 @@
         ['Uploads allowed', `${code.uploadTypes.join(', ')}, up to ${Math.round(code.maxUploadBytes / 1048576)} MB`],
         ['Sign-in', code.signIn === 'site' ? 'Through the website’s own accounts' : 'Contentment accounts'],
         ['Single sign-on', code.singleSignOn ?? 'Off'],
+        code.passwordRules ? ['New passwords need', code.passwordRules] : null,
         ['Password reset by email', yes(code.passwordResetEmail)],
         ['AI apps (hosted MCP)', yes(code.hostedMcp)],
         ['Webhooks', String(code.webhooks)],
@@ -3033,7 +3034,7 @@
         el(
           'dl',
           { className: 'facts code-facts' },
-          ...facts.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { textContent: v })]),
+          ...facts.filter(Boolean).flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { textContent: v })]),
         ),
       );
       const updated = saved.updatedAt
