@@ -165,6 +165,12 @@ edited. Desktop is what every size shows; a change made with Tablet or Phone cho
 their own version for the chosen size are outlined in purple; publishers remove one with **Use the desktop version**.
 Each section block also has **Show on** ticks: Phone, Tablet, Desktop.
 
+Choosing Tablet or Phone shows the page in a frame of that width (390 and 820 pixels to start), so the site's own
+layout for that size applies, and you edit in it. Drag the handles beside it, or type a width, to try other widths:
+the width stays within the size's range (phones 320 to 639 pixels, tablets 640 to 1023, following `breakpoints`).
+Desktop (or Escape) closes the frame. A page whose own headers refuse to be framed (`X-Frame-Options`,
+`frame-ancestors`) cannot be shown this way: narrow the browser window instead, as the editor follows its width.
+
 - `renderPage` draws every version and the rules that show the right one, so it works without JavaScript and search
   engines see the desktop text: text and labels get one `span.cms-size` each, pictures a `<picture>` with a `<source>`
   per size, and blocks the classes `cms-show cms-on-phone`… The page script then shows one at a time and switches when

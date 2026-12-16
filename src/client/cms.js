@@ -182,6 +182,18 @@
     .sec-cols { display: grid; gap: 8px; }
     .sec-code { width: 100%; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; tab-size: 2; }
     .sec-img { max-height: 90px; max-width: 160px; border-radius: 6px; object-fit: cover; }
+    .device { position: fixed; inset: 0; z-index: 2147483001; display: flex; flex-direction: column; background: #e7eaef; font: 13px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif; color: #343a46; }
+    .device-top { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: center; padding: 8px 12px; background: #fff; border-bottom: 1px solid rgba(23, 32, 42, .12); }
+    .device-top label { display: inline-flex; align-items: center; gap: 6px; }
+    .device-top input { width: 5.5em; margin: 0; padding: 4px 6px; }
+    .device-top .muted { color: #5d6573; }
+    .device-stage { flex: 1; min-height: 0; overflow: auto; display: flex; justify-content: center; padding: 16px 32px; }
+    .device-box { position: relative; flex: none; height: 100%; border-radius: 12px; background: #fff; box-shadow: 0 8px 30px rgba(16, 24, 40, .25); }
+    .device-box iframe { display: block; width: 100%; height: 100%; border: 0; border-radius: 12px; background: #fff; }
+    .device-handle { position: absolute; top: 50%; right: -20px; width: 10px; height: 72px; margin-top: -36px; border-radius: 6px; background: #9aa3ae; cursor: ew-resize; touch-action: none; }
+    .device-handle.left { left: -20px; right: auto; }
+    .device-handle:hover, .device-handle:focus-visible, .device-handle.dragging { background: #2456d6; outline: none; }
+    .device-note { margin: auto; max-width: 28em; padding: 24px; text-align: center; }
     .sec-add { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
     dl.answers { display: grid; grid-template-columns: minmax(120px, 34%) minmax(0, 1fr); gap: 8px 16px; margin: 0 0 12px; }
     dl.answers dt { font-weight: 600; color: #5d6573; }
@@ -217,11 +229,11 @@
     @keyframes busy-slide { from { left: -35%; } to { left: 100%; } }
     @keyframes spin { to { transform: rotate(360deg); } }
     @media (prefers-reduced-motion: reduce) { .busy-line::after { animation: none; left: 0; width: 100%; opacity: .6; } .spin { animation-duration: 2s; } }
-    .bar .modes { display: inline-flex; padding: 2px; border-radius: 10px; background: rgba(23, 32, 42, .07); }
-    .bar .modes button { border: 0; background: transparent; padding: 5px 12px; border-radius: 8px; color: #343a46; font-weight: 600; }
-    .bar .modes button[aria-pressed='true'] { background: #fff; color: #2456d6; box-shadow: 0 1px 3px rgba(16, 24, 40, .18); }
-    .bar .modes button:hover:not([aria-pressed='true']) { background: rgba(23, 32, 42, .06); }
-    .bar .modes[hidden] { display: none; }
+    :is(.bar, .device) .modes { display: inline-flex; padding: 2px; border-radius: 10px; background: rgba(23, 32, 42, .07); }
+    :is(.bar, .device) .modes button { border: 0; background: transparent; padding: 5px 12px; border-radius: 8px; color: #343a46; font-weight: 600; }
+    :is(.bar, .device) .modes button[aria-pressed='true'] { background: #fff; color: #2456d6; box-shadow: 0 1px 3px rgba(16, 24, 40, .18); }
+    :is(.bar, .device) .modes button:hover:not([aria-pressed='true']) { background: rgba(23, 32, 42, .06); }
+    :is(.bar, .device) .modes[hidden] { display: none; }
     .sec-show { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #5d6573; }
     .sec-show label { display: inline-flex; align-items: center; gap: 3px; }
     button.state { border: 0; background: transparent; border-radius: 9px; padding: 5px 9px 5px 8px; font: inherit; font-size: 13px; cursor: pointer; }
@@ -1375,6 +1387,15 @@
     });
 
   // ---- Editor ----------------------------------------------------------------
+  // A phone or tablet preview: this page in a frame of that width, opened by the editing bar of this same site.
+  const framed = (() => {
+    try {
+      return window.parent !== window && window.name.startsWith('contentment-frame') && window.parent.location.origin === location.origin;
+    } catch {
+      return false; // a frame on another site: never the editor's preview
+    }
+  })();
+
   async function startEditor(me) {
     const user = me.user;
     const ADMIN = me.admin || `${BASE}/admin`; // the dashboard's address (adminPath)
@@ -1984,12 +2005,10 @@
         label,
         guard(async () => {
           if (current) await finish(current);
-          chooseSize(size);
-          say(
-            size === 'desktop'
-              ? 'Editing what every size shows, unless a size has its own version'
-              : `Editing the ${label.toLowerCase()} version: what you change shows on ${label.toLowerCase()}s only. Make the window narrower to see the ${label.toLowerCase()} layout.`,
-          );
+          if (size === 'desktop') {
+            chooseSize('desktop');
+            say('Editing what every size shows, unless a size has its own version');
+          } else await openDevice(size);
         }),
         'seg',
       );
@@ -2004,6 +2023,166 @@
       paintAll();
       syncField();
     }
+
+    // Tablet and Phone show the page in a frame of that width, so the site's own layout for that size applies. Its width
+    // can be dragged, or typed, within the size's range; the editor runs inside the frame.
+    const RANGES = { phone: [320, BREAKPOINTS.phone - 1], tablet: [BREAKPOINTS.phone, BREAKPOINTS.tablet - 1] };
+    const widths = { phone: 390, tablet: 820 }; // what each size starts at (kept while the page is open)
+    let device = null; // { size, box, overlay, frame, input, handles }
+    const clampTo = (size, w) => Math.round(Math.min(RANGES[size][1], Math.max(RANGES[size][0], w)));
+    function setWidth(w) {
+      if (!device) return;
+      const width = (widths[device.size] = clampTo(device.size, w));
+      device.box.style.width = `${width}px`;
+      device.input.value = String(width);
+      for (const h of device.handles) h.setAttribute('aria-valuenow', String(width));
+    }
+    async function openDevice(size) {
+      const label = SIZE_NAMES[size];
+      if (device) {
+        // Already showing one: only the width changes (the page in the frame follows it).
+        device.size = size;
+        device.input.min = String(RANGES[size][0]);
+        device.input.max = String(RANGES[size][1]);
+        device.range.textContent = `${label}s: ${RANGES[size][0]} to ${RANGES[size][1]} px`;
+        for (const h of device.handles) {
+          h.setAttribute('aria-valuemin', String(RANGES[size][0]));
+          h.setAttribute('aria-valuemax', String(RANGES[size][1]));
+        }
+        markDevice(size);
+        setWidth(widths[size]);
+        return;
+      }
+      const buttons = Object.entries(SIZE_NAMES).map(([s, l]) => {
+        const b = button(
+          l,
+          guard(() => (s === 'desktop' ? closeDevice() : openDevice(s))),
+          'seg',
+        );
+        b.dataset.size = s;
+        return b;
+      });
+      const input = el('input', { type: 'number', step: 1, ariaLabel: 'Width in pixels' });
+      input.onchange = () => setWidth(Number(input.value) || widths[device.size]);
+      const range = el('span', { className: 'muted' });
+      const frame = el('iframe', {
+        name: `contentment-frame:${size}`,
+        src: location.href.split('#')[0],
+        title: `${label} preview of this page`,
+      });
+      const handle = (side) => {
+        const h = el('div', {
+          className: `device-handle ${side}`,
+          tabIndex: 0,
+          role: 'slider',
+          ariaLabel: 'Width',
+          title: 'Drag to change the width',
+        });
+        h.setAttribute('aria-orientation', 'horizontal');
+        let start = null;
+        h.addEventListener('pointerdown', (e) => {
+          h.setPointerCapture(e.pointerId);
+          h.classList.add('dragging');
+          frame.style.pointerEvents = 'none';
+          start = { x: e.clientX, w: widths[device.size] };
+        });
+        h.addEventListener('pointermove', (e) => {
+          // The page stays centred, so each side moves by half the change.
+          if (start) setWidth(start.w + (e.clientX - start.x) * 2 * (side === 'left' ? -1 : 1));
+        });
+        const stop = () => {
+          start = null;
+          h.classList.remove('dragging');
+          frame.style.pointerEvents = '';
+        };
+        h.addEventListener('pointerup', stop);
+        h.addEventListener('pointercancel', stop);
+        h.addEventListener('keydown', (e) => {
+          const step = e.shiftKey ? 10 : 1;
+          const by = { ArrowRight: step, ArrowUp: step, ArrowLeft: -step, ArrowDown: -step }[e.key];
+          if (e.key === 'Home' || e.key === 'End') setWidth(RANGES[device.size][e.key === 'Home' ? 0 : 1]);
+          else if (by) setWidth(widths[device.size] + by);
+          else return;
+          e.preventDefault();
+        });
+        return h;
+      };
+      const handles = [handle('left'), handle('right')];
+      const box = el('div', { className: 'device-box' }, handles[0], frame, handles[1]);
+      const stage = el('div', { className: 'device-stage' }, box);
+      const overlay = el(
+        'div',
+        { className: 'device', role: 'dialog', ariaLabel: 'Screen size preview' },
+        el(
+          'div',
+          { className: 'device-top' },
+          el('span', { className: 'modes', role: 'group', ariaLabel: 'Screen size' }, ...buttons),
+          el('label', {}, 'Width', input, 'px'),
+          range,
+          el('span', { className: 'muted', textContent: 'Drag the handles to try other widths. You edit this size’s version here.' }),
+        ),
+        stage,
+      );
+      // A page that refuses to be shown in a frame (its own X-Frame-Options or frame-ancestors) cannot be previewed this way.
+      frame.addEventListener('load', () => {
+        let ok;
+        try {
+          ok = frame.contentWindow.location.href !== 'about:blank';
+        } catch {
+          ok = false;
+        }
+        if (!ok)
+          stage.replaceChildren(
+            el('p', {
+              className: 'device-note',
+              textContent:
+                'This page cannot be shown in a frame (the site’s own security headers refuse it). Make the browser window narrower instead: the editor follows its width.',
+            }),
+          );
+      });
+      device = { size, box, overlay, frame, input, range, handles, buttons };
+      overlay.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') guard(closeDevice)();
+      });
+      bar.hidden = true;
+      document.documentElement.style.setProperty('overflow', 'hidden');
+      root().append(overlay);
+      await openDevice(size); // sets the range, width and buttons
+      buttons.find((b) => b.dataset.size === size)?.focus();
+    }
+    function markDevice(size) {
+      for (const b of [...(device?.buttons ?? []), ...sizeButtons]) b.setAttribute('aria-pressed', String(b.dataset.size === size));
+    }
+    /** Back to the page itself: the frame finishes its edit first, then this page shows what was saved there. */
+    async function closeDevice() {
+      if (!device) return;
+      const child = device.frame.contentWindow;
+      const answer = await new Promise((resolve) => {
+        const timer = setTimeout(() => resolve({ pending: false }), 4000);
+        const listen = (e) => {
+          if (e.source !== child || e.origin !== location.origin || e.data?.contentment !== 'finished') return;
+          clearTimeout(timer);
+          removeEventListener('message', listen);
+          resolve(e.data);
+        };
+        addEventListener('message', listen);
+        try {
+          child.postMessage({ contentment: 'finish' }, location.origin);
+        } catch {
+          clearTimeout(timer);
+          resolve({ pending: false });
+        }
+      });
+      if (answer.pending && !(await confirmBox('Some changes in the preview are not saved. Leave it without saving them?', 'Leave')))
+        return;
+      device.overlay.remove();
+      device = null;
+      bar.hidden = false;
+      document.documentElement.style.removeProperty('overflow');
+      await reload();
+      chooseSize('desktop');
+      say('Back to desktop: what every size shows, unless a size has its own version');
+    }
     async function setEditing(on) {
       if (on === editing) return;
       if (!on) {
@@ -2015,8 +2194,9 @@
       viewMode.setAttribute('aria-pressed', String(!on));
       editMode.setAttribute('aria-pressed', String(on));
       document.documentElement.classList.toggle('contentment-editing', editing);
-      sizes.hidden = !on;
-      chooseSize(on ? windowSize() : null);
+      sizes.hidden = !on || framed;
+      // In a preview frame the size is the frame's own, and follows its width.
+      chooseSize(on && !framed ? windowSize() : null);
       placeItemButtons();
       focusable(editing);
       syncField();
@@ -2275,28 +2455,16 @@
           )
         : null,
     );
-    bar.append(
-      state,
-      sep(),
-      modes,
-      sizes,
-      fieldTools,
-      rich,
-      sep(),
-      group('publish', mainButton),
-      tools,
-      sep(),
-      group(
-        'leave',
-        ghost(
-          button('Dashboard', () => {
-            location.href = ADMIN;
-          }),
-        ),
-        signOut,
+    const leave = group(
+      'leave',
+      ghost(
+        button('Dashboard', () => {
+          location.href = ADMIN;
+        }),
       ),
-      msg,
+      signOut,
     );
+    bar.append(state, sep(), modes, sizes, fieldTools, rich, sep(), group('publish', mainButton), tools, sep(), leave, msg);
     syncField();
     const names = new Set(
       [...document.querySelectorAll('[data-cms-collection], [data-cms-item]')].map((n) => n.dataset.cmsCollection || n.dataset.cmsItem),
@@ -2378,6 +2546,26 @@
     new MutationObserver(placeSoon).observe(document.body, { childList: true, subtree: true });
     bar.onmousedown = (e) => e.preventDefault();
     root().append(bar);
+    if (framed) {
+      // The bar outside asks for the edit under way to be finished before it closes this preview.
+      addEventListener('message', async (e) => {
+        if (e.source !== window.parent || e.origin !== location.origin || e.data?.contentment !== 'finish') return;
+        if (current?.isContentEditable) await finish(current);
+        for (const n of itemFields()) if (n.isContentEditable) await finishItemField(n);
+        await queue.catch(() => {});
+        e.source.postMessage({ contentment: 'finished', pending: pendingEdits() }, location.origin);
+      });
+      leave.hidden = true;
+      await setEditing(true);
+      // The size follows the frame's width (Tablet and Phone outside change it).
+      const sayWhich = () => {
+        const size = windowSize();
+        say(size === 'desktop' ? 'Editing what every size shows' : `Editing the ${size} version: what you change shows on ${size}s only`);
+        syncField();
+      };
+      sayWhich();
+      for (const q of Object.values(sizeQueries)) q.addEventListener('change', sayWhich);
+    }
     // The dashboard's Pages screen links here with #cms-edit to start editing straight away.
     if (location.hash === '#cms-edit') {
       window.history.replaceState(window.history.state, '', location.pathname + location.search);
