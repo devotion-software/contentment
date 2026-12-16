@@ -21,6 +21,12 @@ export function setupBundle(ctx) {
     entryPath,
     // Every stored value goes through the same cleaning as the API: rich text sanitised, links and pictures checked.
     cleanEntry: (row) => cleanVersions(row, (v) => s.cleanValue(row.type, v, richOpts)),
+    // Settings are checked as if an admin had saved them (only the known fields are kept).
+    cleanSettings: (row) => ({
+      ...ctx.cleanSettings(row, {}),
+      ...(Number.isFinite(row.updatedAt) && { updatedAt: row.updatedAt }),
+      ...(typeof row.by === 'string' && { by: row.by.slice(0, 254) }),
+    }),
     cleanItem: (name, row) => cleanVersions(row, (v) => cleanItem(ctx.collectionFor(name), v, richOpts)),
   });
   const cleanVersions = (row, clean) => ({
@@ -83,6 +89,7 @@ export function setupBundle(ctx) {
     for (const [name, row] of items)
       await storage.put(`slugs/${name}/${s.sha256(row.slug)}.json`, JSON.stringify({ id: row.id }), { type: 'application/json' });
     await ctx.reindexAll();
+    ctx.forgetSettings();
     await ctx.audit('system', undefined, 'IMPORT', [`${state.count} records`]);
     return { records: state.count };
   }

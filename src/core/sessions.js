@@ -20,7 +20,6 @@ export function setupSessions(ctx) {
     origin,
     base,
     adminUrl,
-    branding,
     secureCookies,
     sso,
     ssoConfig,
@@ -223,7 +222,7 @@ export function setupSessions(ctx) {
     });
   }
 
-  route('GET', '/me', null, ({ user }) =>
+  route('GET', '/me', null, async ({ user }) =>
     json({
       user: user && { id: user.id, email: user.email, role: user.role, scope: user.role === 'admin' ? undefined : user.scope },
       csrf: user?.csrf,
@@ -232,7 +231,7 @@ export function setupSessions(ctx) {
       accent: user?.accent, // the person's own dashboard colour, over the site's
       sso: ssoConfig && { label: ssoConfig.label },
       admin: adminUrl,
-      brand: branding, // name, logo, colour and message for the sign-in screen and dashboard
+      brand: await ctx.brand(), // name, logo, colour and message for the sign-in screen and dashboard (Settings over code)
       embeds: !!richText?.embeds,
       direct: !!storage.presign,
       canReset: !!mail,

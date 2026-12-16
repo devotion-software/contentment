@@ -385,7 +385,26 @@ site defaults. Item pages take title, description and image from the item's fiel
 
 Served at `/sitemap.xml` (with `toNode` or `cms.handle`; route that address to it). It lists
 `seo.pages`, pages with published SEO settings and published items, leaving out hidden pages.
-Add `Sitemap: https://example.com/sitemap.xml` to your `robots.txt`.
+Add `Sitemap: https://example.com/sitemap.xml` to your `robots.txt`, or let the Settings screen write robots.txt for you.
+
+### Site settings (admins)
+
+The dashboard's **Settings** screen (`/cms/admin/settings`, admins only) changes, over what your code sets:
+
+- **Site name** and **sign-in message**: the dashboard, the sign-in screen, `og:site_name`, and titles of pages
+  Contentment makes. They replace `branding.name` / `seo.siteName` and `branding.message`.
+- **Dashboard colour** and **logo**, replacing `branding.color` and `branding.logo`.
+- **Favicon**, a picture from the media library: pages that go through `renderPage`, `headTags` or `metadata()`
+  get `<link rel="icon">` (replacing their own), and `/favicon.ico` sends browsers to it.
+- **robots.txt**, served at `/robots.txt` with a `Sitemap:` line added when `seo.siteUrl` is set.
+- **Ask search engines not to list the site**, for a site that is not ready: every page is marked `noindex` and
+  robots.txt disallows everything.
+
+Nothing changes until something is saved: without settings, your own robots.txt and favicon answer as before. They
+need `cms.handle` / `toNode(cms)` to run before your routes and static files (a framework's own `static/robots.txt`
+wins). Changes apply at once on this server and within a few seconds on others; browsers may keep the old robots.txt or
+favicon for up to 5 minutes. Security, storage and sign-in are never on this screen: it shows what the code sets,
+read-only, so they stay reviewed in code. Settings are kept in `settings/site.json`, included in backups.
 
 ## Search engines: structured data, several languages, redirects
 
@@ -641,6 +660,7 @@ Paths are file names, bucket keys or values of the `k` column.
 | `users/`, `sessions/` | one file per account and per login |
 | `media/`, `meta/` | each upload and its details |
 | `items/<collection>/`, `slugs/`, `schema/` | collection items, their addresses, index version |
+| `settings/` | what admins set on the Settings screen |
 | `admins.json`, `csrf.key` | list of active admins; secret for host logins |
 
 Item and account file names are hashes. `getContent(['home.title'])` reads only those items.

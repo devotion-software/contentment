@@ -125,6 +125,7 @@ export function metaTags(m) {
     meta('name', 'description', m.description),
     meta('name', 'robots', m.noindex && 'noindex'),
     m.canonical && ['link', { rel: 'canonical', href: m.canonical }],
+    m.icon && ['link', { rel: 'icon', href: m.icon }],
     meta('property', 'og:title', m.title),
     meta('property', 'og:description', m.description),
     meta('property', 'og:type', m.type),

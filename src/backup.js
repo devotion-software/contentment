@@ -60,6 +60,7 @@ export async function* exportLines({ storage, collections, users, version, sha25
   }
   yield* dump(await keysOf('redirects/'));
   yield* dump(await keysOf('hidden/'));
+  yield* dump(await keysOf('settings/'));
   yield* dump(await keysOf('entries/'));
   for (const [, row] of seen.slice()) if (row.key) yield* historyOf(row.key)();
   for (const name of collections) {
@@ -195,6 +196,10 @@ export function checkLine(o, deps, state) {
         'bad hidden page',
       );
       out = { path: row.path, by: typeof row.by === 'string' ? row.by : undefined, at: Number.isFinite(row.at) ? row.at : undefined };
+      break;
+    case 'settings':
+      need(key === 'settings/site.json', 'bad settings');
+      out = cleaned(() => deps.cleanSettings(row));
       break;
     case 'meta':
       need(

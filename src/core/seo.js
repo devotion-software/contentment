@@ -56,6 +56,8 @@ export function setupSeo(ctx) {
         { draft },
       ));
     const site = publishedSeo(content, 'seo-default');
+    const settings = await ctx.siteSettings();
+    const siteName = settings.name;
     let own;
     if (item) {
       const { collection: c } = match;
@@ -72,11 +74,13 @@ export function setupSeo(ctx) {
       own = clean({ title: page.title, description: page.description, image: page.image?.src, noindex: page.noindex });
     }
     const meta = {
-      title: own.title || fallback.title || site.title || seo?.siteName || '',
+      title: own.title || fallback.title || site.title || siteName || '',
       description: own.description || fallback.description || site.description || seo?.description || '',
       image: absolute(seo, own.image || fallback.image || site.image?.src || seo?.image),
-      noindex: !!(own.noindex || draft || (match && !item)),
-      siteName: seo?.siteName,
+      // "Hide from search engines" on the Settings screen marks every page noindex.
+      noindex: !!(own.noindex || draft || (match && !item) || settings.searchEngines === 'block'),
+      siteName,
+      icon: settings.favicon,
       type: item ? 'article' : 'website',
       status: match && !item ? 404 : 200,
     };
@@ -137,7 +141,7 @@ export function setupSeo(ctx) {
     }
     if (at.path !== '/') return [];
     return [
-      clean({ '@context': context, '@type': 'WebSite', name: seo.siteName, url: seo.siteUrl, inLanguage: lang ?? undefined }),
+      clean({ '@context': context, '@type': 'WebSite', name: meta.siteName, url: seo.siteUrl, inLanguage: lang ?? undefined }),
       ...(org ? [{ '@context': context, ...org }] : []),
     ];
   }

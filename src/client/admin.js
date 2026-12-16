@@ -57,6 +57,7 @@
     activity: 'M3 12h4l3-8 4 16 3-8h4',
     backup: 'M12 3v12M7 10l5 5 5-5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2',
     account: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21c0-4 4-6 8-6s8 2 8 6',
+    settings: 'M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4',
     more: 'M5 12h.01M12 12h.01M19 12h.01',
     check: 'M5 12l5 5L20 7',
     tree: 'M4 5h6M9 12h6M9 19h6M4 5v14M4 12h5M4 19h5',
@@ -240,10 +241,10 @@
     root.setProperty('--accent-soft', `color-mix(in srgb, ${color} 10%, white)`);
   };
   applyAccent(ownAccent() || brand.color);
-  const logo = () =>
+  const logo = (title = siteName) =>
     brand.logo
-      ? el('img', { className: 'logo picture', src: brand.logo, alt: siteName })
-      : el('div', { className: 'logo', textContent: siteName.trim().charAt(0).toUpperCase() || 'C', ariaHidden: 'true' });
+      ? el('img', { className: 'logo picture', src: brand.logo, alt: title })
+      : el('div', { className: 'logo', textContent: title.trim().charAt(0).toUpperCase() || 'C', ariaHidden: 'true' });
   const gate = (title, intro, ...kids) => {
     app.className = 'gate';
     app.replaceChildren(
@@ -2829,6 +2830,202 @@
       ];
     },
 
+    async Settings() {
+      const { settings: saved, code } = await api('/settings');
+      const name = input({ value: saved.name ?? '', maxLength: 80, placeholder: code.branding.name || code.siteName || location.host });
+      const message = el('textarea', {
+        value: saved.message ?? '',
+        rows: 2,
+        maxLength: 300,
+        placeholder: code.branding.message || 'Edit your site’s content.',
+      });
+      // Colour: empty means the code's colour, or the default.
+      let color = saved.color ?? '';
+      const colorPick = input({ type: 'color', value: color || code.branding.color || '#2456d6', ariaLabel: 'Dashboard colour' });
+      const colorNote = el('span', { className: 'hint' });
+      const drawColor = () => {
+        colorNote.textContent = color
+          ? color
+          : code.branding.color
+            ? `Using the colour set in code (${code.branding.color})`
+            : 'Using the default colour';
+        colorReset.hidden = !color;
+      };
+      colorPick.oninput = () => {
+        color = colorPick.value;
+        drawColor();
+      };
+      const colorReset = button('Use the default', () => {
+        color = '';
+        colorPick.value = code.branding.color || '#2456d6';
+        drawColor();
+      });
+      // Pictures from the media library: the logo (any picture address) and the favicon (library only).
+      const picture = (label, start, fallback, hint) => {
+        let value = start ?? '';
+        const box = el('div', { className: 'settings-pic' });
+        const draw = () => {
+          const shown = value || fallback;
+          box.replaceChildren(
+            shown ? el('img', { src: shown, alt: '' }) : el('span', { className: 'muted', textContent: 'None' }),
+            el(
+              'div',
+              { className: 'row' },
+              button(
+                value ? 'Change…' : 'Choose…',
+                guard(async () => {
+                  const picked = await pickImage({ src: value, alt: '' });
+                  if (picked?.src) ((value = picked.src.trim()), draw());
+                }),
+              ),
+              value ? button('Remove', () => ((value = ''), draw())) : null,
+            ),
+            hint ? el('span', { className: 'hint', textContent: !value && fallback ? `${hint} Now: the one set in code.` : hint }) : null,
+          );
+        };
+        draw();
+        return { el: el('div', { className: 'field' }, el('span', { className: 'label', textContent: label }), box), get: () => value };
+      };
+      const logoPick = picture(
+        'Logo',
+        saved.logo,
+        code.branding.logo,
+        'Shown on the sign-in screen and in the sidebar. A square picture works best.',
+      );
+      const faviconPick = picture(
+        'Favicon',
+        saved.favicon,
+        null,
+        'The small picture in browser tabs and bookmarks. Choose a square PNG from the media library, 512 × 512 or larger.',
+      );
+      // Search engines and robots.txt.
+      const engines = el(
+        'select',
+        { ariaLabel: 'Search engines' },
+        el('option', { value: 'allow', textContent: 'Allow search engines to list the site' }),
+        el('option', { value: 'block', textContent: 'Ask search engines not to list the site' }),
+      );
+      engines.value = saved.searchEngines === 'block' ? 'block' : 'allow';
+      const robots = el('textarea', {
+        value: saved.robots ?? '',
+        rows: 6,
+        maxLength: 5000,
+        spellcheck: false,
+        className: 'mono',
+        placeholder: 'User-agent: *\nDisallow: /private/',
+      });
+      const robotsNote = el('p', { className: 'hint' });
+      const drawEngines = () => {
+        const block = engines.value === 'block';
+        robots.disabled = block;
+        robotsNote.textContent = block
+          ? 'Every page is marked “noindex” and robots.txt asks all search engines to stay away. Use this for a site that is not ready yet. It is a request: it does not keep people out.'
+          : `Leave it empty to use the site’s own robots.txt${code.siteUrl ? '' : ' (if it has one)'}.${code.siteUrl ? ' A line pointing to your sitemap is added for you.' : ''}`;
+      };
+      engines.onchange = drawEngines;
+      drawColor();
+      drawEngines();
+
+      const values = () => ({
+        name: name.value.trim(),
+        message: message.value.trim(),
+        color,
+        logo: logoPick.get(),
+        favicon: faviconPick.get(),
+        searchEngines: engines.value,
+        robots: robots.value,
+      });
+      const first = JSON.stringify(values());
+      unsavedChanges = () => JSON.stringify(values()) !== first;
+      const save = el('button', { className: 'primary', textContent: 'Save settings' });
+      const form = el(
+        'form',
+        { className: 'settings' },
+        el(
+          'section',
+          { className: 'card' },
+          el('h3', { textContent: 'Your site' }),
+          field('Site name', name),
+          el('p', {
+            className: 'hint',
+            textContent: 'Shown in the dashboard, on the sign-in screen, and after page titles where the site adds it.',
+          }),
+          field('Sign-in message', message),
+        ),
+        el(
+          'section',
+          { className: 'card' },
+          el('h3', { textContent: 'Look' }),
+          el(
+            'div',
+            { className: 'field' },
+            el('span', { className: 'label', textContent: 'Dashboard colour' }),
+            el('div', { className: 'row' }, colorPick, colorNote, colorReset),
+            el('span', { className: 'hint', textContent: 'People can still pick their own colour under Account.' }),
+          ),
+          logoPick.el,
+          faviconPick.el,
+        ),
+        el(
+          'section',
+          { className: 'card' },
+          el('h3', { textContent: 'Search engines' }),
+          field('Listing', engines),
+          field('robots.txt', robots),
+          robotsNote,
+          el('a', { href: '/robots.txt', target: '_blank', rel: 'noopener', textContent: 'See the current robots.txt ↗' }),
+        ),
+        el('div', { className: 'row' }, save),
+      );
+      form.onsubmit = guard(async () => {
+        const { inEffect } = await api('/settings', { method: 'PUT', body: values() });
+        unsavedChanges = () => false;
+        // The new name, colour and logo show at once.
+        Object.assign(brand, { name: inEffect.name, logo: inEffect.logo, color: inEffect.color, message: inEffect.message });
+        applyAccent(ownAccent() || brand.color);
+        const sideBrand = document.querySelector('.side .brand');
+        sideBrand?.querySelector('strong')?.replaceChildren(inEffect.name || location.host);
+        sideBrand?.firstElementChild?.replaceWith(logo(inEffect.name || location.host));
+        await open('Settings');
+        toast('Settings saved.');
+      });
+
+      // What the code sets: shown so admins know where things come from, never changed from here.
+      const yes = (v) => (v ? 'On' : 'Off');
+      const facts = [
+        ['Site address', code.siteUrl ?? 'Not set (seo.siteUrl): no sitemap or full links for search engines'],
+        ['Public address for sign-in checks', code.origin ?? 'Not set (origin)'],
+        ['Dashboard', code.dashboard],
+        ['Content storage', code.storage],
+        ['Uploads storage', code.mediaStorage ?? 'Same as content'],
+        ['Languages', code.languages ? code.languages.join(', ') : 'One language'],
+        ['Collections', code.collections.length ? code.collections.join(', ') : 'None'],
+        ['Pages made in the dashboard', yes(code.pages)],
+        ['Uploads allowed', `${code.uploadTypes.join(', ')}, up to ${Math.round(code.maxUploadBytes / 1048576)} MB`],
+        ['Sign-in', code.signIn === 'site' ? 'Through the website’s own accounts' : 'Contentment accounts'],
+        ['Single sign-on', code.singleSignOn ?? 'Off'],
+        ['Password reset by email', yes(code.passwordResetEmail)],
+        ['AI apps (hosted MCP)', yes(code.hostedMcp)],
+        ['Webhooks', String(code.webhooks)],
+        ['Secure cookies', yes(code.secureCookies)],
+      ];
+      const fromCode = el(
+        'section',
+        { className: 'card' },
+        el('h3', { textContent: 'Set in code' }),
+        el('p', {
+          className: 'hint',
+          textContent:
+            'These come from the site’s Contentment configuration (contentment.config.js). Security, storage and sign-in stay in code, where changes are reviewed, so they cannot be loosened from the dashboard. Ask your developer to change them.',
+        }),
+        el('dl', { className: 'facts' }, ...facts.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { textContent: v })])),
+      );
+      const updated = saved.updatedAt
+        ? `Last changed ${new Date(saved.updatedAt).toLocaleString()}${saved.by ? ` by ${saved.by}` : ''}.`
+        : '';
+      return [head('Settings', `Site-wide settings. Changes apply as soon as you save. ${updated}`.trim()), form, fromCode];
+    },
+
     async Redirects() {
       const list = await api('/redirects');
       const from = input({ required: true, placeholder: '/old-page' });
@@ -3726,14 +3923,14 @@
   const allowed = (t) =>
     me.external
       ? !['Users', 'Account'].includes(t)
-      : (!['Users', 'Activity', 'Backup'].includes(t) || role === 'admin') &&
+      : (!['Users', 'Activity', 'Backup', 'Settings'].includes(t) || role === 'admin') &&
         (t !== 'Redirects' || canPublish) &&
         (t !== 'Review' || canPublish);
   const GROUPS = [
     // Pages made in the dashboard are managed on the Pages screen, not as a collection of their own.
     ['Content', ['Pages', 'Content', ...collections.filter((c) => !c.served).map((c) => `collection:${c.name}`), 'Media', 'SEO']],
     ['Publishing', ['Review', 'Redirects']],
-    ['Site', ['Users', 'Activity', 'Backup']],
+    ['Site', ['Users', 'Activity', 'Backup', 'Settings']],
   ];
   const ICON_OF = {
     Pages: 'pages',
@@ -3745,6 +3942,7 @@
     Users: 'people',
     Activity: 'activity',
     Backup: 'backup',
+    Settings: 'settings',
     Account: 'account',
   };
   const tabs = new Map();
@@ -3828,6 +4026,7 @@
     Users: 'people',
     Activity: 'activity',
     Backup: 'backup',
+    Settings: 'settings',
     Account: 'account',
   };
   const taken = new Set(collections.map((c) => c.name));

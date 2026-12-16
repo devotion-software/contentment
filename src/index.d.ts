@@ -212,8 +212,12 @@ export interface PageMetadata {
   title: string;
   description: string;
   image?: string;
+  /** True for drafts, missing items, pages marked noindex, and every page while Settings hides the site from search engines. */
   noindex: boolean;
+  /** The site name from the dashboard's Settings screen, else seo.siteName. */
   siteName?: string;
+  /** The favicon chosen on the Settings screen (a media library address), for a <link rel="icon">. */
+  icon?: string;
   type: 'article' | 'website';
   /** 404 when an item page's item does not exist. */
   status: 200 | 404;
@@ -304,7 +308,7 @@ export interface CMSOptions {
   cache?: SharedCache;
   /** Default '/cms'. */
   basePath?: string;
-  /** How the sign-in screen and dashboard look. name defaults to seo.siteName; logo is an https:// address or a site path; color is a hex colour like '#2f5bea' (dark enough for white text); message is a line under the sign-in heading. */
+  /** How the sign-in screen and dashboard look (admins can change these on the Settings screen, over these values). name defaults to seo.siteName; logo is an https:// address or a site path; color is a hex colour like '#2f5bea' (dark enough for white text); message is a line under the sign-in heading. */
   branding?: { name?: string; logo?: string; color?: string; message?: string };
   /** The dashboard's address. Default basePath + '/admin'; any other path such as '/editor' works, and the old one answers 404. */
   adminPath?: string;

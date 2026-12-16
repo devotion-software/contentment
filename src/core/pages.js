@@ -82,7 +82,7 @@ function pageHtml(template, row, value, siteName) {
 }
 
 export function setupPages(ctx) {
-  const { pagesOption, records, publicAge, base, adminUrl, seo } = ctx;
+  const { pagesOption, records, publicAge, base, adminUrl } = ctx;
   if (!pagesOption) return { servePage: async () => null, livePages: async () => [], findPage: async () => null };
   const template = loadTemplate(pagesOption, base);
   // serve: false leaves showing pages to the site (a framework route calling findPage); the dashboard still manages them.
@@ -152,7 +152,7 @@ export function setupPages(ctx) {
       await template({ ...found.value, slug: found.row.slug, id: found.row.id }),
       found.row,
       found.value,
-      seo?.siteName,
+      (await ctx.siteSettings()).name,
     );
     const out = await ctx.renderPage(html, { url: url.pathname + url.search });
     if (out.redirect) return null; // a redirect set for this address: the site's own handling (or redirectFor) answers

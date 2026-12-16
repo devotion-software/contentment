@@ -1257,3 +1257,23 @@ form.card:last-child { margin-top: 18px; }
 .viewer .doc-table table { border-collapse: collapse; font-size: 13px; }
 .viewer .doc-table th, .viewer .doc-table td { border: 1px solid #e3e6eb; padding: 5px 9px; text-align: left; vertical-align: top; white-space: pre-wrap; }
 .viewer .doc-table th { background: #f3f4f6; position: sticky; top: -24px; }
+/* Settings screen. */
+form.settings { display: grid; gap: 16px; margin-bottom: 16px; }
+form.settings .card { margin: 0; }
+form.settings > .row { justify-content: flex-start; }
+.settings .field { margin: 0 0 16px; }
+.settings .field > .label { display: block; font-weight: 500; margin-bottom: 6px; }
+.settings .field .row { justify-content: flex-start; align-items: center; }
+.settings .hint { display: block; margin-top: 6px; }
+.settings p.hint { margin: -6px 0 14px; }
+.settings input[type='color'] { width: 48px; height: 36px; padding: 2px; margin: 0; cursor: pointer; }
+.settings textarea.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.settings textarea:disabled { opacity: 0.55; }
+.settings-pic { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.settings-pic img { width: 56px; height: 56px; object-fit: contain; border-radius: 10px; border: 1px solid var(--line); background: repeating-conic-gradient(#f1f3f6 0 25%, #fff 0 50%) 0 0 / 12px 12px; }
+.settings-pic > .hint { flex-basis: 100%; margin-top: 0; }
+dl.facts { display: grid; grid-template-columns: minmax(160px, 34%) 1fr; gap: 8px 16px; margin: 0; font-size: 14px; }
+dl.facts dt { color: var(--muted, #6b7280); }
+dl.facts dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 640px) { dl.facts { grid-template-columns: 1fr; } dl.facts dd { margin-bottom: 6px; } }
+.settings-pic > .row { flex: 0 0 auto; margin: 0; }

@@ -22,6 +22,7 @@ import { setupBundle } from './core/bundle.js';
 import { setupHosted } from './core/hosted.js';
 import { setupPages, PAGES } from './core/pages.js';
 import { setupHidden } from './core/hidden.js';
+import { setupSettings } from './core/settings.js';
 
 /** The uploadTypes option: a non-empty list of upload families (images, pdf, text, video). */
 function checkUploadTypes(list) {
@@ -31,7 +32,7 @@ function checkUploadTypes(list) {
 }
 
 /** The dashboard's own screens, as their addresses name them (admin.js SLUGS). */
-const SCREENS = new Set(['pages', 'text', 'seo', 'media', 'review', 'redirects', 'people', 'activity', 'backup', 'account']);
+const SCREENS = new Set(['pages', 'text', 'seo', 'media', 'review', 'redirects', 'people', 'activity', 'backup', 'settings', 'account']);
 
 // A plain path (not a URL object), so bundlers such as Next.js can still find the browser files.
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -153,6 +154,34 @@ export function createCMS({
     mcpOption,
     auditOption,
     pagesOption,
+    // What the code sets, shown (never changed) on the Settings screen. No secrets: only kinds, names and on/off.
+    codeSettings: {
+      siteUrl: seo?.siteUrl ?? null,
+      siteName: seo?.siteName ?? null,
+      origin: origin ?? null,
+      basePath: base,
+      dashboard: adminUrl,
+      storage: storageConfig.type ?? 'file',
+      mediaStorage: storageConfig.media?.type ?? null,
+      languages: languages ? languages.all : null,
+      collections: [...collections.values()].filter((c) => c.name !== PAGES).map((c) => c.label ?? c.name),
+      pages: !!pagesOption,
+      uploadTypes: [...uploadTypes],
+      maxUploadBytes,
+      signIn: auth ? 'site' : 'built-in',
+      singleSignOn: ssoConfig?.label ?? null,
+      passwordResetEmail: !!mail,
+      hostedMcp: !!mcpOption,
+      webhooks: Array.isArray(webhookConfig) ? webhookConfig.length : 0,
+      secureCookies,
+      trustProxy,
+      branding: {
+        name: branding.name ?? null,
+        color: branding.color ?? null,
+        logo: branding.logo ?? null,
+        message: branding.message ?? null,
+      },
+    },
   };
   for (const setup of [
     setupBundle,
@@ -165,6 +194,7 @@ export function createCMS({
     setupHosted,
     setupHidden,
     setupPages,
+    setupSettings,
   ])
     Object.assign(ctx, setup(ctx));
   ctx.handle = handle;
@@ -269,6 +299,8 @@ export function createCMS({
       // Any other address may be one of the site's pages hidden from the dashboard, or one Contentment serves itself
       // (the pages option); otherwise the site answers.
       try {
+        const file = await ctx.siteFile(req, url);
+        if (file) return file;
         const hidden = await ctx.hiddenResponse(req, url, async () =>
           auth ? await ctx.externalSession(req, context) : await ctx.session(req, ip),
         );
