@@ -242,4 +242,25 @@ test('toNode: failures on the server side are 500s, and bodies are streamed', as
   const head = await fetch(`${base}/big`, { method: 'HEAD' });
   assert.equal(head.status, 200);
   assert.equal((await fetch(`${base}/none`)).status, 404);
+
+  // onError gets the failure instead of the console; one that throws itself does not break the response.
+  const seen = [];
+  const reporting = createServer(toNode(fake, { onError: (e, req) => seen.push([e.message, req.url]) }));
+  const throwing = createServer(
+    toNode(fake, {
+      onError: () => {
+        throw new Error('logger down');
+      },
+    }),
+  );
+  for (const s of [reporting, throwing]) {
+    await new Promise((r) => s.listen(0, '127.0.0.1', r));
+    t.after(() => s.close());
+  }
+  errors.length = 0;
+  assert.equal((await fetch(`http://127.0.0.1:${reporting.address().port}/boom`)).status, 500);
+  assert.deepEqual(seen, [['storage is down', '/boom']]);
+  assert.equal(errors.length, 0, 'not logged when onError handles it');
+  assert.equal((await fetch(`http://127.0.0.1:${throwing.address().port}/boom`)).status, 500);
+  assert.ok(errors.length, 'a throwing onError is logged');
 });

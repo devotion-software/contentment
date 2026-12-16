@@ -1,6 +1,7 @@
 // The hosted MCP endpoint (<base>/mcp) and the OAuth sign-in that connects AI apps to it.
 import * as s from '../security.js';
 import * as oauth from '../oauth.js';
+import * as totp from '../totp.js';
 import { SiteClient, createServer as createMcpServer } from '../mcp.js';
 import { HttpError, RANK, CAPS, BASE_HEADERS, userPath, tokenPath, readBody, json, readJson } from './shared.js';
 
@@ -97,6 +98,33 @@ export function setupHosted(ctx) {
     }
   }
 
+  async function confirmPerson(user, b) {
+    await limits.hit(`oauth-confirm:${user.id}`, 5);
+    const row = await records.read(userPath(user.id));
+    if (!row || row.disabled) throw new HttpError(401, 'Sign in again');
+    if (row.totp) {
+      const given = String(b.code ?? '')
+        .replace(/\s/g, '')
+        .slice(0, 10);
+      // The same one-use rule as signing in: a code seen once cannot be used again.
+      await records.update(userPath(user.id), (r) => {
+        const step = r?.totp && totp.verify(r.totp.secret, given);
+        if (step === null || step === undefined || !(step > r.totp.last))
+          throw new HttpError(403, 'Enter the current code from your authenticator app');
+        return { ...r, totp: { ...r.totp, last: step } };
+      });
+    } else if (!(await s.verifyPassword(String(b.password ?? '').slice(0, 200), row.hash))) {
+      // An account made through single sign-on has no password of its own unless one was set later.
+      throw new HttpError(
+        403,
+        row.sso
+          ? 'Enter your password to give admin access. Signed in with single sign-on and have none? Turn on two-step sign-in under Account first'
+          : 'Enter your password to give admin access',
+      );
+    }
+    await limits.clear(`oauth-confirm:${user.id}`);
+  }
+
   route('POST', '/oauth/approve', 'editor', async ({ req, user }) => {
     if (!mcpOn || auth) throw new HttpError(404, 'Not found');
     const b = await readJson(req);
@@ -106,6 +134,9 @@ export function setupHosted(ctx) {
     if (!/^[\w-]{43}$/.test(String(b.code_challenge))) throw new HttpError(400, 'The app did not send a valid code challenge');
     if (!Object.hasOwn(CAPS, b.cap)) throw new HttpError(400, 'Choose what the app may do');
     if (RANK[user.role] < RANK[CAPS[b.cap]]) throw new HttpError(403, `Your role (${user.role}) cannot give ${b.cap} access`);
+    // Admin access for an app the owner has not vetted needs the person themselves, not just their open session: a
+    // phishing page can send someone here, but it cannot type their password or two-step code for them.
+    if (b.cap === 'admin' && !redirectHosts) await confirmPerson(user, b);
     const code = s.token();
     await records.create(codePath(code), {
       client: client.id,

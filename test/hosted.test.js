@@ -444,3 +444,63 @@ test('hosted MCP: the consent page shows where access goes, and owners can allow
     /redirectHosts/,
   );
 });
+
+test('hosted MCP: admin access for an app the owner has not listed needs the password or two-step code', async (t) => {
+  const totp = await import('../src/totp.js');
+  const signInAs = async (h, email) => {
+    const r = await fetch(`${h.url}/api/login`, {
+      method: 'POST',
+      headers: { origin: h.origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ email, password: PASS }),
+    });
+    const cookie = r.headers
+      .getSetCookie()
+      .map((c) => c.split(';')[0])
+      .join('; ');
+    const { csrf } = await (await fetch(`${h.url}/api/me`, { headers: { cookie } })).json();
+    return (method, path, body) =>
+      fetch(`${h.url}/api${path}`, {
+        method,
+        headers: { cookie, origin: h.origin, 'x-csrf-token': csrf, 'content-type': 'application/json' },
+        body: body && JSON.stringify(body),
+      });
+  };
+  const register = async (h) =>
+    (
+      await (
+        await fetch(`${h.url}/oauth/register`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ client_name: 'Claude', redirect_uris: [REDIRECT] }),
+        })
+      ).json()
+    ).client_id;
+  const approve = (session, clientId, cap, extra = {}) =>
+    session('POST', '/oauth/approve', { client_id: clientId, redirect_uri: REDIRECT, code_challenge: pkce().challenge, cap, ...extra });
+
+  const h = await boot(t);
+  await h.cms.createUser('boss@x.test', PASS, 'admin');
+  const boss = await signInAs(h, 'boss@x.test');
+  const id = await register(h);
+  // An open session alone is not enough for admin access.
+  assert.equal((await approve(boss, id, 'admin')).status, 403);
+  assert.equal((await approve(boss, id, 'admin', { password: 'wrong' })).status, 403);
+  assert.equal((await approve(boss, id, 'admin', { password: PASS })).status, 200);
+  // Lower levels are unchanged.
+  assert.equal((await approve(boss, id, 'publisher')).status, 200);
+
+  // With two-step sign-in, the current code is asked for, and it works once.
+  const { secret } = await (await boss('POST', '/2fa/setup', {})).json();
+  const step = Math.floor(Date.now() / 30000);
+  assert.equal((await boss('POST', '/2fa/enable', { code: totp.code(secret, step) })).status, 200);
+  assert.equal((await approve(boss, id, 'admin', { password: PASS })).status, 403, 'the password is not enough now');
+  const code = totp.code(secret, step + 1);
+  assert.equal((await approve(boss, id, 'admin', { code })).status, 200);
+  assert.equal((await approve(boss, id, 'admin', { code })).status, 403, 'a code works once');
+
+  // Once the owner lists where apps may return to, those apps are vetted and need no extra step.
+  const listed = await boot(t, { mcp: { redirectHosts: ['app.example'] } });
+  await listed.cms.createUser('boss@x.test', PASS, 'admin');
+  const boss2 = await signInAs(listed, 'boss@x.test');
+  assert.equal((await approve(boss2, await register(listed), 'admin')).status, 200);
+});

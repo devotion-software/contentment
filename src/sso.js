@@ -30,6 +30,7 @@ export function defineSso(config, { auth, origin, roles }) {
   ) {
     throw new TypeError('sso.defaultRole must be editor or publisher (admins are made by hand), or null to only allow existing accounts');
   }
+  if (config.admins !== undefined && typeof config.admins !== 'boolean') throw new TypeError('sso.admins must be true or false');
   const lowerList = (list, what) => {
     if (list === undefined) return undefined;
     if (!Array.isArray(list) || list.some((x) => typeof x !== 'string' || !x)) throw new TypeError(`sso.${what} must be a list of text`);
@@ -47,6 +48,8 @@ export function defineSso(config, { auth, origin, roles }) {
     allowedEmails: lowerList(config.allowedEmails, 'allowedEmails'),
     trustEmail: !!config.trustEmail,
     onlySso: !!config.onlySso,
+    // false: admins sign in with their password (and two-step code) only, never through the provider.
+    admins: config.admins !== false,
     allowHttp: LOCAL.includes(issuerUrl.hostname),
   };
 }

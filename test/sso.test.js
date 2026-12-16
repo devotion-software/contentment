@@ -257,3 +257,38 @@ test('single sign-on: an account is tied to the first provider identity, and two
   const ok = await post('/login/2fa', { ticket, code: totp.code(secret, step() + 1) });
   assert.equal(ok.status, 200);
 });
+
+test('single sign-on: admins: false keeps admins on their password, even with onlySso', async (t) => {
+  const idp = await provider(t);
+  const { cms, signIn } = await site(t, idp, { onlySso: true, admins: false });
+  await cms.createUser('boss@acme.test', 'correct horse battery', 'admin');
+  await cms.createUser('ed@acme.test', 'another long password', 'editor');
+  // Someone with the admin's provider account still cannot get in that way.
+  assert.equal((await signIn({ email: 'boss@acme.test', email_verified: true })).where, '/cms/admin#sso-error=admin');
+  // Editors use single sign-on as before.
+  assert.equal((await signIn({ email: 'ed@acme.test', email_verified: true }, { sub: 'u2' })).where, '/cms/admin');
+  let n = 0;
+  const login = (email, password) =>
+    cms.handle(
+      new Request(`${ORIGIN}/cms/api/login`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, 'content-type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      }),
+      { ip: `10.1.0.${++n}` },
+    );
+  assert.equal((await login('boss@acme.test', 'correct horse battery')).status, 200, 'the admin signs in with the password');
+  assert.equal((await login('ed@acme.test', 'another long password')).status, 403, 'others must use single sign-on');
+  // A wrong password says the same for everyone, so it does not tell who is an admin.
+  assert.equal((await login('boss@acme.test', 'wrong')).status, 401);
+  assert.equal((await login('ed@acme.test', 'wrong')).status, 401);
+  assert.throws(
+    () =>
+      createCMS({
+        storage: { type: 'file', dir: tmpdir() },
+        origin: ORIGIN,
+        sso: { issuer: 'https://i.example', clientId: 'a', clientSecret: 'b', admins: 'no' },
+      }),
+    /sso.admins/,
+  );
+});

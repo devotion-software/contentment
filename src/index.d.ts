@@ -1,0 +1,373 @@
+// Types for the public API of contentment. The code is plain JavaScript; these describe what it accepts and returns.
+import type { IncomingMessage, ServerResponse } from 'node:http';
+
+export type Role = 'editor' | 'publisher' | 'admin';
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Storage
+
+export interface FileStorage {
+  type: 'file';
+  /** Folder for everything. Default './cms-data'. Keep it out of any publicly served folder. */
+  dir?: string;
+}
+
+export interface S3Storage {
+  type: 's3';
+  bucket: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  sessionToken?: string;
+  /** Default 'auto' (right for Cloudflare R2). */
+  region?: string;
+  /** For R2, MinIO and other S3-compatible services. */
+  endpoint?: string;
+  /** Put every key under this prefix. */
+  prefix?: string;
+}
+
+interface DatabaseCommon {
+  /** Table name. Default 'contentment'. */
+  table?: string;
+}
+
+export interface MariaDbStorage extends DatabaseCommon {
+  type: 'mariadb' | 'mysql';
+  /** A mariadb:// or mysql:// address. Or give the connection options instead, or your own pool. */
+  url?: string;
+  pool?: unknown;
+  host?: string;
+  port?: number;
+  user?: string;
+  password?: string;
+  database?: string;
+  [option: string]: unknown;
+}
+
+export interface PostgresStorage extends DatabaseCommon {
+  type: 'postgres';
+  /** A postgres:// address. Or give the pg.Pool options instead, or your own pool. */
+  url?: string;
+  pool?: unknown;
+  host?: string;
+  port?: number;
+  user?: string;
+  password?: string;
+  database?: string;
+  [option: string]: unknown;
+}
+
+export interface SqliteStorage extends DatabaseCommon {
+  type: 'sqlite';
+  /** Default './cms-data/contentment.db'. Uses node:sqlite, so nothing to install. */
+  file?: string;
+}
+
+export type MainStorage = FileStorage | S3Storage | MariaDbStorage | PostgresStorage | SqliteStorage;
+
+/** Where content, accounts and sessions go; `media` optionally keeps uploads somewhere else (files or a bucket). */
+export type StorageConfig = MainStorage & { media?: FileStorage | S3Storage };
+
+/** Storage settings from CONTENTMENT_* environment variables (run `npx contentment` to list them). */
+export function storageFromEnv(env?: Record<string, string | undefined>): StorageConfig;
+
+/** A cache shared by several instances (for example backed by Redis). Only ever used together with stored etags. */
+export interface SharedCache {
+  get(key: string): Promise<{ data: unknown; etag?: string; at: number } | undefined | null>;
+  set(key: string, entry: { data: unknown; etag?: string; at: number }): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Collections
+
+export type SimpleFieldType = 'text' | 'rich' | 'image' | 'link' | 'number' | 'boolean' | 'date' | 'select';
+export type FieldType = SimpleFieldType | 'relation' | 'list';
+
+interface FieldCommon {
+  label?: string;
+  required?: boolean;
+}
+export type SimpleFieldSpec =
+  | Exclude<SimpleFieldType, 'select'>
+  | (FieldCommon & { type: Exclude<SimpleFieldType, 'select'> })
+  | (FieldCommon & { type: 'select'; options: string[] });
+export type FieldSpec =
+  | SimpleFieldSpec
+  /** Holds item ids from another collection: one id, or a list with `many`. */
+  | (FieldCommon & { type: 'relation'; collection: string; many?: boolean })
+  /** A list of objects with these sub-fields (no relations or lists inside). Up to `max` entries (50, at most 200). */
+  | (FieldCommon & { type: 'list'; fields: Record<string, SimpleFieldSpec>; max?: number });
+
+export interface CollectionConfig {
+  label?: string;
+  /** Field names: a letter, then letters, digits or _. Not id, slug, createdAt or publishedAt. */
+  fields: Record<string, FieldSpec>;
+  /** The field used as the item's title. Default: the first text field. */
+  titleField?: string;
+  /** Default order, e.g. '-createdAt' (newest first) or 'title'. */
+  sort?: string;
+  /** Address of an item's page, for previews from the dashboard, e.g. '/blog/{slug}'. */
+  previewUrl?: string;
+  seo?: {
+    /** Item page address, with {slug} once, e.g. '/blog/{slug}'. Puts items in the sitemap. */
+    url: string;
+    title?: string;
+    description?: string;
+    image?: string;
+    author?: string;
+    schemaType?: 'Article' | 'BlogPosting' | 'NewsArticle' | 'WebPage';
+  };
+}
+
+export interface ImageValue {
+  src: string;
+  alt: string;
+}
+export interface LinkValue {
+  text: string;
+  href: string;
+}
+
+/** A published item: its fields plus these. Field values: text, rich (sanitised HTML), number, boolean, date (YYYY-MM-DD), ImageValue, LinkValue. */
+export interface Item {
+  id: string;
+  slug: string;
+  createdAt: number;
+  publishedAt?: number;
+  [field: string]: unknown;
+}
+
+export type WhereValue = string | number | boolean;
+
+export interface FindOptions {
+  /** Exact matches on text, number, boolean, date or select fields. */
+  where?: Record<string, WhereValue>;
+  /** Words to look for in the item's text. */
+  search?: string;
+  /** A field name, '-' in front for descending. */
+  sort?: string;
+  limit?: number;
+  offset?: number;
+  /** Relation fields to fill in with the related items. */
+  expand?: string | string[];
+}
+
+export interface FindResult<T = Item> {
+  items: T[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// SEO
+
+export interface SeoConfig {
+  /** Your public https address (http only for localhost). */
+  siteUrl: string;
+  siteName?: string;
+  description?: string;
+  /** Default share picture. */
+  image?: string;
+  /** Pages listed in the sitemap. Default ['/']. */
+  pages?: string[];
+  /** Default 'en-GB'. */
+  locale?: string;
+  organization?: { name: string; logo?: string; sameAs?: string[] };
+  [option: string]: unknown;
+}
+
+export interface PageMetadata {
+  title: string;
+  description: string;
+  image?: string;
+  noindex: boolean;
+  siteName?: string;
+  type: 'article' | 'website';
+  /** 404 when an item page's item does not exist. */
+  status: 200 | 404;
+  canonical?: string;
+  alternates?: { lang: string; href: string }[];
+  jsonld?: Record<string, unknown>[];
+}
+
+export interface MetadataFallback {
+  title?: string;
+  description?: string;
+  image?: string;
+  lang?: string;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Options
+
+export interface HostUser {
+  id: string | number;
+  email?: string;
+  role: Role;
+  /** Limit the person to some collections and page-key prefixes. */
+  scope?: { collections?: string[]; pages?: string[] };
+}
+
+export interface AuthOption {
+  /**
+   * Who is signed in on your own site. Return null when unsure. Read cookies and headers only: the request has no body.
+   * `context` is what you passed to handle() (with toNode: `{ req, res }`).
+   */
+  getUser(request: Request, context?: unknown): HostUser | null | Promise<HostUser | null>;
+  loginUrl?: string;
+  logoutUrl?: string;
+}
+
+export interface MailOption {
+  /** Sends password reset emails. Needs the origin option too. */
+  send(message: { to: string; subject: string; text: string }): unknown;
+}
+
+export type HookEventName = 'published' | 'unpublished' | 'deleted' | 'review_requested' | 'changes_requested';
+
+export type HookEvent = {
+  event: HookEventName;
+  by?: string;
+  at: number;
+} & ({ kind: 'page'; key: string } | { kind: 'item'; collection: string; id: string; slug: string; url?: string });
+
+export interface WebhookConfig {
+  /** https (http only for localhost), with no password in it. */
+  url: string;
+  /** At least 16 characters; signs each delivery. Keep it in an environment variable. */
+  secret: string;
+  events?: HookEventName[];
+}
+
+export interface SsoOption {
+  /** The provider's issuer address (https). */
+  issuer: string;
+  clientId: string;
+  clientSecret: string;
+  label?: string;
+  scopes?: string;
+  /** Role for new people from allowedDomains/allowedEmails. Never admin. Without it, only existing accounts come in. */
+  defaultRole?: 'editor' | 'publisher' | null;
+  allowedDomains?: string[];
+  allowedEmails?: string[];
+  /** Accept emails the provider does not mark verified (single-company Microsoft tenants). */
+  trustEmail?: boolean;
+  /** Switch off password sign-in. */
+  onlySso?: boolean;
+  /** false: admins sign in with their password and two-step code only, never through the provider. Default true. */
+  admins?: boolean;
+}
+
+export interface McpOption {
+  /** Return hosts of the AI apps allowed to connect, e.g. ['claude.ai']. localhost is always allowed. */
+  redirectHosts?: string[];
+  /** Extra browser origins allowed to call the MCP endpoint. */
+  allowedOrigins?: string[];
+}
+
+export interface CMSOptions {
+  storage?: StorageConfig;
+  /** How stale visitors' content may be, in ms. Default 5000 on S3, 0 otherwise. */
+  cacheMs?: number;
+  cache?: SharedCache;
+  /** Default '/cms'. */
+  basePath?: string;
+  /** Your public address, e.g. 'https://example.com'. Set it behind a proxy. */
+  origin?: string;
+  /** Leave on outside local http. Default true. */
+  secureCookies?: boolean;
+  /** Default 10 MB. */
+  maxUploadBytes?: number;
+  /** Number of proxies in front of the site (0 to 10), for visitor addresses. Default 0. */
+  trustProxy?: number;
+  /** Let your own site sign people in instead of the built-in logins. */
+  auth?: AuthOption;
+  mail?: MailOption;
+  collections?: Record<string, CollectionConfig>;
+  seo?: SeoConfig;
+  /** embeds: let editors add YouTube and Vimeo videos. */
+  richText?: { embeds?: boolean };
+  /** false turns picture handling (checks, smaller sizes) off. */
+  images?: boolean;
+  /** At least two language codes, the first is the default: ['en', 'fr']. */
+  languages?: string[] | { default: string; others?: string[] };
+  webhooks?: WebhookConfig[];
+  /** Called after publishing and the other events, e.g. to refresh a framework's cache. */
+  onPublish?: (event: HookEvent) => unknown;
+  /** false turns the activity log off. Default: kept for 365 days. */
+  audit?: false | { retainDays?: number };
+  sso?: SsoOption;
+  /** true offers the hosted MCP address with OAuth sign-in (needs origin and built-in logins). */
+  mcp?: boolean | McpOption;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The CMS
+
+export type ContentEntry =
+  | { type: 'text'; value: string }
+  | { type: 'rich'; value: string }
+  | { type: 'image'; value: ImageValue }
+  | { type: 'link'; value: LinkValue }
+  /** SEO settings made in the dashboard (keys 'seo-default' and 'seo:<path>'). */
+  | { type: 'seo'; value: Record<string, unknown> };
+
+export interface CMS {
+  /** Answers Contentment's own addresses (under basePath, /sitemap.xml, /robots.txt...), or null for everything else. */
+  handle(request: Request, options?: { ip?: string; context?: unknown }): Promise<Response | null>;
+  /** Published page content by key (all of it without keys). With languages, a translation of x is x@fr. */
+  getContent(keys?: string[], options?: { draft?: boolean }): Promise<Record<string, ContentEntry>>;
+  /** Published items of a collection. */
+  find<T = Item>(collection: string, options?: FindOptions, mode?: { draft?: boolean }): Promise<FindResult<T>>;
+  findBySlug<T = Item>(
+    collection: string,
+    slug: string,
+    options?: Pick<FindOptions, 'expand'>,
+    mode?: { draft?: boolean },
+  ): Promise<T | null>;
+  /** Rebuilds the database search index (databases only; it also rebuilds itself when fields change). */
+  reindex(): Promise<void>;
+  /** Fills data-cms markup and the SEO head tags. Use `status` as the response code. */
+  renderPage(html: string, options?: { url?: string }): Promise<{ html: string; status: number }>;
+  /** SEO values for an address, for frameworks that build the head themselves. */
+  metadata(url: string, fallback?: MetadataFallback): Promise<PageMetadata>;
+  /** The same as HTML tags for the head. */
+  headTags(url: string, fallback?: MetadataFallback): Promise<string>;
+  sitemap(): Promise<string>;
+  /** Where an old address should go, if a redirect was set up in the dashboard. */
+  redirect(url: string): Promise<{ to: string; status: 301 | 302 | 307 | 308 } | null>;
+  /** Returns the new person's id. */
+  createUser(email: string, password: string, role?: Role): Promise<string>;
+  setPassword(email: string, password: string): Promise<void>;
+  resetTotp(email: string): Promise<void>;
+  /** Checks storage can be reached and supports conditional writes. Throws if not. */
+  checkStorage(): Promise<void>;
+  /** Every entry, drafts included. */
+  entries(): Promise<unknown[]>;
+  userCount(): Promise<number>;
+  exportBundle(options?: { users?: boolean }): AsyncIterable<string>;
+  importBundle(lines: () => AsyncIterable<string>, options?: { force?: boolean }): Promise<unknown>;
+  previewOk(token: string): Promise<boolean>;
+  imagesEnabled(): Promise<boolean>;
+  /** Waits for webhook deliveries in flight (useful before a serverless function returns). */
+  settleWebhooks(): Promise<void>;
+  /** The configured languages, or null. */
+  languages: { default: string; all: string[]; others: string[] } | null;
+  basePath: string;
+  close(): Promise<void>;
+}
+
+export function createCMS(options?: CMSOptions): CMS;
+
+export interface ToNodeOptions {
+  /** Told about server-side failures (for Sentry or your logger). The visitor still gets a 500. */
+  onError?: (error: unknown, req: IncomingMessage) => void;
+}
+
+/** Adapter for node:http, Express, Connect and Fastify (raw). Mount it before any body parser. */
+export function toNode(
+  cms: Pick<CMS, 'handle'>,
+  options?: ToNodeOptions,
+): (req: IncomingMessage, res: ServerResponse, next?: (error?: unknown) => void) => Promise<void>;

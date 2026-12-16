@@ -20,6 +20,7 @@
     "url": "https://github.com/devotion-software/contentment/issues"
   },
   "main": "src/index.js",
+  "types": "src/index.d.ts",
   "directories": {
     "example": "example",
     "test": "test"
@@ -29,7 +30,8 @@
     "example": "node example/server.js",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "check": "prettier --check . && eslint ."
+    "types": "tsc -p types-check",
+    "check": "prettier --check . && eslint . && tsc -p types-check"
   },
   "license": "MIT",
   "dependencies": {
@@ -43,7 +45,10 @@
   },
   "type": "module",
   "exports": {
-    ".": "./src/index.js"
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    }
   },
   "bin": {
     "contentment": "bin/cli.js",
@@ -64,12 +69,14 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@types/node": "^24.19.5",
     "eslint": "^10.17.0",
     "globals": "^17.15.0",
     "mariadb": "^3.5.5",
     "pg": "^8.23.1",
     "prettier": "^3.10.3",
-    "sharp": "^0.35.6"
+    "sharp": "^0.35.6",
+    "typescript": "^5.9.3"
   },
   "peerDependencies": {
     "mariadb": "^3",

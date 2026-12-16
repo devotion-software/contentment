@@ -2,6 +2,7 @@
 
 A self-hosted CMS you add to an existing website. Mark up elements, sign in, click and edit.
 Requires Node.js 24+. Stores everything in server files, an S3-compatible bucket or a database.
+TypeScript types are included (`CMSOptions`, `CMS`, `Item`, `FindOptions` and the rest), so options and results are checked as you type.
 
 ## Try it
 
@@ -101,6 +102,10 @@ app.use(toNode(cms));
 ```
 
 Plain Node: `createServer((req, res) => toNode(cms)(req, res, yourHandler))`.
+
+Server-side failures (storage down, a bug) answer 500 and are logged with `console.error`. To send them to Sentry or your own
+logger instead, pass `toNode(cms, { onError: (err, req) => ... })`. Errors are never passed to `next`, which many setups
+use to serve the page instead.
 
 Web-standard servers (Next.js route handlers on a Node server, Hono on Node):
 
@@ -361,7 +366,10 @@ createCMS({
 
 Register that return address with the provider. People with an account sign in with their verified email. Someone new gets an account (as
 `defaultRole`, never admin) only if their email is in `allowedDomains` or `allowedEmails`; without `defaultRole`, only existing accounts can come in.
-`onlySso: true` switches off password sign-in. The code flow uses PKCE, a one-time state tied to the browser, a nonce, and checks the token's signature,
+`onlySso: true` switches off password sign-in. `admins: false` keeps admins off single sign-on: they sign in with their password
+and two-step code only, so taking over someone's provider account never gives admin access (with `onlySso`, admins are then the only
+ones who use a password). An admin whose account was made through single sign-on needs a password first:
+`contentment reset-password <email>`. The code flow uses PKCE, a one-time state tied to the browser, a nonce, and checks the token's signature,
 issuer, audience and expiry. The provider must say the email is verified (`trustEmail: true` relaxes that for single-company Microsoft tenants,
 whose tokens do not carry the flag). For Microsoft use your own tenant's issuer (`https://login.microsoftonline.com/<tenant-id>/v2.0`).
 The first single sign-on ties an account to that provider identity (issuer and subject); afterwards a different identity with the same email is
@@ -434,6 +442,7 @@ the person signs in, sees which app is asking, chooses **Read only / Edit / Edit
 - Only `https` return addresses (or `http` on localhost) are accepted, and the app is shown the exact address it is sent to.
 - Requests from other websites' browsers are refused (`mcp: { allowedOrigins: ['https://tool.example'] }` adds exceptions).
 - Any app can register under any name, so the consent page shows where access goes (the app's return address) in large type and says the name is unchecked. To allow only apps you know, list their return hosts: `mcp: { redirectHosts: ['claude.ai'] }` (apps on this computer, `localhost`, are always allowed).
+- Until you list them, giving an app admin access asks for your password (or your two-step code, if you use one) again on the consent page. A page that tricked you into opening the link cannot type that for you.
 - Some apps look for sign-in details at `/.well-known/oauth-protected-resource/cms/mcp`. If yours does, route
   `/.well-known/oauth-*` to `cms.handle` too (it answers them). Most apps follow the address in the `401` reply and need nothing.
 - The hosted endpoint cannot read files from a folder, so `upload_media` takes file data only.
@@ -565,7 +574,7 @@ Item and account file names are hashes. `getContent(['home.title'])` reads only 
 - Serve over HTTPS and leave `secureCookies` on.
 - Set `origin` to your public address, especially behind a proxy.
 - Keep the storage folder outside any publicly served folder (or the bucket private), and back it up.
-- Behind a proxy, `toNode` sees the proxy's IP, so all visitors share one login rate limit.
+- Behind a proxy, set `trustProxy` to the number of proxies in front of the site; otherwise every visitor shares the proxy's address and one sign-in limit.
 
 Built in: scrypt password hashing, hashed server-side sessions (8 hours), HttpOnly SameSite=Strict
 cookies, origin and CSRF token checks, login rate limits, server-side HTML sanitising, URL scheme

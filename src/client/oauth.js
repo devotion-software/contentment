@@ -91,6 +91,21 @@
       ),
     );
     const msg = el('div', { className: 'msg error' });
+    // Admin access for an app the owner has not vetted: the person confirms it is really them.
+    const proof = info.totp
+      ? el('input', { autocomplete: 'one-time-code', inputMode: 'numeric' })
+      : el('input', { type: 'password', autocomplete: 'current-password' });
+    const confirm = el(
+      'label',
+      { hidden: true },
+      info.totp ? 'To give admin access, enter the code from your authenticator app' : 'To give admin access, enter your password',
+      proof,
+    );
+    const capNow = () => radios.map((l) => l.firstChild).find((r) => r.checked).value;
+    const showConfirm = () => {
+      confirm.hidden = checked || capNow() !== 'admin';
+    };
+    for (const l of radios) l.firstChild.addEventListener('change', showConfirm);
     const go = (url) => {
       location.assign(url);
     };
@@ -102,13 +117,14 @@
     };
     const approve = async () => {
       try {
-        const cap = radios.map((l) => l.firstChild).find((r) => r.checked).value;
+        const cap = capNow();
         const r = await api('/oauth/approve', {
           client_id: me.clientId,
           redirect_uri: me.redirect,
           code_challenge: me.challenge,
           state: me.state,
           cap,
+          ...(!confirm.hidden && (info.totp ? { code: proof.value } : { password: proof.value })),
         });
         go(r.redirect);
       } catch (e) {
@@ -140,12 +156,14 @@
           'It will only be able to do what you choose here, and what your own account can do. You can disconnect it any time under Account, API tokens.',
       }),
       ...radios,
+      confirm,
       msg,
       row(
         el('button', { textContent: 'Cancel', onclick: deny }),
         el('button', { className: 'primary', textContent: 'Allow', onclick: approve }),
       ),
     );
+    showConfirm();
   }
 
   async function start() {

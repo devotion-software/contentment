@@ -170,6 +170,10 @@ export function setupSessions(ctx) {
       const id = s.sha256(email);
       let u = await records.read(userPath(id));
       if (u?.disabled) return ssoFail('disabled');
+      if (u?.role === 'admin' && !ssoConfig.admins) {
+        await ctx.audit(email, ip, 'SSO refused: admins sign in with a password', []);
+        return ssoFail('admin');
+      }
       if (!u) {
         const domain = email.split('@')[1];
         const allowed = ssoConfig.allowedEmails?.includes(email) || ssoConfig.allowedDomains?.includes(domain);
@@ -229,10 +233,13 @@ export function setupSessions(ctx) {
     await limits.hit(`ip:${ip}`, 50);
     await limits.hit(`pair:${ip}:${email}`, 5);
     await limits.hit(`email:${email}`, 30);
-    if (ssoConfig?.onlySso) throw new HttpError(403, 'Sign in with single sign-on');
+    // With admins kept off single sign-on, they are the ones who still use a password.
+    const adminsOnly = ssoConfig?.onlySso && !ssoConfig.admins;
+    if (ssoConfig?.onlySso && !adminsOnly) throw new HttpError(403, 'Sign in with single sign-on');
     const u = await records.read(userPath(s.sha256(email)));
     const ok = await s.verifyPassword(password, u?.hash ?? (await dummyHash));
     if (!ok || !u || u.disabled) throw new HttpError(401, 'Wrong email or password');
+    if (adminsOnly && u.role !== 'admin') throw new HttpError(403, 'Sign in with single sign-on');
     await limits.clear(`pair:${ip}:${email}`);
     // The password was right; a short-lived ticket lets the code step follow without it.
     if (u.totp) return json({ needs2fa: true, ticket: await twoStepTicket(u) });

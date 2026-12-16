@@ -137,6 +137,7 @@
           email: 'The provider did not share an email address.',
           'no-account': 'There is no account for you here. Ask an admin to add you.',
           disabled: 'Your account is switched off.',
+          admin: 'Admins sign in here with their email and password, not single sign-on.',
         }[problem] ?? 'Sign-in failed.';
     app.replaceChildren(el('h1', { textContent: 'Sign in' }), form, ...extra);
     return;

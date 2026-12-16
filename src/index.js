@@ -4,8 +4,19 @@ import { createCMS } from './core.js';
 export { createCMS };
 export { storageFromEnv } from './storage.js';
 
-/** Adapter for node:http, Express, Connect and Fastify (raw). Mount BEFORE any body parser. */
-export function toNode(cms) {
+/**
+ * Adapter for node:http, Express, Connect and Fastify (raw). Mount BEFORE any body parser.
+ * onError(err, req): told about server-side failures (to send them to Sentry or your logger); the visitor still gets a 500.
+ */
+export function toNode(cms, { onError } = {}) {
+  const report = (e, req) => {
+    if (!onError) return console.error('[contentment]', e);
+    try {
+      onError(e, req);
+    } catch (inner) {
+      console.error('[contentment] onError threw', inner, e);
+    }
+  };
   return async (req, res, next) => {
     let request;
     try {
@@ -31,7 +42,7 @@ export function toNode(cms) {
     } catch (e) {
       // A failure on our side (storage down, a bug) is a 500, not the visitor's fault. It is never passed to next(),
       // because many setups use next as "serve the page instead", which would hide the error behind a normal page.
-      console.error('[contentment]', e);
+      report(e, req);
       if (res.headersSent) return res.destroy(e);
       res.statusCode = 500;
       res.setHeader('content-type', 'text/plain; charset=utf-8');
@@ -49,7 +60,10 @@ export function toNode(cms) {
     if (!response.body || req.method === 'HEAD') return res.end();
     // Stream the body (pictures, exports) instead of holding it all in memory first.
     Readable.fromWeb(response.body)
-      .on('error', (e) => res.destroy(e))
+      .on('error', (e) => {
+        report(e, req);
+        res.destroy(e);
+      })
       .pipe(res);
   };
 }
