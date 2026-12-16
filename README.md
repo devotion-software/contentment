@@ -187,7 +187,8 @@ createCMS({
 });
 ```
 
-Field types: `text`, `rich`, `image`, `link`, `number`, `boolean`, `date`, `select`. Items have drafts,
+Field types: `text`, `rich`, `image`, `link`, `number`, `boolean`, `date`, `select`, `sections` (blocks, shown with
+`data-field-type="sections"`). Items have drafts,
 publishing, scheduling and history like page content, plus **Unpublish** and **Delete**. Each gets a
 `slug` from its title, which never changes, so links keep working. `required` is checked on publish.
 `icon` picks the collection's icon in the dashboard menu: `collection` (the default), `article`, `calendar`, `heart`,
@@ -245,6 +246,26 @@ With a **database**, these run as SQL against two indexed tables (`contentment_i
 `contentment_fields`, created on first use, so the account needs `CREATE` once). With files or S3
 they run in memory, which suits smaller collections. The index rebuilds itself when fields change;
 `cms.reindex()` forces it.
+
+### Pages that editors create (Contentment does the routing)
+
+With `pages: true`, editors make whole new pages in the dashboard: **Pages → New page**, give it a title, an address
+such as `/visit/hours`, a description for search engines and the content (sections), then publish. Contentment
+answers at that address itself, so no route or file is needed. **Archive** takes a page off the site and keeps it
+(publish it again to bring it back); **Delete** removes it and its history. Pages have drafts, review, scheduling,
+history and preview links like any item, appear in the sitemap and, with `languages`, also answer under `/fr/...`.
+
+```js
+createCMS({ pages: { template: new URL('./page.html', import.meta.url) } });
+```
+
+The template is your site's page with one element marked `data-cms-page`, where each page goes (as a heading and
+its content; put your own `data-cms-item="pages"` markup with `data-field`s inside it to lay pages out yourself). The
+`<title>` and description are set for you. Without a template, a plain page is used. Add `/cms/sections.css` or your
+own styles for the blocks. Mount `toNode(cms)` / `cms.handle` before your own routes: it answers only for published
+page addresses (never `/cms/...`, nor anything with a dot such as `/style.css`) and passes everything else on.
+A page published at an address your site also uses (even `/`) is the one shown. Addresses are lower-case words and
+dashes in up to six folders, and two published pages cannot share one. This uses the collection name `pages`.
 
 ## Pictures, rich text, relations and repeatable blocks
 

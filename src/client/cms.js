@@ -435,7 +435,9 @@
   }
 
   /** Add, change, reorder and remove the sections of one area. Resolves to the new list, or null if cancelled. */
-  function editSections(start, { embeds = false } = {}) {
+  // Declared before editSections: the dashboard calls it from a copy of this script that stops before the page code.
+  const SECTION_LABELS = { text: 'Text', image: 'Picture', columns: 'Columns', button: 'Button', quote: 'Quote', divider: 'Divider' };
+  function editSections(start, { embeds = false, ok = 'Save draft' } = {}) {
     const blocks = structuredClone(start);
     let lastBox = null;
     const tools = richTools(() => lastBox, { embeds });
@@ -580,7 +582,7 @@
           'div',
           { className: 'row' },
           button('Cancel', () => done(null)),
-          button('Save draft', () => done(blocks), 'primary'),
+          button(ok, () => done(blocks), 'primary'),
         ),
       ];
     });
@@ -772,6 +774,12 @@
       [...(scope.matches?.(selector) ? [scope] : []), ...scope.querySelectorAll(selector)].filter((n) => !inTemplate(n));
     for (const n of all('[data-field]')) {
       const v = lookup(item, n.dataset.field);
+      // A sections field: built as elements from its blocks (text in them was sanitised by the server).
+      if (n.dataset.fieldType === 'sections' && Array.isArray(v) && rich.has(prefix + n.dataset.field)) {
+        sectionsStyle();
+        n.replaceChildren(...sectionNodes(v));
+        continue;
+      }
       if (Array.isArray(v)) {
         // Repeatable blocks: a <template> inside the element is copied once per block.
         const template = n.querySelector(':scope > template');
@@ -910,7 +918,6 @@
   }
   const typeOf = (n) => n.dataset.cmsType || (n.tagName === 'IMG' ? 'image' : n.tagName === 'A' ? 'link' : 'text');
   /** Page sections as elements. Text in them was sanitised by the server when it was saved. */
-  const SECTION_LABELS = { text: 'Text', image: 'Picture', columns: 'Columns', button: 'Button', quote: 'Quote', divider: 'Divider' };
   function sectionNodes(blocks) {
     const html = (tag, className, h) => {
       const n = el(tag, { className });

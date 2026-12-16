@@ -73,7 +73,9 @@ function fill(nodes, item, locale, srcset, rich = new Set(), prefix = '') {
     if (name === undefined || UNSAFE.has(n.name)) continue;
     const v = lookup(item, name);
     const type = n.attribs['data-field-type'];
-    if (Array.isArray(v)) {
+    // A sections field (and only one: the collection says which fields are) is drawn by sectionsHtml, which escapes.
+    if (type === 'sections' && Array.isArray(v) && rich.has(prefix + name)) setHtml(n, sectionsHtml(v));
+    else if (Array.isArray(v)) {
       // Repeatable blocks: the element holds a <template> that is copied once per block.
       const template = n.children.find((c) => c.name === 'template');
       if (!template) continue;

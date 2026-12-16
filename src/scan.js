@@ -130,6 +130,18 @@ export function scanHtml(files, collections = null) {
                   `"${head}" is a ${def.type} field, so it is shown as text even though the template says rich`,
                   'Make the field rich in the collection, or drop data-field-type="rich"',
                 );
+              const wantsSections = attr(f, 'data-field-type') === 'sections';
+              if (def && wantsSections !== (def.type === 'sections'))
+                report(
+                  'warning',
+                  file,
+                  html,
+                  f,
+                  wantsSections
+                    ? `"${head}" is a ${def.type} field, not sections, so data-field-type="sections" is ignored`
+                    : `"${head}" is a sections field: add data-field-type="sections" to show its blocks`,
+                  wantsSections ? 'Drop data-field-type="sections"' : 'Add data-field-type="sections"',
+                );
               continue;
             }
             if (def?.type !== 'relation')

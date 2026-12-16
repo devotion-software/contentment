@@ -396,6 +396,7 @@
   }
 
   const label = (key) => (key === 'seo-default' ? 'Site defaults' : key.startsWith('seo:') ? `/${key.slice(4).replaceAll(':', '/')}` : key);
+  const SECTION_NAMES = { text: 'text', image: 'picture', columns: 'columns', button: 'button', quote: 'quote', divider: 'divider' };
   const TYPES = { text: 'Text', rich: 'Formatted text', image: 'Image', link: 'Link', sections: 'Sections', seo: 'Search and sharing' };
 
   /**
@@ -421,7 +422,7 @@
     };
     const queue = ['/'];
     try {
-      const r = await fetch('/sitemap.xml');
+      const r = await fetch('/sitemap.xml', { cache: 'no-cache' }); // pages may have been published or archived since
       if (r.ok)
         for (const m of (await r.text()).matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g)) queue.push(pathOf(m[1].replaceAll('&amp;', '&'), '/'));
     } catch {
@@ -432,7 +433,7 @@
       const page = { path, title: '', parts: [], links: [], status: 0 };
       pages.set(path, page);
       try {
-        const r = await fetch(path, { headers: { accept: 'text/html' } });
+        const r = await fetch(path, { headers: { accept: 'text/html' }, cache: 'no-cache' });
         page.status = r.status;
         if (r.redirected) page.movedTo = pathOf(r.url, '/');
         if (!r.ok || !(r.headers.get('content-type') ?? '').includes('text/html')) return;
@@ -517,6 +518,11 @@
     }
     const entries = new Map((await api('/entries')).map((e) => [e.key, e]));
     const site = sitePages(scan, entries);
+    // Pages Contentment serves itself (the pages option), made and archived here.
+    const madeIn = collections.find((c) => c.served);
+    const made = madeIn ? await allItems(madeIn) : [];
+    site.made = new Map(made.filter((i) => i.status !== 'unpublished').map((i) => [i.value.path, i]));
+    site.madeIn = madeIn;
     if (!site.byPath.has(pagesUi.selected)) pagesUi.selected = site.pages[0]?.path ?? '/';
 
     const counts = {
@@ -593,13 +599,26 @@
       );
       again.append(icon('refresh', 16), 'Scan again');
       draw();
+      const newPage = madeIn
+        ? (() => {
+            const b = button(
+              '',
+              guard(() => openItem(madeIn, null)),
+              'primary',
+            );
+            b.append(icon('plus', 16), 'New page');
+            return b;
+          })()
+        : null;
       return [
         head(
           'Pages',
           `${counts.all} ${counts.all === 1 ? 'page' : 'pages'}, found by following your site’s links${scan.capped ? ' (stopped at 200)' : ''}. Read ${ago(new Date(scan.at).toISOString())}.`,
           switcher,
           again,
+          newPage,
         ),
+        made.length ? madePages(made, madeIn, () => pagesView().then((v) => view.replaceChildren(...v))) : null,
         el(
           'div',
           { className: 'toolbar' },
@@ -611,9 +630,69 @@
           pagesUi.mode === 'map' ? itemsToggle() : null,
         ),
         pagesUi.filter === 'broken' ? brokenLinks(site, choose) : body,
-      ];
+      ].filter(Boolean);
     };
     return build();
+  }
+
+  /** Every item of a collection (a page of 25 at a time). */
+  async function allItems(c) {
+    const out = [];
+    for (let offset = 0; offset < 1000; offset += 25) {
+      const { items, total } = await api(`/collections/${c.name}/items?offset=${offset}`);
+      out.push(...items);
+      if (out.length >= total || !items.length) break;
+    }
+    return out;
+  }
+
+  /** The pages made in the dashboard, with their status and buttons to edit, view, archive or delete each. */
+  function madePages(made, c, again) {
+    const row = (item) => {
+      const live = item.status !== 'unpublished';
+      return el(
+        'li',
+        {},
+        el(
+          'span',
+          { className: 'grow' },
+          el('strong', { textContent: titleOf(c, item.value) }),
+          ' ',
+          el('code', { className: 'muted', textContent: item.value.path || '(no address)' }),
+          ' ',
+          live ? statusBadge(item) : badge('Not on the site', 'muted'),
+        ),
+        button(
+          'Edit',
+          guard(() => openItem(c, item.id)),
+        ),
+        live && item.value.path
+          ? el('a', { className: 'button', href: item.value.path, target: '_blank', rel: 'noopener' }, 'View ', icon('ext', 14))
+          : null,
+        canPublish && (live || item.scheduled.length)
+          ? button(
+              'Archive',
+              guard(async () => (await archive(c, item)) && again()),
+            )
+          : null,
+        button(
+          'Delete',
+          guard(async () => (await removeItem(c, item)) && again()),
+          'danger',
+        ),
+      );
+    };
+    return el(
+      'section',
+      { className: 'card made-pages' },
+      el('h2', { textContent: 'Pages made here' }),
+      el('p', {
+        className: 'muted',
+        textContent:
+          'Contentment serves these itself, at their own address, once published. Archived pages are kept but not shown on the site.',
+      }),
+      el('ul', { className: 'plain' }, ...made.sort((a, b) => (a.value.path ?? '').localeCompare(b.value.path ?? '')).map(row)),
+    );
   }
 
   /** Pages from a scan, with their place in the tree, their links both ways and what waits to be published. */
@@ -1105,6 +1184,12 @@
         'div',
         { className: 'actions' },
         el('a', { className: 'button primary', href: `${p.path}#cms-edit` }, icon('edit', 16), 'Edit on page'),
+        site.made?.has(p.path)
+          ? button(
+              'Page settings',
+              guard(() => openItem(site.madeIn, site.made.get(p.path).id)),
+            )
+          : null,
         el('a', { className: 'button', href: p.path, target: '_blank', rel: 'noopener' }, 'View ', icon('ext', 14)),
       ),
       p.waiting
@@ -2536,6 +2621,39 @@
         readers[f.name] = () => area.innerHTML;
         continue;
       }
+      if (f.type === 'sections') {
+        let current = Array.isArray(v) ? v : [];
+        const summary = el('span', { className: 'value' });
+        const show = () => {
+          const kinds = current.map((b) => SECTION_NAMES[b.type] ?? b.type);
+          summary.textContent = current.length
+            ? `${current.length} ${current.length === 1 ? 'block' : 'blocks'}: ${[...new Set(kinds)].join(', ')}`
+            : 'Empty';
+        };
+        const choose = button(
+          'Edit content',
+          guard(async () => {
+            const next = await editSections(current, { embeds: !!me.embeds, ok: 'Done' });
+            if (next) {
+              current = next;
+              show();
+              changed(summary);
+            }
+          }),
+        );
+        choose.ariaLabel = `Edit ${f.label}`;
+        show();
+        box.append(
+          el(
+            'div',
+            { className: 'field-block' },
+            el('span', { className: 'fieldset-label', textContent: label }),
+            el('div', { className: 'picker' }, summary, choose),
+          ),
+        );
+        readers[f.name] = () => current;
+        continue;
+      }
       if (f.type === 'image' || f.type === 'link') {
         let current = v ?? (f.type === 'image' ? { src: '', alt: '' } : { href: '', text: '' });
         const summary = el('span', { className: 'value' });
@@ -2672,6 +2790,7 @@
         control.append(...['', ...f.options].map((o) => el('option', { value: o, textContent: o || '—' })));
       } else control = input({ type: f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : 'text', step: 'any' });
       control.value = v ?? '';
+      if (f.path) control.placeholder = '/about or /about/our-team';
       readers[f.name] = () => control.value;
       box.append(field(label, control));
     }
@@ -2727,6 +2846,26 @@
       e.returnValue = '';
     }
   });
+  /** Takes an item off the website and keeps it (for site pages: archiving). True when done. */
+  async function archive(c, item) {
+    const ask = c.served
+      ? `Archive "${titleOf(c, item.value)}"? It comes off the website at ${item.value.path} and is kept here, so you can publish it again.`
+      : 'Remove this from the website? The draft is kept.';
+    if (!(await confirmBox(ask, c.served ? 'Archive' : 'Unpublish'))) return false;
+    await api(`/collections/${c.name}/items/${item.id}/unpublish`, { method: 'POST', body: { rev: item.rev } });
+    if (c.served) sessionStorage.removeItem(SCAN_KEY); // the site's pages changed: read them again
+    toast(c.served ? 'Archived.' : 'Unpublished.');
+    return true;
+  }
+  /** Deletes an item and its history for good. True when done. */
+  async function removeItem(c, item) {
+    if (!(await confirmBox(`Delete "${titleOf(c, item.value)}" and its history? This cannot be undone.`, 'Delete'))) return false;
+    await api(`/collections/${c.name}/items/${item.id}`, { method: 'DELETE', body: { rev: item.rev } });
+    if (c.served) sessionStorage.removeItem(SCAN_KEY);
+    toast('Deleted.');
+    return true;
+  }
+
   async function itemEditor(c, id) {
     const path = `/collections/${c.name}/items`;
     let item = id ? await api(`${path}/${id}`) : null;
@@ -2755,6 +2894,7 @@
     const publish = async (at) => {
       await save();
       await api(`${path}/${id}/publish`, { method: 'POST', body: { rev: item.rev, at } });
+      if (c.served) sessionStorage.removeItem(SCAN_KEY);
       await redraw();
       toast(at ? 'Scheduled.' : 'Published.');
     };
@@ -2765,7 +2905,7 @@
     const fact = (k, v) => v && facts.append(el('dt', { textContent: k }), el('dd', { textContent: v, title: v }));
     fact('Status', item ? (STATUS[item.status]?.[0] ?? item.status) : 'New, not saved');
     if (item?.scheduled.length) fact('Scheduled', new Date(item.scheduled[0].at).toLocaleString());
-    fact('Address', item?.slug);
+    fact('Address', c.served ? item?.value.path : item?.slug);
     if (item?.updatedAt) fact('Saved', ago(item.updatedAt));
     const publishButton = canPublish ? act('Publish', () => publish(), 'primary') : null;
     // Nothing to publish when the saved version is already live and nothing has been typed since.
@@ -2777,11 +2917,12 @@
     form.box.addEventListener('change', syncPublish);
     const side = [
       item ? reviewButtons(item, `${path}/${id}`, redraw) : [],
-      item && c.url
+      item && (c.url || c.served)
         ? act('Preview link', async () => {
-            await previewLink(c.url.replace('{slug}', item.slug));
+            await previewLink(c.served ? item.value.path : c.url.replace('{slug}', item.slug));
           })
         : null,
+      c.served && live ? act('View page', () => window.open(item.value.path, '_blank', 'noopener')) : null,
       item
         ? act('History', async () => {
             if (await history(item, `${path}/${id}`, titleOf(c, item.value), (v) => titleOf(c, v))) await redraw();
@@ -2792,22 +2933,18 @@
       .filter(Boolean);
     const danger = [
       canPublish && (live || item?.scheduled.length)
-        ? act('Unpublish', async () => {
-            if (!(await confirmBox('Remove this from the website? The draft is kept.', 'Unpublish'))) return;
-            await api(`${path}/${id}/unpublish`, { method: 'POST', body: { rev: item.rev } });
+        ? act(c.served ? 'Archive' : 'Unpublish', async () => {
+            if (!(await archive(c, item))) return;
             await redraw();
-            toast('Unpublished.');
           })
         : null,
       item
         ? act(
             'Delete',
             async () => {
-              if (!(await confirmBox(`Delete "${titleOf(c, item.value)}" and its history? This cannot be undone.`, 'Delete'))) return;
-              await api(`${path}/${id}`, { method: 'DELETE', body: { rev: item.rev } });
+              if (!(await removeItem(c, item))) return;
               unsavedChanges = () => false;
               await back();
-              toast('Deleted.');
             },
             'danger',
           )
@@ -2824,7 +2961,7 @@
           el(
             'h1',
             {},
-            item ? titleOf(c, item.value) : `New ${c.label.toLowerCase()} item`,
+            item ? titleOf(c, item.value) : c.served ? 'New page' : `New ${c.label.toLowerCase()} item`,
             ' ',
             ...(item ? [statusBadge(item), reviewBadge(item)] : []),
           ),

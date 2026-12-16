@@ -1,0 +1,110 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createCMS } from '../src/index.js';
+
+const ORIGIN = 'https://site.test';
+const PASS = 'correct horse battery';
+const TEMPLATE = `<!doctype html><html><head><title>Site</title></head><body><nav>Menu</nav><main data-cms-page>old</main></body></html>`;
+
+async function setup(pages = { template: TEMPLATE }) {
+  const dir = mkdtempSync(join(tmpdir(), 'contentment-pages-'));
+  const cms = createCMS({ storage: { type: 'file', dir }, pages, seo: { siteUrl: ORIGIN, siteName: 'Rescue' } });
+  for (const role of ['publisher', 'editor']) await cms.createUser(`${role}@x.test`, PASS, role);
+  const call = async (path, { method = 'GET', body, as } = {}) => {
+    const headers = {};
+    if (method !== 'GET') headers.origin = ORIGIN;
+    if (body !== undefined) headers['content-type'] = 'application/json';
+    if (as) Object.assign(headers, { cookie: as.cookie, 'x-csrf-token': as.csrf });
+    const res = await cms.handle(new Request(ORIGIN + path, { method, headers, body: body && JSON.stringify(body) }), { ip: '1.1.1.1' });
+    if (!res) return null;
+    const text = await res.text();
+    return {
+      status: res.status,
+      headers: res.headers,
+      text,
+      data: (res.headers.get('content-type') ?? '').includes('json') ? JSON.parse(text) : text,
+    };
+  };
+  const login = async (role) => {
+    const r = await call('/cms/api/login', { method: 'POST', body: { email: `${role}@x.test`, password: PASS } });
+    const cookie = r.headers.getSetCookie()[0].split(';')[0];
+    const me = await call('/cms/api/me', { as: { cookie } });
+    return { cookie, csrf: me.data.csrf };
+  };
+  return { cms, call, login, done: async () => (await cms.close(), rmSync(dir, { recursive: true })) };
+}
+
+const ITEMS = '/cms/api/collections/pages/items';
+const body = [{ type: 'text', html: '<p>We are <strong>volunteers</strong>.</p><script>alert(1)</script>' }];
+
+test('pages: create, publish, serve, archive and delete', async () => {
+  const { call, login, done } = await setup();
+  const pub = await login('publisher');
+  const ed = await login('editor');
+  assert.equal(await call('/about-us'), null, 'nothing is served before a page exists');
+
+  const made = await call(ITEMS, { method: 'POST', as: ed, body: { value: { title: 'About <us>', path: 'About-Us/', body } } });
+  assert.equal(made.status, 201);
+  assert.equal(made.data.value.path, '/about-us', 'addresses are tidied');
+  assert.equal(await call('/about-us'), null, 'a draft is not served');
+
+  const id = made.data.id;
+  const published = await call(`${ITEMS}/${id}/publish`, { method: 'POST', as: pub, body: { rev: made.data.rev } });
+  assert.equal(published.status, 200, JSON.stringify(published.data));
+  const page = await call('/about-us/');
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get('content-type'), /text\/html/);
+  assert.match(page.text, /<nav>Menu<\/nav>/, 'the template is kept');
+  assert.match(page.text, /<title>About (&lt;|&#60;)us(&gt;|&#62;) \| Rescue<\/title>/);
+  assert.match(page.text, /<h1[^>]*>About &lt;us&gt;<\/h1>/);
+  assert.match(page.text, /<strong>volunteers<\/strong>/);
+  assert.doesNotMatch(page.text, /<script>alert/);
+  assert.doesNotMatch(page.text, />old</);
+  assert.match((await call('/sitemap.xml')).text, /https:\/\/site\.test\/about-us/);
+  assert.equal((await call('/about-us', { method: 'HEAD' })).status, 200);
+
+  // A second page may not take the same address, nor the CMS's own.
+  const twin = await call(ITEMS, { method: 'POST', as: ed, body: { value: { title: 'Twin', path: '/about-us', body: [] } } });
+  const tried = await call(`${ITEMS}/${twin.data.id}/publish`, { method: 'POST', as: pub, body: { rev: twin.data.rev } });
+  assert.equal(tried.status, 409);
+  const cmsPath = await call(ITEMS, { method: 'POST', as: ed, body: { value: { title: 'Sneaky', path: '/cms', body: [] } } });
+  assert.equal(
+    (await call(`${ITEMS}/${cmsPath.data.id}/publish`, { method: 'POST', as: pub, body: { rev: cmsPath.data.rev } })).status,
+    400,
+  );
+  for (const bad of ['/a.php', '/../etc', '/a b', '//evil.test']) {
+    const r = await call(ITEMS, { method: 'POST', as: ed, body: { value: { title: 'Bad', path: bad, body: [] } } });
+    assert.equal(r.status, 400, bad);
+  }
+
+  // Archiving stops serving the page and keeps its content.
+  const live = await call(`${ITEMS}/${id}`, { as: pub });
+  assert.equal((await call(`${ITEMS}/${id}/unpublish`, { method: 'POST', as: pub, body: { rev: live.data.rev } })).status, 200);
+  assert.equal(await call('/about-us'), null);
+  const archived = await call(`${ITEMS}/${id}`, { as: pub });
+  assert.equal(archived.data.status, 'unpublished');
+  assert.equal(archived.data.value.title, 'About <us>');
+
+  // Deleting removes it for good.
+  assert.equal((await call(`${ITEMS}/${id}`, { method: 'DELETE', as: pub, body: { rev: archived.data.rev } })).status, 200);
+  assert.equal((await call(`${ITEMS}/${id}`, { as: pub })).status, 404);
+  await done();
+});
+
+test('pages: default template, and the option is checked', async () => {
+  const { call, login, done } = await setup(true);
+  const pub = await login('publisher');
+  const made = await call(ITEMS, { method: 'POST', as: pub, body: { value: { title: 'Home', path: '/', body } } });
+  await call(`${ITEMS}/${made.data.id}/publish`, { method: 'POST', as: pub, body: { rev: made.data.rev } });
+  const home = await call('/');
+  assert.equal(home.status, 200);
+  assert.match(home.text, /\/cms\/client\.js/);
+  assert.match(home.text, /data-cms-item="pages"/);
+  assert.equal(await call('/favicon.ico'), null);
+  await done();
+  assert.throws(() => createCMS({ pages: { template: '<main></main>' } }), /data-cms-page/);
+  assert.throws(() => createCMS({ pages: true, collections: { pages: { fields: { title: 'text' } } } }), /rename/);
+});

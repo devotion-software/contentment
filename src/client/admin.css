@@ -1187,3 +1187,11 @@ main#app:not(.shell) h1 {
 .media-detail .addr span { padding: 0 2px 0 9px; font: 12px ui-monospace, monospace; color: var(--muted); white-space: nowrap; }
 .media-detail .addr input { border: 0; margin: 0; min-width: 0; flex: 1; padding-left: 2px; font: 13px ui-monospace, monospace; box-shadow: none; }
 .media-detail .hint { display: block; margin-top: 4px; font-weight: 400; }
+
+/* Pages made in the dashboard (served by Contentment) */
+.made-pages { margin-bottom: 16px; }
+.made-pages h2 { margin: 0 0 4px; font-size: 15px; }
+.made-pages > p { margin: 0 0 10px; }
+.made-pages ul { list-style: none; margin: 0; padding: 0; }
+.made-pages li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.made-pages li .grow { flex: 1; min-width: 200px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }

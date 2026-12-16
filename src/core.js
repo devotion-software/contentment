@@ -10,7 +10,7 @@ import { createImages } from './images.js';
 import { createHooks, defineWebhooks } from './webhooks.js';
 import { allowsPage, allowsCollection } from './access.js';
 import { sharedLimiter } from './limits.js';
-import { defineCollections } from './collections.js';
+import { defineCollections, PAGES_COLLECTION } from './collections.js';
 import { HttpError, RANK, BASE_HEADERS, json } from './core/shared.js';
 import { setupUsers } from './core/users.js';
 import { setupSessions } from './core/sessions.js';
@@ -20,6 +20,7 @@ import { setupSeo } from './core/seo.js';
 import { setupMedia } from './core/media.js';
 import { setupBundle } from './core/bundle.js';
 import { setupHosted } from './core/hosted.js';
+import { setupPages, PAGES } from './core/pages.js';
 
 // A plain path (not a URL object), so bundlers such as Next.js can still find the browser files.
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -62,10 +63,14 @@ export function createCMS({
   languages: languageOption,
   audit: auditOption,
   sso: ssoOption,
+  pages: pagesOption,
 } = {}) {
   if (!Number.isInteger(trustProxy) || trustProxy < 0 || trustProxy > 10)
     throw new TypeError('trustProxy is the number of proxies in front of the site (0 to 10)');
-  const collections = defineCollections(collectionConfig);
+  // Pages Contentment serves itself are items of a built-in collection.
+  if (pagesOption && collectionConfig && Object.hasOwn(collectionConfig, PAGES))
+    throw new TypeError(`The pages option uses the collection name "${PAGES}": rename your own collection`);
+  const collections = defineCollections(pagesOption ? { ...collectionConfig, [PAGES]: PAGES_COLLECTION } : collectionConfig);
   const seo = defineSeo(seoConfig, collections);
   const ssoConfig = defineSso(ssoOption, { auth, origin, roles: ['editor', 'publisher', 'admin'] });
   const sso = ssoConfig && createSsoClient(ssoConfig);
@@ -130,8 +135,9 @@ export function createCMS({
     richOpts,
     mcpOption,
     auditOption,
+    pagesOption,
   };
-  for (const setup of [setupBundle, setupSessions, setupSeo, setupDocuments, setupUsers, setupItems, setupMedia, setupHosted])
+  for (const setup of [setupBundle, setupSessions, setupSeo, setupDocuments, setupUsers, setupItems, setupMedia, setupHosted, setupPages])
     Object.assign(ctx, setup(ctx));
   ctx.handle = handle;
 
@@ -225,7 +231,15 @@ export function createCMS({
     const discovery = ctx.wellKnown(req, url);
     if (discovery) return discovery;
     const wantsAdmin = req.method === 'GET' && url.pathname === adminUrl;
-    if (!wantsSitemap && !wantsAdmin && !url.pathname.startsWith(base + '/')) return null;
+    if (!wantsSitemap && !wantsAdmin && !url.pathname.startsWith(base + '/')) {
+      // Any other address may be one of the pages Contentment serves (the pages option); otherwise the site answers.
+      try {
+        return await ctx.servePage(req, url);
+      } catch (e) {
+        console.error('[contentment] could not show a page:', e);
+        return null;
+      }
+    }
     try {
       if (wantsAdmin) return await adminPage();
       if (wantsSitemap)

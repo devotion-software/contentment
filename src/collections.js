@@ -6,7 +6,7 @@ const fail = (m) => {
   throw new HttpError(400, m);
 };
 const SIMPLE = ['text', 'rich', 'image', 'link', 'number', 'boolean', 'date', 'select'];
-const TYPES = [...SIMPLE, 'relation', 'list'];
+const TYPES = [...SIMPLE, 'sections', 'relation', 'list'];
 const QUERYABLE = ['text', 'number', 'boolean', 'date', 'select', 'relation'];
 const RESERVED = ['id', 'slug', 'createdAt', 'publishedAt', 'modifiedAt'];
 const ID = /^[a-f0-9]{24}$/;
@@ -23,6 +23,7 @@ function parseField(field, spec, nested) {
     type: f.type,
     required: !!f.required,
     options: f.options,
+    ...(f.path && f.type === 'text' && { path: true }),
   };
   if (f.type === 'relation') {
     if (!/^[a-z][a-z0-9_-]{0,39}$/.test(f.collection ?? ''))
@@ -88,7 +89,7 @@ export function defineCollections(config = {}) {
 }
 
 /**
- * Dotted paths of a collection's rich text fields ("body", "blocks.text", "author.bio" for one level of related items).
+ * Dotted paths of a collection's rich text and sections fields ("body", "blocks.text", "author.bio" for one level of related items).
  * Only these values are sanitised HTML; templates may show them as HTML, everything else is text.
  */
 export function richPaths(collections, name, depth = 0) {
@@ -97,7 +98,8 @@ export function richPaths(collections, name, depth = 0) {
   const out = [];
   const walk = (fields, prefix) => {
     for (const f of fields.values()) {
-      if (f.type === 'rich') out.push(prefix + f.name);
+      // Sections are rendered as HTML too (by sectionsHtml), so they count here.
+      if (f.type === 'rich' || f.type === 'sections') out.push(prefix + f.name);
       else if (f.type === 'list') walk(f.fields, `${prefix}${f.name}.`);
       else if (f.type === 'relation' && depth === 0)
         for (const p of richPaths(collections, f.collection, 1)) out.push(`${prefix}${f.name}.${p}`);
@@ -149,10 +151,42 @@ function cleanField(f, v, opts) {
         return Object.fromEntries([...f.fields.values()].map((sub) => [sub.name, cleanField(sub, own(row, sub.name), opts)]));
       });
     }
+    case 'sections':
+      return cleanValue('sections', isEmpty(v) ? [] : v, opts);
+    case 'text':
+      return f.path ? pagePath(v, f.label) : cleanValue('text', v ?? '', opts);
     default:
       return cleanValue(f.type, v ?? '', opts);
   }
 }
+
+/**
+ * A page address chosen by an editor: "/", or lower-case words joined by dashes, in up to six folders ("/about/our-team").
+ * No dots, so it can never look like a file, and never under the CMS's own address (checked where it is served).
+ */
+export const PAGE_PATH = /^\/(?:[a-z0-9][a-z0-9-]{0,79}(?:\/[a-z0-9][a-z0-9-]{0,79}){0,5})?$/;
+function pagePath(v, label) {
+  if (isEmpty(v)) return '';
+  const path = `/${String(v)
+    .trim()
+    .toLowerCase()
+    .replace(/^\/+|\/+$/g, '')}`;
+  return PAGE_PATH.test(path) ? path : fail(`${label} must look like /about or /about/our-team: lower-case letters, digits and dashes`);
+}
+
+/** The built-in collection behind pages that Contentment serves itself (the `pages` option). */
+export const PAGES_COLLECTION = {
+  label: 'Site pages',
+  icon: 'article',
+  titleField: 'title',
+  sort: 'path',
+  fields: {
+    title: { type: 'text', required: true },
+    path: { type: 'text', required: true, path: true, label: 'Address' },
+    description: { type: 'text', label: 'Description for search engines' },
+    body: { type: 'sections', label: 'Content' },
+  },
+};
 
 /** Unknown properties are dropped. */
 export const cleanItem = (collection, value, opts) => {

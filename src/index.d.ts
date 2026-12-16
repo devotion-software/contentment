@@ -93,7 +93,7 @@ export interface SharedCache {
 // Collections
 
 export type SimpleFieldType = 'text' | 'rich' | 'image' | 'link' | 'number' | 'boolean' | 'date' | 'select';
-export type FieldType = SimpleFieldType | 'relation' | 'list';
+export type FieldType = SimpleFieldType | 'sections' | 'relation' | 'list';
 
 interface FieldCommon {
   label?: string;
@@ -105,6 +105,9 @@ export type SimpleFieldSpec =
   | (FieldCommon & { type: 'select'; options: string[] });
 export type FieldSpec =
   | SimpleFieldSpec
+  /** Blocks editors add and reorder (text, pictures, columns, buttons, quotes, dividers). Show with data-field-type="sections". */
+  | 'sections'
+  | (FieldCommon & { type: 'sections' })
   /** Holds item ids from another collection: one id, or a list with `many`. */
   | (FieldCommon & { type: 'relation'; collection: string; many?: boolean })
   /** A list of objects with these sub-fields (no relations or lists inside). Up to `max` entries (50, at most 200). */
@@ -330,6 +333,19 @@ export interface CMSOptions {
   /** false turns the activity log off. Default: kept for 365 days. */
   audit?: false | { retainDays?: number };
   sso?: SsoOption;
+  /**
+   * Pages editors create, archive and delete in the dashboard, served by Contentment at their own address
+   * (title, address, description, sections). `template` is the page around them: HTML, a path or file URL of an
+   * HTML file, or a function; it needs an element with `data-cms-page`. Uses the collection name "pages".
+   */
+  pages?:
+    | true
+    | {
+        template?:
+          | string
+          | URL
+          | ((page: { title: string; path: string; description: string; slug: string; id: string }) => string | Promise<string>);
+      };
   /** true offers the hosted MCP address with OAuth sign-in (needs origin and built-in logins). */
   mcp?: boolean | McpOption;
 }

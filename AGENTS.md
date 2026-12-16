@@ -56,7 +56,9 @@ Rules that cause most mistakes:
 
 ## Collections
 
-Declared in code, never at runtime. Field types: `text rich image link number boolean date select` (select needs `options`).
+Declared in code, never at runtime. Field types: `text rich image link number boolean date select sections` (select needs `options`).
+`pages: true` (or `{ template }`, an HTML page with a `data-cms-page` element) lets editors create, archive and delete whole
+pages that Contentment serves at their own address; mount `toNode(cms)` before your routes and do not add routes for them.
 Reserved field names: `id slug createdAt publishedAt`. Names: collection `[a-z][a-z0-9_-]*`, field `[a-z]\w*`.
 Changing fields later is safe: the index rebuilds itself. Removing a field does not delete stored data.
 Query on the server with `await cms.find(name, { where, search, sort, limit, offset })` and `cms.findBySlug(name, slug)`.

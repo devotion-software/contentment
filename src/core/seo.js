@@ -232,6 +232,9 @@ export function setupSeo(ctx) {
             urls.push({ loc: seo.siteUrl + prefixPath(languages, l, itemUrl(c, row.slug)), lastmod: live.publishAt });
       }
     }
+    // Pages Contentment serves itself (the pages option).
+    for (const p of await ctx.livePages())
+      for (const l of languages?.all ?? [null]) urls.push({ loc: seo.siteUrl + prefixPath(languages, l, p.path), lastmod: p.at });
     return sitemapXml(urls);
   }
 

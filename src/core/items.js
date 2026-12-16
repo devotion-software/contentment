@@ -187,6 +187,7 @@ export function setupItems(ctx) {
       publishable: async (value) => {
         const clean = cleanItem(c, value, richOpts);
         checkRequired(c, clean);
+        if (c.name === 'pages' && ctx.checkPagePath) await ctx.checkPagePath(id, clean);
         for (const { field, id } of relationIds(c, clean)) {
           if (!exists(await records.read(itemPath(field.collection, id))))
             throw new HttpError(400, `${field.label} points to something that no longer exists`);
@@ -215,6 +216,7 @@ export function setupItems(ctx) {
           titleField: c.titleField,
           fields: fieldsOut(c.fields),
           url: c.seo?.url ?? c.previewUrl,
+          ...(c.name === 'pages' && ctx.pagesOption && { served: true }),
         })),
     ),
   );
