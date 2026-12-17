@@ -163,7 +163,7 @@ may overwrite filled content, so feed them from `cms.getContent()` / `/cms/api/c
 
 ## Team features (0.12)
 
-- A scope limits a person or token to some collections and page-key prefixes. A 403 about access means the token is limited: do not look for a way around it.
+- A scope limits a person or token to some collections, page-key prefixes, items (`items: { posts: 'own' | [ids] }`) and uploads (`media: 'own' | false`). A 403 about access means the token is limited: do not look for a way around it.
 - Editors cannot publish: use the review request (`POST .../review`) and tell the user it awaits a publisher.
 - The activity log (`/api/audit`, admin) never holds content. It is hash-chained (`/api/audit/verify`, `contentment verify-log`); `audit.key` (env var) signs it: never print or commit that key, and never write to `audit/` directly.
 - Exports (`/api/export`, `contentment export`) can hold password hashes: never print, upload or commit them.

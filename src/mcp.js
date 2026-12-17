@@ -446,7 +446,7 @@ export function createTools(site, { uploadDir } = {}) {
       id: { type: 'string', description: 'User id from list_users' },
       role: { enum: ['editor', 'publisher'] },
       disabled: { type: 'boolean' },
-      scope: { type: 'object', description: 'Limits, e.g. {"collections":["posts"],"pages":false}' },
+      scope: { type: 'object', description: 'Limits, e.g. {"collections":["posts"],"pages":false,"items":{"posts":"own"},"media":"own"}' },
     },
     ['id'],
     async ({ id, role, disabled, scope }) => {

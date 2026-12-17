@@ -625,8 +625,20 @@ See [docs/frameworks.md](docs/frameworks.md): Express, Hono, Next.js and SvelteK
 
 **Limits (scopes).** Roles say what someone may do; a limit says where. In the dashboard (Users, then Limits) choose the collections
 a person can work in and which page content they can touch: everything, nothing, or keys that start with certain text (`blog.`).
-Admins are never limited. API tokens can be limited too (and can only narrow their owner's limits). With host logins, return
-`scope: { collections: ['posts'], pages: ['blog.'] }` from `auth.getUser`; an unreadable scope means no access.
+Within a collection they can be given all items, only the items they add, or chosen items (with chosen items they cannot
+add new ones). Pages made on the Pages screen are items of the `site-pages` collection, so single pages are limited the same
+way. Files: everyone who edits can see and use every upload; a limit can let them change and remove only their own
+uploads, or none (no uploading either). Admins are never limited. API tokens can be limited too (and can only narrow their
+owner's limits). With host logins, return a scope from `auth.getUser`; an unreadable scope means no access:
+
+```js
+scope: {
+  collections: ['posts', 'site-pages'],
+  pages: ['blog.'],                                      // page content: keys starting with these
+  items: { posts: 'own', 'site-pages': ['<item id>'] }, // or { ids: [...], own: true }
+  media: 'own',                                          // or false
+}
+```
 
 **Drafts are personal.** Changes to page content and collection items are saved as the person's own draft: they see it
 on the page and in the dashboard, everyone else keeps seeing what is published. A new item is seen only by the person
@@ -998,7 +1010,7 @@ penetration test. Have one done before storing anything sensitive or exposing th
 - Pictures: cropping and resizing need `sharp` (a native module); focal points steer CSS cropping only, not the smaller copies.
 - Collections and fields are defined in code; there is no screen or MCP tool to change them.
 - Searching the dashboard reads every item of a collection on file and bucket storage; on a database it asks the database first.
-- Limits cover page keys and collections, not individual pages or items, and not uploads. Reviews have one requester and any publisher approves.
+- Limits cover page keys, collections, items and uploads; page content outside Pages-screen pages is limited by key, not by address. Reviews have one requester and any publisher approves.
 - SEO: one sitemap of up to 50,000 addresses; item SEO comes from fields; redirects are exact paths or whole folders (`/old/*`), not patterns;
   structured data covers the site, organisation, articles, products, events and questions, from collection items only.
 - The activity log is tamper-evident, not tamper-proof: changes are detected, not prevented, and without `audit.key` someone who rebuilds the whole chain goes unnoticed. It is pruned by age.

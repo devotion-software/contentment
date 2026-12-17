@@ -1,7 +1,8 @@
 // The media library: uploads, direct uploads to S3-compatible buckets, deleting, and serving files (with smaller copies).
 import * as s from '../security.js';
 import { Conflict } from '../storage.js';
-import { HttpError, BASE_HEADERS, readBody, json, readJson, forTokens } from './shared.js';
+import { HttpError, BASE_HEADERS, readBody, json, readJson, forTokens, UPLOAD_SCOPE, MEDIA_SCOPE } from './shared.js';
+import { allowsMedia } from '../access.js';
 import { fetchPublic } from '../fetchpublic.js';
 
 const EXT = 'png|jpg|gif|webp|pdf|txt|csv|md|mp4|webm';
@@ -62,7 +63,8 @@ export function setupMedia(ctx) {
     return { body: buf, kind, size: {} };
   };
   /** Stores a new file in the library. */
-  const addFile = async ({ body, kind, size }, { name, alt = '' }) => {
+  // by: who uploaded it (a user id), for people limited to changing their own uploads.
+  const addFile = async ({ body, kind, size }, { name, alt = '', by = null }) => {
     const id = s.token();
     const file = `${id}.${kind.ext}`;
     await storage.verify();
@@ -76,6 +78,7 @@ export function setupMedia(ctx) {
       createdAt: Date.now(),
       name: String(name || file).slice(0, 200),
       alt: String(alt).slice(0, 500),
+      by,
     };
     await records.create(`meta/${id}.json`, m);
     return m;
@@ -100,7 +103,7 @@ export function setupMedia(ctx) {
 
   // ---- Direct uploads: the browser sends the file straight to the bucket (S3 and R2 only) ----------
   const PENDING_MS = 60 * 60 * 1000;
-  route('POST', '/media/direct', forTokens('editor'), async ({ req, user }) => {
+  route('POST', '/media/direct', forTokens('editor', UPLOAD_SCOPE), async ({ req, user }) => {
     if (!storage.presign) throw new HttpError(400, 'Direct uploads need media stored in an S3-compatible bucket');
     const b = await readJson(req);
     const size = Number(b.size);
@@ -135,7 +138,7 @@ export function setupMedia(ctx) {
     );
   });
 
-  route('POST', '/media/direct/([\\w-]+)/finish', forTokens('editor'), async ({ user, params: [id] }) => {
+  route('POST', '/media/direct/([\\w-]+)/finish', forTokens('editor', UPLOAD_SCOPE), async ({ user, params: [id] }) => {
     const pending = await records.read(`meta/${id}.json`);
     if (!pending?.pending || (pending.by ?? null) !== (user?.id ?? null)) throw new HttpError(404, 'No upload is waiting with that id');
     const staged = `media/${id}.upload`;
@@ -183,31 +186,42 @@ export function setupMedia(ctx) {
     const file = `${id}.${kind.ext}`;
     await storage.put(`media/${file}`, body, { type: kind.mime, onlyIfNew: true });
     await storage.delete(staged).catch(() => {});
-    const m = { id, file, mime: kind.mime, size: body.length, ...size, createdAt: Date.now(), name: pending.name, alt: pending.alt };
+    const m = {
+      id,
+      file,
+      mime: kind.mime,
+      size: body.length,
+      ...size,
+      createdAt: Date.now(),
+      name: pending.name,
+      alt: pending.alt,
+      by: pending.by,
+    };
     await records.update(`meta/${id}.json`, () => m);
     return json(mediaRow(m), 201);
   });
 
-  route('POST', '/media', forTokens('editor'), async ({ req, url }) => {
+  route('POST', '/media', forTokens('editor', UPLOAD_SCOPE), async ({ req, url, user }) => {
     const m = await addFile(await checkFile(await readBody(req, maxUploadBytes), url.searchParams.get('name') ?? ''), {
       name: url.searchParams.get('name'),
       alt: url.searchParams.get('alt') ?? '',
+      by: user?.id ?? null,
     });
     return json(mediaRow(m), 201);
   });
 
   // From a web address: the server downloads it (public addresses only) and checks it like any upload.
-  route('POST', '/media/from-url', forTokens('editor'), async ({ req }) => {
+  route('POST', '/media/from-url', forTokens('editor', UPLOAD_SCOPE), async ({ req, user }) => {
     const b = await readJson(req);
     const { body, finalUrl } = await fetchPublic(b.url, { maxBytes: maxUploadBytes });
     const last = decodeURIComponent(finalUrl.pathname.split('/').pop() || '').replace(/[^\w .()-]/g, '');
     const checked = await checkFile(body, last);
-    const m = await addFile(checked, { name: b.name || last || finalUrl.hostname, alt: b.alt ?? '' });
+    const m = await addFile(checked, { name: b.name || last || finalUrl.hostname, alt: b.alt ?? '', by: user?.id ?? null });
     return json(mediaRow(m), 201);
   });
 
   // Name, description (alt) and readable address. A new address keeps the old ones working, so pages never break.
-  route('PATCH', '/media/([\\w-]+)', forTokens('editor'), async ({ req, params: [id] }) => {
+  route('PATCH', '/media/([\\w-]+)', forTokens('editor', MEDIA_SCOPE), async ({ req, params: [id] }) => {
     const b = await readJson(req);
     const m = await found(id);
     let path = m.path ?? null;
@@ -239,7 +253,7 @@ export function setupMedia(ctx) {
   });
 
   // Replace with a new upload of the same type: everything that shows it shows the new one.
-  route('PUT', '/media/([\\w-]+)/file', forTokens('publisher'), async ({ req, params: [id] }) => {
+  route('PUT', '/media/([\\w-]+)/file', forTokens('publisher', MEDIA_SCOPE), async ({ req, params: [id] }) => {
     const m = await found(id);
     const checked = await checkFile(await readBody(req, maxUploadBytes), m.file);
     if (checked.kind.mime !== m.mime)
@@ -248,7 +262,7 @@ export function setupMedia(ctx) {
   });
 
   // Replace with a file from a web address (public addresses only), checked like any upload and of the same type.
-  route('PUT', '/media/([\\w-]+)/from-url', forTokens('publisher'), async ({ req, params: [id] }) => {
+  route('PUT', '/media/([\\w-]+)/from-url', forTokens('publisher', MEDIA_SCOPE), async ({ req, params: [id] }) => {
     const m = await found(id);
     const { body } = await fetchPublic((await readJson(req)).url, { maxBytes: maxUploadBytes });
     const checked = await checkFile(body, m.file);
@@ -261,7 +275,7 @@ export function setupMedia(ctx) {
   });
 
   // Resize a picture: in place (publisher), or as a new copy.
-  route('POST', '/media/([\\w-]+)/resize', forTokens('editor'), async ({ req, user, params: [id] }) => {
+  route('POST', '/media/([\\w-]+)/resize', forTokens('editor', UPLOAD_SCOPE), async ({ req, user, params: [id] }) => {
     const b = await readJson(req);
     const m = await found(id);
     const images = await imagesReady;
@@ -272,13 +286,15 @@ export function setupMedia(ctx) {
     if (!Number.isInteger(width) || width < 16 || !(width < m.width))
       throw new HttpError(400, `Choose a width from 16 to ${m.width - 1} pixels`);
     if (!b.copy && user.role === 'editor') throw new HttpError(403, 'Only publishers can resize a file in place; make a copy instead');
+    if (!b.copy && user.role !== 'admin' && !allowsMedia(user.scope, m, user.id))
+      throw new HttpError(403, 'You can only change files you uploaded; make a copy instead');
     const object = await storage.get(`media/${m.file}`);
     if (!object) throw new HttpError(404, 'No such file');
     const { buffer, ...size } = await images.resize(object.body, width, extOf(m));
     if (b.copy) {
       const copy = await addFile(
         { body: buffer, kind: { ext: extOf(m), mime: m.mime }, size },
-        { name: `${m.name} (${size.width}px)`, alt: m.alt },
+        { name: `${m.name} (${size.width}px)`, alt: m.alt, by: user?.id ?? null },
       );
       return json(mediaRow(copy), 201);
     }
@@ -287,7 +303,7 @@ export function setupMedia(ctx) {
 
   // Crop, turn and mirror a picture: in place (publisher), or as a new copy. Turning happens first; the crop is
   // measured on the turned picture, as the dashboard shows it.
-  route('POST', '/media/([\\w-]+)/edit', forTokens('editor'), async ({ req, user, params: [id] }) => {
+  route('POST', '/media/([\\w-]+)/edit', forTokens('editor', UPLOAD_SCOPE), async ({ req, user, params: [id] }) => {
     const b = await readJson(req);
     const m = await found(id);
     const images = await imagesReady;
@@ -309,29 +325,34 @@ export function setupMedia(ctx) {
     }
     if (!rotate && !flip && !crop) throw new HttpError(400, 'Nothing to change: crop, turn or mirror the picture first');
     if (!b.copy && user.role === 'editor') throw new HttpError(403, 'Only publishers can change a file in place; make a copy instead');
+    if (!b.copy && user.role !== 'admin' && !allowsMedia(user.scope, m, user.id))
+      throw new HttpError(403, 'You can only change files you uploaded; make a copy instead');
     const object = await storage.get(`media/${m.file}`);
     if (!object) throw new HttpError(404, 'No such file');
     const { buffer, ...size } = await images.edit(object.body, { rotate, flip, crop }, extOf(m));
     if (b.copy) {
-      const copy = await addFile({ body: buffer, kind: { ext: extOf(m), mime: m.mime }, size }, { name: `${m.name} (edited)`, alt: m.alt });
+      const copy = await addFile(
+        { body: buffer, kind: { ext: extOf(m), mime: m.mime }, size },
+        { name: `${m.name} (edited)`, alt: m.alt, by: user?.id ?? null },
+      );
       return json(mediaRow(copy), 201);
     }
     return json(mediaRow(await overwrite(m, { body: buffer, size })));
   });
 
-  route('POST', '/media/([\\w-]+)/duplicate', forTokens('editor'), async ({ params: [id] }) => {
+  route('POST', '/media/([\\w-]+)/duplicate', forTokens('editor', UPLOAD_SCOPE), async ({ user, params: [id] }) => {
     const m = await found(id);
     const object = await storage.get(`media/${m.file}`);
     if (!object) throw new HttpError(404, 'No such file');
     const size = m.width ? { width: m.width, height: m.height } : {};
     const copy = await addFile(
       { body: object.body, kind: { ext: extOf(m), mime: m.mime }, size },
-      { name: `${m.name} (copy)`, alt: m.alt },
+      { name: `${m.name} (copy)`, alt: m.alt, by: user?.id ?? null },
     );
     return json(mediaRow(copy), 201);
   });
 
-  route('DELETE', '/media/([\\w-]+)', forTokens('publisher'), async ({ params: [id] }) => {
+  route('DELETE', '/media/([\\w-]+)', forTokens('publisher', MEDIA_SCOPE), async ({ params: [id] }) => {
     const gone = await records.read(`meta/${id}.json`);
     if (!gone) throw new HttpError(404, 'No such file');
     await records.remove(`meta/${id}.json`);

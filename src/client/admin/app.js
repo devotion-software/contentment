@@ -22,6 +22,8 @@ for (const c of collections) {
   labels[key] = Object.values(labels).includes(c.label) ? `${c.label} (collection)` : c.label;
   views[key] = async () => {
     const at = (state[c.name] ??= { search: '', offset: 0, arrange: false });
+    // Someone limited to chosen items of this collection cannot add new ones.
+    const canAdd = role === 'admin' || !me.user.scope?.items?.[c.name]?.ids;
     // Nested collections switch between the list and the arrangement (what sits inside what).
     const switcher = c.nested
       ? el(
@@ -46,11 +48,13 @@ for (const c of collections) {
         head(
           labels[key],
           null,
-          button(
-            'New',
-            guard(() => openItem(c, null)),
-            'primary',
-          ),
+          canAdd
+            ? button(
+                'New',
+                guard(() => openItem(c, null)),
+                'primary',
+              )
+            : null,
         ),
         el('div', { className: 'toolbar' }, switcher),
         await arrangeView(c),
@@ -71,7 +75,7 @@ for (const c of collections) {
         }),
       );
     return [
-      head(labels[key], total ? `${total} ${total === 1 ? 'item' : 'items'}` : null, button('New', edit(null), 'primary')),
+      head(labels[key], total ? `${total} ${total === 1 ? 'item' : 'items'}` : null, canAdd ? button('New', edit(null), 'primary') : null),
       el('div', { className: 'toolbar' }, switcher, search),
       listOf(
         items.map((item) =>

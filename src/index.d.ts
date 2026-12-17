@@ -294,7 +294,18 @@ export interface HostUser {
   email?: string;
   role: Role;
   /** Limit the person to some collections and page-key prefixes. */
-  scope?: { collections?: string[]; pages?: string[] };
+  scope?: Scope;
+}
+
+/**
+ * Where a person (or token) may work. items: per collection, chosen item ids, 'own' (items they add), or both.
+ * media: 'own' (change only their own uploads) or false (no uploading or changing).
+ */
+export interface Scope {
+  collections?: string[];
+  pages?: boolean | string[];
+  items?: Record<string, 'own' | string[] | { ids?: string[]; own?: boolean }>;
+  media?: boolean | 'own';
 }
 
 export interface AuthOption {

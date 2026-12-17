@@ -106,3 +106,9 @@ export const json = (data, status = 200, setCookies = []) => {
 export const forTokens = (role, scope) => ({ role, tokens: true, scope });
 export const PAGE_SCOPE = { page: 0 };
 export const COLLECTION_SCOPE = { collection: 0 };
+/** One item of a collection (the collection is parameter 0, the item's id parameter 1). */
+export const ITEM_SCOPE = { collection: 0, item: 1 };
+export const NEW_ITEM_SCOPE = { collection: 0, create: true };
+/** Adding a file; changing or removing the file whose id is parameter 0. */
+export const UPLOAD_SCOPE = { upload: true };
+export const MEDIA_SCOPE = { media: 0 };

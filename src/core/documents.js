@@ -1,6 +1,6 @@
 // Page content and publishing: entries, drafts, history, reviews, comments, scheduled releases and preview links.
 import * as s from '../security.js';
-import { allowsPage, allowsCollection } from '../access.js';
+import { allowsPage, allowsCollection, allowsItem } from '../access.js';
 import {
   HttpError,
   MAX_VERSIONS,
@@ -18,7 +18,7 @@ import {
   readJson,
   forTokens,
   PAGE_SCOPE,
-  COLLECTION_SCOPE,
+  ITEM_SCOPE,
 } from './shared.js';
 import { ITEMS } from './items.js';
 import { splitKey } from '../sizes.js';
@@ -65,6 +65,7 @@ export function setupDocuments(ctx) {
     for (const c of collections.values()) {
       if (!mine && !allowsCollection(user.scope, c.name)) continue;
       for (const r of (await records.list(`items/${c.name}/`)).filter(exists)) {
+        if (!mine && !allowsItem(user.scope, c.name, r.id, r, ownerOf(user))) continue;
         for (const [owner, d] of Object.entries(draftsOf(r)))
           if (d.review?.state === 'requested')
             out.push({
@@ -400,10 +401,8 @@ export function setupDocuments(ctx) {
     restore: (value, row) => s.cleanValue(row.type, value, richOpts),
   });
   documentRoutes('/entries/([^/]+)', 1, PAGE_SCOPE, pageDoc);
-  documentRoutes(`${ITEMS}/([\\w-]+)`, 2, COLLECTION_SCOPE, (name, id) => ctx.itemDoc(name, id));
-  documentRoutes(`${ITEMS}/([\\w-]+)/translations/([a-z]{2,3})`, 3, COLLECTION_SCOPE, (name, id, lang) =>
-    ctx.translationDoc(name, id, lang),
-  );
+  documentRoutes(`${ITEMS}/([\\w-]+)`, 2, ITEM_SCOPE, (name, id) => ctx.itemDoc(name, id));
+  documentRoutes(`${ITEMS}/([\\w-]+)/translations/([a-z]{2,3})`, 3, ITEM_SCOPE, (name, id, lang) => ctx.translationDoc(name, id, lang));
 
   // A scheduled publication whose time has come is announced only if it is still there: cancelling it, unpublishing
   // or deleting the item removes it from the document (once replaced by a later one it is in the history).

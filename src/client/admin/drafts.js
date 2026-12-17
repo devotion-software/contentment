@@ -232,12 +232,51 @@ export async function commentsDialog(doc, path) {
   });
 }
 
-/** Limits for a person or token: which collections, which page keys. Returns { box, read } (read gives a scope or null). */
+/**
+ * Limits for a person or token: which collections (and, in each, all items, the ones they add, or chosen ones), which
+ * page keys, and which uploads. Returns { box, read } (read gives a scope or null).
+ */
 export function scopeEditor(current, withPages = true) {
-  const picks = collections.map((c) => ({
-    c,
-    box: el('input', { type: 'checkbox', checked: !current?.collections || current.collections.includes(c.name) }),
-  }));
+  const picks = collections.map((c) => {
+    const box = el('input', { type: 'checkbox', checked: !current?.collections || current.collections.includes(c.name) });
+    const limit = current?.items?.[c.name];
+    const mode = el('select', { 'aria-label': `Which ${c.label} items` });
+    mode.append(
+      ...[
+        ['all', 'All items'],
+        ['own', 'Only items they add'],
+        ['some', 'Only chosen items'],
+      ].map(([v, t]) => el('option', { value: v, textContent: t })),
+    );
+    mode.value = limit?.ids ? 'some' : limit?.own ? 'own' : 'all';
+    const chosen = new Set(limit?.ids ?? []);
+    const list = el('div', { className: 'subform' });
+    let loaded = false;
+    const draw = async () => {
+      list.hidden = mode.value !== 'some';
+      mode.disabled = !box.checked;
+      if (list.hidden || loaded) return;
+      loaded = true;
+      list.replaceChildren(el('p', { className: 'muted', textContent: 'Loading…' }));
+      const options = await api(`/collections/${encodeURIComponent(c.name)}/options`);
+      list.replaceChildren(
+        ...(options.length
+          ? options.map((o) => {
+              const tick = el('input', {
+                type: 'checkbox',
+                checked: chosen.has(o.id),
+                onchange: () => (tick.checked ? chosen.add(o.id) : chosen.delete(o.id)),
+              });
+              return el('label', {}, tick, o.title);
+            })
+          : [el('p', { className: 'muted', textContent: 'No items yet.' })]),
+      );
+    };
+    mode.onchange = guard(draw);
+    box.addEventListener('change', guard(draw));
+    draw();
+    return { c, box, mode, chosen, row: el('div', {}, el('label', {}, box, c.label), mode, list) };
+  });
   const mode = el('select');
   mode.append(
     ...[
@@ -251,26 +290,42 @@ export function scopeEditor(current, withPages = true) {
     placeholder: 'blog., about (comma separated)',
     value: Array.isArray(current?.pages) ? current.pages.join(', ') : '',
   });
+  const media = el('select');
+  media.append(
+    ...[
+      ['all', 'Upload and change any file'],
+      ['own', 'Upload, and change only their own files'],
+      ['none', 'No uploading or changing files'],
+    ].map(([v, t]) => el('option', { value: v, textContent: t })),
+  );
+  media.value = current?.media === false ? 'none' : current?.media === 'own' ? 'own' : 'all';
   const box = el(
     'div',
     { className: 'subform' },
-    ...(collections.length
-      ? [el('p', { textContent: 'Collections they can work in:' }), ...picks.map(({ c, box }) => el('label', {}, box, c.label))]
-      : []),
+    ...(collections.length ? [el('p', { textContent: 'Collections they can work in:' }), ...picks.map((p) => p.row)] : []),
     ...(withPages ? [field('Page content', mode), field('Key prefixes', prefixes)] : []),
+    field('Files', media),
   );
   return {
     box,
     read() {
       const scope = {};
-      const chosen = picks.filter((p) => p.box.checked).map((p) => p.c.name);
-      if (collections.length && chosen.length < collections.length) scope.collections = chosen;
+      const chosen = picks.filter((p) => p.box.checked);
+      if (collections.length && chosen.length < collections.length) scope.collections = chosen.map((p) => p.c.name);
+      const items = {};
+      for (const p of chosen) {
+        if (p.mode.value === 'own') items[p.c.name] = 'own';
+        if (p.mode.value === 'some') items[p.c.name] = [...p.chosen];
+      }
+      if (Object.keys(items).length) scope.items = items;
       if (withPages && mode.value === 'none') scope.pages = false;
       if (withPages && mode.value === 'some')
         scope.pages = prefixes.value
           .split(',')
           .map((x) => x.trim())
           .filter(Boolean);
+      if (media.value === 'own') scope.media = 'own';
+      if (media.value === 'none') scope.media = false;
       return Object.keys(scope).length ? scope : null;
     },
   };
@@ -280,6 +335,12 @@ export const describeScope = (scope) =>
     ? [
         scope.collections && `collections: ${scope.collections.join(', ') || 'none'}`,
         scope.pages === false ? 'no page content' : Array.isArray(scope.pages) ? `pages: ${scope.pages.join(', ')}` : null,
+        ...Object.entries(scope.items ?? {}).map(([name, l]) =>
+          l.ids
+            ? `${name}: ${l.ids.length} chosen item${l.ids.length === 1 ? '' : 's'}${l.own ? ' they added' : ''}`
+            : `${name}: items they add`,
+        ),
+        scope.media === false ? 'no file changes' : scope.media === 'own' ? 'their own files' : null,
       ]
         .filter(Boolean)
         .join(' · ')

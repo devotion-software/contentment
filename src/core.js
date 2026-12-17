@@ -8,10 +8,11 @@ import * as s from './security.js';
 import { defineLanguages, defineSeo } from './seo.js';
 import { createImages } from './images.js';
 import { createHooks, defineWebhooks } from './webhooks.js';
-import { allowsPage, allowsCollection } from './access.js';
+import { allowsPage, allowsCollection, allowsItem, limitsItems, allowsNewItem, allowsUpload, allowsMedia } from './access.js';
+import { ownerOf } from './core/drafts.js';
 import { sharedLimiter, defineLimitStore } from './limits.js';
 import { defineCollections, PAGES_COLLECTION } from './collections.js';
-import { HttpError, RANK, BASE_HEADERS, json } from './core/shared.js';
+import { HttpError, RANK, BASE_HEADERS, json, itemPath } from './core/shared.js';
 import { setupUsers } from './core/users.js';
 import { setupSessions } from './core/sessions.js';
 import { setupDocuments } from './core/documents.js';
@@ -202,7 +203,9 @@ export function createCMS({
   /*
    * access is a role (or null for public routes), or { role, tokens, scope, quiet }:
    * - tokens: true lets API tokens use the route. Routes are closed to tokens unless they say so.
-   * - scope: { page: i } or { collection: i } names the URL parameter that a scoped person must have access to.
+   * - scope: { page: i } or { collection: i } names the URL parameter that a scoped person must have access to;
+   *   { collection: i, item: j } an item of that collection, { collection: i, create: true } adding one to it;
+   *   { upload: true } adding a file, { media: i } changing or removing the file with that id.
    */
   const route = (method, pattern, access, fn) => {
     const { role = null, tokens = false, scope, quiet } = access !== null && typeof access === 'object' ? access : { role: access };
@@ -358,6 +361,21 @@ export function createCMS({
           throw new HttpError(403, 'You do not have access to this page content');
         if (r.scope.collection !== undefined && !allowsCollection(user.scope, params[r.scope.collection]))
           throw new HttpError(403, 'You do not have access to this collection');
+        const name = params[r.scope.collection];
+        if (r.scope.item !== undefined && limitsItems(user.scope, name)) {
+          const id = params[r.scope.item];
+          // Only well-formed ids name an item; anything else is not one of theirs either.
+          const row = /^[a-f0-9]{24}$/.test(id) ? await records.read(itemPath(name, id)) : null;
+          if (!allowsItem(user.scope, name, id, row, ownerOf(user))) throw new HttpError(403, 'You do not have access to this item');
+        }
+        if (r.scope.create && !allowsNewItem(user.scope, name))
+          throw new HttpError(403, 'Your access is limited to some items here, so you cannot add new ones');
+        if (r.scope.upload && !allowsUpload(user.scope)) throw new HttpError(403, 'Your access does not include uploading files');
+        if (r.scope.media !== undefined) {
+          const id = params[r.scope.media];
+          const meta = /^[\w-]+$/.test(id) ? await records.read(`meta/${id}.json`) : null;
+          if (!allowsMedia(user.scope, meta, user.id)) throw new HttpError(403, 'You can only change files you uploaded');
+        }
       }
       const response = await r.fn({ req, url, user, ip, params });
       if (mutating && user && response.status < 400 && !r.quiet) await ctx.audit(user, ip, `${req.method} ${r.pattern}`, params);

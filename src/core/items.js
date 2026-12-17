@@ -2,7 +2,7 @@
 import { randomBytes } from 'node:crypto';
 import * as s from '../security.js';
 import { Conflict } from '../storage.js';
-import { allowsCollection } from '../access.js';
+import { allowsCollection, allowsItem, limitsItems } from '../access.js';
 import { itemUrl, prefixPath } from '../seo.js';
 import {
   cleanItem,
@@ -22,7 +22,20 @@ import {
   cleanTranslation,
   mergeTranslation,
 } from '../collections.js';
-import { HttpError, RANK, PAGE, liveOf, exists, itemPath, json, readJson, forTokens, COLLECTION_SCOPE } from './shared.js';
+import {
+  HttpError,
+  RANK,
+  PAGE,
+  liveOf,
+  exists,
+  itemPath,
+  json,
+  readJson,
+  forTokens,
+  COLLECTION_SCOPE,
+  ITEM_SCOPE,
+  NEW_ITEM_SCOPE,
+} from './shared.js';
 import { ownerOf, draftsOf, personal, checkOwnRev, checkSeenRev, setOwnDraft, describeFor, visibleTo, previewValue } from './drafts.js';
 
 export const ITEMS = '/collections/([a-z][a-z0-9_-]*)/items';
@@ -409,7 +422,10 @@ export function setupItems(ctx) {
     const c = collectionFor(name);
     const term = (url.searchParams.get('search') ?? '').toLowerCase();
     const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0);
-    if (!term) {
+    // Someone limited to some items sees only those, so the list is read whole and filtered.
+    const limited = user.role !== 'admin' && limitsItems(user.scope, c.name);
+    const theirs = (r) => !limited || allowsItem(user.scope, c.name, r.id, r, ownerOf(user));
+    if (!term && !limited) {
       // No search: order by last change using the listing alone and read only the rows on this page.
       const names = (await records.keys(`items/${c.name}/`)).slice().sort((a, b) => b.modified - a.modified || (a.key < b.key ? 1 : -1));
       // Items nobody has published and whose drafts are not shared with this person stay out of sight.
@@ -427,15 +443,15 @@ export function setupItems(ctx) {
     // On a database, it narrows the search to the items whose text holds the term, drafts included; each is then checked
     // here as before (what this person may see). Terms with JSON punctuation are searched the long way.
     let candidates;
-    if (storage.index && !/["\\[\]{},:]/.test(term)) {
+    if (term && storage.index && !/["\\[\]{},:]/.test(term)) {
       await prepare(c);
       candidates = (await Promise.all((await storage.index.dashboard(c.name, term)).map((k) => records.read(k)))).filter(Boolean);
     }
     const rows = (candidates ?? (await records.list(`items/${c.name}/`)))
-      .filter((r) => exists(r) && visibleTo(r, user))
+      .filter((r) => exists(r) && visibleTo(r, user) && theirs(r))
       .map((r) => describeFor(r, user))
-      .filter((e) => `${e.slug} ${JSON.stringify([e.value, e.shared.map((d) => d.value)])}`.toLowerCase().includes(term))
-      .sort((a, b) => b.createdAt - a.createdAt);
+      .filter((e) => !term || `${e.slug} ${JSON.stringify([e.value, e.shared.map((d) => d.value)])}`.toLowerCase().includes(term))
+      .sort((a, b) => (term ? b.createdAt - a.createdAt : b.updatedAt - a.updatedAt || b.createdAt - a.createdAt));
     return json({ total: rows.length, items: await withTranslations(c, rows.slice(offset, offset + PAGE), user) });
   });
 
@@ -444,7 +460,7 @@ export function setupItems(ctx) {
     if (!exists(row) || !visibleTo(row, user)) throw new HttpError(404, 'No such content');
     return row;
   };
-  route('GET', `${ITEMS}/([\\w-]+)`, forTokens('editor', COLLECTION_SCOPE), async ({ user, params: [name, id] }) =>
+  route('GET', `${ITEMS}/([\\w-]+)`, forTokens('editor', ITEM_SCOPE), async ({ user, params: [name, id] }) =>
     json(describeFor(seeable(await records.read(itemDoc(name, id).path), user), user)),
   );
 
@@ -460,7 +476,7 @@ export function setupItems(ctx) {
     lang: doc.lang,
     slug: row?.slug ?? null,
   });
-  route('GET', TRANSLATION, forTokens('editor', COLLECTION_SCOPE), async ({ user, params: [name, id, lang] }) => {
+  route('GET', TRANSLATION, forTokens('editor', ITEM_SCOPE), async ({ user, params: [name, id, lang] }) => {
     const doc = translationDoc(name, id, lang);
     seeable(await records.read(itemPath(doc.c.name, id)), user);
     const row = await records.read(doc.path);
@@ -468,7 +484,7 @@ export function setupItems(ctx) {
   });
   // Saving changes the person's own draft of the translation. Its slug is chosen the first time one is given (or
   // the title is translated) and then kept for good, like the item's own.
-  route('PUT', TRANSLATION, forTokens('editor', COLLECTION_SCOPE), async ({ req, user, params: [name, id, lang] }) => {
+  route('PUT', TRANSLATION, forTokens('editor', ITEM_SCOPE), async ({ req, user, params: [name, id, lang] }) => {
     const doc = translationDoc(name, id, lang);
     const item = seeable(await records.read(itemPath(doc.c.name, id)), user);
     const { value, rev, slug: wanted } = await readJson(req);
@@ -487,7 +503,7 @@ export function setupItems(ctx) {
     return json(describeTranslation(doc, row, user));
   });
   // Takes one language's translation off the site: that language shows the default language's text again.
-  route('POST', `${TRANSLATION}/unpublish`, forTokens('publisher', COLLECTION_SCOPE), async ({ req, user, params: [name, id, lang] }) => {
+  route('POST', `${TRANSLATION}/unpublish`, forTokens('publisher', ITEM_SCOPE), async ({ req, user, params: [name, id, lang] }) => {
     const doc = translationDoc(name, id, lang);
     const { rev } = await readJson(req);
     const row = await records.update(doc.path, async (old) => {
@@ -528,7 +544,7 @@ export function setupItems(ctx) {
     return slug;
   }
 
-  route('POST', ITEMS, forTokens('editor', COLLECTION_SCOPE), async ({ req, user, params: [name] }) => {
+  route('POST', ITEMS, forTokens('editor', NEW_ITEM_SCOPE), async ({ req, user, params: [name] }) => {
     const c = collectionFor(name);
     const { value, slug: wanted } = await readJson(req);
     const clean = cleanItem(c, value, richOpts);
@@ -536,12 +552,13 @@ export function setupItems(ctx) {
     // The slug is fixed for good, so links to the item keep working.
     const slug = await claimSlug(c, slugify(wanted || clean[c.titleField]), id);
     // A new item is its maker's draft until they share or publish it.
-    const row = setOwnDraft({ id, slug, createdAt: Date.now(), rev: 0, releases: [], drafts: {} }, clean, user);
+    // createdBy: whose item it is, for people limited to their own items.
+    const row = setOwnDraft({ id, slug, createdAt: Date.now(), createdBy: ownerOf(user), rev: 0, releases: [], drafts: {} }, clean, user);
     await records.create(itemPath(c.name, id), row);
     return json(describeFor(row, user), 201);
   });
 
-  route('PUT', `${ITEMS}/([\\w-]+)`, forTokens('editor', COLLECTION_SCOPE), async ({ req, user, params: [name, id] }) => {
+  route('PUT', `${ITEMS}/([\\w-]+)`, forTokens('editor', ITEM_SCOPE), async ({ req, user, params: [name, id] }) => {
     const doc = itemDoc(name, id);
     const { value, rev } = await readJson(req);
     return json(
@@ -557,7 +574,7 @@ export function setupItems(ctx) {
     );
   });
 
-  route('POST', `${ITEMS}/([\\w-]+)/unpublish`, forTokens('publisher', COLLECTION_SCOPE), async ({ req, user, params: [name, id] }) => {
+  route('POST', `${ITEMS}/([\\w-]+)/unpublish`, forTokens('publisher', ITEM_SCOPE), async ({ req, user, params: [name, id] }) => {
     const doc = itemDoc(name, id);
     const { rev } = await readJson(req);
     const row = await records.update(doc.path, async (old) => {
@@ -576,7 +593,7 @@ export function setupItems(ctx) {
     return json(describeFor(row, user));
   });
 
-  route('DELETE', `${ITEMS}/([\\w-]+)`, forTokens('editor', COLLECTION_SCOPE), async ({ req, user, params: [name, id] }) => {
+  route('DELETE', `${ITEMS}/([\\w-]+)`, forTokens('editor', ITEM_SCOPE), async ({ req, user, params: [name, id] }) => {
     const doc = itemDoc(name, id);
     const { rev } = await readJson(req);
     let slug,
@@ -672,6 +689,9 @@ export function setupItems(ctx) {
     forTokens('publisher', COLLECTION_SCOPE),
     async ({ req, user, ip, params: [name] }) => {
       const c = nestedFor(name);
+      // The arrangement places every item, so someone limited to some of them cannot change it.
+      if (user.role !== 'admin' && limitsItems(user.scope, c.name))
+        throw new HttpError(403, 'Your access is limited to some items here, so you cannot rearrange them');
       const { nodes, rev } = await readJson(req);
       const existing = new Set((await records.list(`items/${c.name}/`)).filter(exists).map((r) => r.id));
       const checked = checkTree(c, nodes, existing);

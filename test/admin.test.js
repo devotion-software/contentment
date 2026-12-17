@@ -179,6 +179,112 @@ test('scopes limit people to some collections and page keys; admins are never li
   assert.equal((await broken('POST', '/collections/posts/items', { value: { title: 'x' } })).status, 403);
 });
 
+test('scopes limit people to some items and to their own uploads', async (t) => {
+  const { PNG } = await import('./fixtures.js');
+  const { api, as, cms } = await setup(t, { collections }, 'admin');
+  const add = async (who, title) => (await who('POST', '/collections/posts/items', { value: { title } })).data;
+  // Published, so others can see them at all.
+  const live = async (title) => {
+    const made = await add(api, title);
+    return (await api('POST', `/collections/posts/items/${made.id}/publish`, { rev: made.rev })).data;
+  };
+  const [a, b] = [await live('A'), await live('B')];
+
+  // Chosen items: only those, and no new ones.
+  const chosen = await as({ id: 'c', email: 'c@x.test', role: 'publisher', scope: { items: { posts: [a.id] } } });
+  assert.equal((await chosen('PUT', `/collections/posts/items/${a.id}`, { value: { title: 'A2' }, rev: a.rev })).status, 200);
+  assert.equal((await chosen('PUT', `/collections/posts/items/${b.id}`, { value: { title: 'B2' }, rev: b.rev })).status, 403);
+  assert.equal((await chosen('GET', `/collections/posts/items/${b.id}`)).status, 403);
+  assert.equal((await chosen('POST', `/collections/posts/items/${b.id}/publish`, { rev: b.rev })).status, 403);
+  assert.equal((await chosen('DELETE', `/collections/posts/items/${b.id}`)).status, 403);
+  assert.equal((await chosen('GET', '/collections/posts/items/not-an-id')).status, 403);
+  assert.equal((await chosen('POST', '/collections/posts/items', { value: { title: 'New' } })).status, 403);
+  // Other collections are not limited by it.
+  assert.equal((await chosen('POST', '/collections/products/items', { value: { name: 'Hat' } })).status, 201);
+  // Lists, with or without a search, hold only their items.
+  assert.deepEqual(
+    (await chosen('GET', '/collections/posts/items')).data.items.map((i) => i.id),
+    [a.id],
+  );
+  assert.deepEqual(
+    (await chosen('GET', '/collections/posts/items?search=b')).data.items.map((i) => i.id),
+    [],
+  );
+  assert.equal((await chosen('GET', '/me')).data.user.scope.items.posts.ids[0], a.id);
+
+  // Their own: they can add items, and change only those they added.
+  const own = await as({ id: 'o', email: 'o@x.test', role: 'editor', scope: { items: { posts: 'own' } } });
+  const mine = await add(own, 'Mine');
+  assert.ok(mine.id);
+  assert.equal((await own('PUT', `/collections/posts/items/${mine.id}`, { value: { title: 'Mine 2' }, rev: mine.rev })).status, 200);
+  assert.equal((await own('PUT', `/collections/posts/items/${a.id}`, { value: { title: 'x' }, rev: 0 })).status, 403);
+  assert.deepEqual(
+    (await own('GET', '/collections/posts/items')).data.items.map((i) => i.id),
+    [mine.id],
+  );
+  const overview = (await own('GET', '/overview')).data;
+  assert.ok(!JSON.stringify(overview).includes(a.id), 'the overview leaves out items they cannot work on');
+
+  // Uploads.
+  const upload = async (user, body = PNG) => {
+    const h = { 'x-test-user': JSON.stringify(user) };
+    const me = await (await cms.handle(new Request('https://site.test/cms/api/me', { headers: h }))).json();
+    const res = await cms.handle(
+      new Request('https://site.test/cms/api/media?name=p.png', {
+        method: 'POST',
+        body,
+        headers: { ...h, origin: 'https://site.test', 'x-csrf-token': me.csrf },
+      }),
+    );
+    return { status: res.status, data: await res.json() };
+  };
+  const theirs = { id: 'm', email: 'm@x.test', role: 'publisher', scope: { media: 'own' } };
+  const other = await upload({ id: 'admin', email: 'p@x.test', role: 'admin' });
+  const own2 = await upload(theirs);
+  assert.deepEqual([other.status, own2.status], [201, 201]);
+  const m = await as(theirs);
+  assert.equal((await m('PATCH', `/media/${own2.data.id}`, { alt: 'mine' })).status, 200);
+  assert.equal((await m('PATCH', `/media/${other.data.id}`, { alt: 'not mine' })).status, 403);
+  assert.equal((await m('DELETE', `/media/${other.data.id}`)).status, 403);
+  assert.equal((await m('POST', `/media/${other.data.id}/duplicate`)).status, 201, 'copying is adding a file of their own');
+  assert.equal((await m('GET', '/media')).data.length >= 2, true, 'they still see and use every file');
+  assert.equal((await m('DELETE', `/media/${own2.data.id}`)).status, 200);
+  const none = { id: 'n', email: 'n@x.test', role: 'publisher', scope: { media: false } };
+  assert.equal((await upload(none)).status, 403);
+  assert.equal((await (await as(none))('POST', '/media/from-url', { url: 'https://example.com/a.png' })).status, 403);
+
+  // Checked when set.
+  const { cleanScope } = await import('../src/access.js');
+  const { defineCollections } = await import('../src/collections.js');
+  const known = defineCollections(collections);
+  for (const scope of [
+    { items: { nope: 'own' } },
+    { items: { posts: ['short'] } },
+    { items: { posts: 'mine' } },
+    { collections: ['products'], items: { posts: 'own' } },
+    { media: 'some' },
+  ])
+    assert.throws(() => cleanScope(scope, known), Error, JSON.stringify(scope));
+  assert.deepEqual(cleanScope({ items: { posts: [a.id, a.id] }, media: 'own' }, known), {
+    items: { posts: { ids: [a.id] } },
+    media: 'own',
+  });
+  // Limits a host gives that cannot be read mean no access, as before.
+  const broken = await as({ id: 'z', email: 'z@x.test', role: 'editor', scope: { items: { posts: 'everything' } } });
+  assert.equal((await broken('POST', '/collections/posts/items', { value: { title: 'x' } })).status, 403);
+});
+
+test('scopes narrow: a token never reaches further than its owner', async () => {
+  const { narrow } = await import('../src/access.js');
+  const A = 'a'.repeat(24);
+  const B = 'b'.repeat(24);
+  assert.deepEqual(narrow({ items: { posts: { ids: [A, B] } } }, { items: { posts: { ids: [B], own: true } } }), {
+    items: { posts: { ids: [B], own: true } },
+  });
+  assert.deepEqual(narrow({ items: { posts: { own: true } } }, { media: 'own' }), { items: { posts: { own: true } }, media: 'own' });
+  assert.deepEqual(narrow({ media: false }, { media: 'own' }).media, false);
+});
+
 test('review: editors ask, publishers approve or send back; comments', async (t) => {
   const events = [];
   const { api, as } = await setup(t, { collections, onPublish: (e) => events.push(e.event) }, 'publisher');

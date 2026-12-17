@@ -1,8 +1,8 @@
 // The dashboard's home page: what needs doing, for the person asking, in one request; and their own layout of it.
-import { allowsPage, allowsCollection } from '../access.js';
+import { allowsPage, allowsCollection, allowsItem } from '../access.js';
 import { VERSION } from '../version.js';
 import { HttpError, RANK, exists, liveOf, userPath, json, readJson } from './shared.js';
-import { describeFor, draftsOf } from './drafts.js';
+import { describeFor, draftsOf, ownerOf } from './drafts.js';
 
 /** The home page's widgets, as the dashboard knows them. A layout may only name these. */
 export const WIDGETS = ['todo', 'drafts', 'scheduled', 'content', 'activity', 'health', 'shortcuts', 'updates'];
@@ -67,6 +67,7 @@ export function setupOverview(ctx) {
       let live = 0;
       let all = 0;
       for (const r of (await records.list(`items/${c.name}/`)).filter(exists)) {
+        if (!admin && !allowsItem(user.scope, c.name, r.id, r, ownerOf(user))) continue;
         all++;
         if (liveOf(r)) live++;
         const e = describeFor(r, user);
