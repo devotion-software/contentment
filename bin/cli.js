@@ -21,6 +21,7 @@ const USAGE = `Usage: contentment <command> [options]
   reset-2fa <email>              turn off two-step sign-in for someone who lost their device
   reset-passkeys <email>         remove someone's passkeys (lost devices); they sign in another way
   disable-code                   switch every code snippet off at once (an admin switches them on again)
+  verify-log                     check the activity log has not been changed (exit code 1 if it has)
   export <file|->                write everything (content, uploads, history, accounts) to one file
                                  --without-users leaves out accounts and API tokens
   import <file>                  restore an export into an EMPTY store (--force merges over existing data)
@@ -42,6 +43,7 @@ Storage environment (default: files in ./cms-data):
 Mail environment (read by mailFromEnv() in your server code):
   CONTENTMENT_MAIL_FROM with CONTENTMENT_RESEND_API_KEY or CONTENTMENT_SMTP_URL
 CMS_PASSWORD sets the password for create-user; otherwise you are asked.
+CONTENTMENT_AUDIT_KEY is the activity log's key for verify-log when the config does not give audit.key.
 Exit code 1 means a problem was found. Output never includes secrets.`;
 
 const argv = process.argv.slice(2);
@@ -114,6 +116,7 @@ if (
     'reset-2fa',
     'reset-passkeys',
     'disable-code',
+    'verify-log',
     'export',
     'import',
   ].includes(command) ||
@@ -164,7 +167,11 @@ try {
       })),
     });
   } else {
-    cms = createCMS(await options());
+    const o = await options();
+    // The log's key for verify-log, from the environment when the config does not give one.
+    if (command === 'verify-log' && process.env.CONTENTMENT_AUDIT_KEY && o.audit !== false && !o.audit?.key)
+      o.audit = { ...o.audit, key: process.env.CONTENTMENT_AUDIT_KEY };
+    cms = createCMS(o);
     if (command === 'check-storage') {
       await cms.checkStorage();
       console.log('Storage is working');
@@ -234,6 +241,18 @@ try {
         for (const c of report.checks) console.log(`${c.ok ? 'ok  ' : 'FAIL'} ${c.name}${c.detail ? ': ' + c.detail : ''}`);
       }
       process.exitCode = report.ok ? 0 : 1;
+    } else if (command === 'verify-log') {
+      const r = await cms.verifyAudit();
+      if (asJson) print(r);
+      else {
+        console.log(
+          `${r.entries} entries checked${r.unchained ? ` (${r.unchained} from before the chain, not checked)` : ''}, ${r.signed ? 'signed with audit.key' : 'hashed without a key'}`,
+        );
+        for (const p of r.problems) console.log(`  ✗ ${p}`);
+        console.log(r.ok ? 'The activity log is intact.' : 'The activity log has been changed.');
+        if (r.head) console.log(`Head: #${r.head.seq} ${r.head.hash} (keep a copy elsewhere to catch the newest entries being removed)`);
+      }
+      process.exitCode = r.ok ? 0 : 1;
     } else if (command === 'disable-code') {
       await cms.disableCode();
       console.log('Code snippets are switched off. They are kept: an admin can switch them on again on the dashboard (Code).');

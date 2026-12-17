@@ -427,7 +427,11 @@ export interface CMSOptions {
   /** Called after publishing and the other events, e.g. to refresh a framework's cache. */
   onPublish?: (event: HookEvent) => unknown;
   /** false turns the activity log off. Default: kept for 365 days. */
-  audit?: false | { retainDays?: number };
+  /**
+   * The activity log. `key`: a secret (32+ characters, from an environment variable) that signs each entry, so
+   * someone who can write to storage cannot change or remove entries without verifyAudit() noticing.
+   */
+  audit?: false | { retainDays?: number; ip?: boolean; key?: string };
   sso?: SsoOption;
   /**
    * Pages editors create, archive and delete on the dashboard's Pages screen (title, address, description, sections).
@@ -530,6 +534,15 @@ export interface CMS {
   /** Returns the new person's id. */
   createUser(email: string, password: string, role?: Role): Promise<string>;
   setPassword(email: string, password: string): Promise<void>;
+  /** Checks the activity log has not been changed: every entry's hash, and that each follows the one before. */
+  verifyAudit(): Promise<{
+    ok: boolean;
+    signed: boolean;
+    entries: number;
+    unchained: number;
+    head: { seq: number; hash: string } | null;
+    problems: string[];
+  }>;
   resetTotp(email: string): Promise<void>;
   resetPasskeys(email: string): Promise<number>;
   /** What new passwords need, in words (the passwords option). */

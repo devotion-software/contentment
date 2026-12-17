@@ -481,6 +481,8 @@ export function createCMS({
     previewOk: ctx.previewOk,
     imagesEnabled: async () => !!(await imagesReady),
     setPassword: ctx.setPassword,
+    /** Checks the activity log's chain: { ok, signed, entries, unchained, head, problems }. */
+    verifyAudit: () => ctx.verifyAudit(),
     /** What new passwords need, in words (the passwords option). */
     passwordHint: ctx.passwordRules.hint,
     /** The ways in built-in logins offer (the signIn option): password, email, passkey. */

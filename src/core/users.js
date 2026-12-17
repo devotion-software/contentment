@@ -1,4 +1,5 @@
 // People, API tokens and the activity log: /users, /tokens and /audit, plus the account helpers the CLI uses.
+import { createHmac } from 'node:crypto';
 import * as s from '../security.js';
 import { cleanScope } from '../access.js';
 import { HttpError, RANK, CAPS, userPath, tokenPath, publicUser, json, readJson, forTokens } from './shared.js';
@@ -16,35 +17,133 @@ export function setupUsers(ctx) {
 
   // ---- Activity log ------------------------------------------------------------------
   // One small record per change. Only who, what and where are kept: never passwords, tokens or content.
+  /*
+   * Entries form a chain: each holds its number (seq), the previous entry's hash (prev) and its own hash, over every
+   * other field. audit/chain.json holds the newest entry's number and hash, and the last one pruned. With audit.key
+   * (a secret kept out of storage) the hashes are HMACs, so someone who can write to storage but does not know the key
+   * cannot change, add or remove an entry without verifyAudit() noticing; without it, a plain hash still catches
+   * edits by anyone who does not rebuild the whole chain. Removing the newest entries and winding chain.json back is
+   * caught only against a copy of the head kept elsewhere (verifyAudit returns it).
+   */
   const auditOn = auditOption !== false;
   const retainMs = (auditOption?.retainDays ?? 365) * 86400000;
+  const auditKey = auditOption?.key;
+  if (auditKey !== undefined && (typeof auditKey !== 'string' || auditKey.length < 32))
+    throw new TypeError('audit.key must be a secret of at least 32 characters (keep it in an environment variable)');
   const AUDIT_ID = /^\d{13}-[\w-]{8}$/;
+  const CHAIN = 'audit/chain.json';
+  const isEntryKey = (k) => AUDIT_ID.test(k.slice(6, -5));
+  /** The same text for the same fields, whatever order they were stored in. */
+  const canonical = (o) =>
+    JSON.stringify(
+      Object.keys(o)
+        .filter((k) => k !== 'hash' && o[k] !== undefined)
+        .sort()
+        .map((k) => [k, o[k]]),
+    );
+  const hashOf = (entry) =>
+    auditKey ? createHmac('sha256', auditKey).update(canonical(entry)).digest('hex') : s.sha256(`contentment-audit:${canonical(entry)}`);
+  const prunedHash = (p) => hashOf({ pruned: p.seq, at: p.at, last: p.hash });
+
   async function audit(who, ip, action, params = [], extra) {
     if (!auditOn) return;
     try {
       const at = Date.now();
       const id = `${String(at).padStart(13, '0')}-${s.token().slice(0, 8)}`;
-      await records.create(`audit/${id}.json`, {
+      const fields = {
+        ...extra,
         at,
         by: String(who?.email ?? who ?? 'system').slice(0, 200),
         role: who?.role,
         action: action.replace(/\(\[[^)]*\)\+?|\([^)]*\)/g, ':id'),
         target: params.map((p) => String(p).slice(0, 80)).join(' / ') || undefined,
         ip: auditOption?.ip === false ? undefined : ip,
-        ...extra,
+      };
+      // The head moves first, so two servers never give out the same number; the entry is written straight after.
+      let entry;
+      await records.update(CHAIN, (head) => {
+        const seq = (head?.seq ?? 0) + 1;
+        entry = { ...fields, id, seq, prev: head?.hash ?? null };
+        entry.hash = hashOf(entry);
+        return { ...head, seq, hash: entry.hash };
       });
+      await records.create(`audit/${id}.json`, entry);
       if (Math.random() < 0.02) await pruneAudit();
     } catch (e) {
       console.error('[contentment] could not write the activity log:', e.message);
     }
   }
+  /** Every entry, with the key it is stored under. */
+  async function readEntries() {
+    const keys = (await storage.list('audit/')).map((x) => x.key).filter(isEntryKey);
+    return (await Promise.all(keys.map(async (key) => ({ key, e: await records.read(key) })))).filter((x) => x.e);
+  }
   async function pruneAudit() {
-    const cutoff = String(Date.now() - retainMs).padStart(13, '0');
-    const old = (await storage.list('audit/'))
-      .map((x) => x.key)
-      .filter((k) => k.slice(6, 19) < cutoff)
+    const cutoff = Date.now() - retainMs;
+    const batch = (await readEntries())
+      .filter(({ e }) => e.at < cutoff)
+      .sort((x, y) => (x.e.seq ?? 0) - (y.e.seq ?? 0) || x.e.at - y.e.at)
       .slice(0, 200);
-    for (const k of old) await records.remove(k);
+    // The head remembers the newest entry pruned (signed), so the oldest remaining one still links to something.
+    const last = batch.filter(({ e }) => e.seq).at(-1)?.e;
+    if (last)
+      await records.update(CHAIN, (head) => {
+        if (head?.pruned && head.pruned.seq >= last.seq) return null;
+        const pruned = { seq: last.seq, at: last.at, hash: last.hash };
+        return { ...head, pruned: { ...pruned, mac: prunedHash(pruned) } };
+      });
+    for (const { key } of batch) await records.remove(key);
+  }
+
+  /**
+   * Checks every entry's hash and that each links to the one before, from the last pruned entry to the head.
+   * Entries from before the chain existed are counted, not checked.
+   */
+  async function verifyAudit() {
+    const head = await records.read(CHAIN);
+    const all = (await readEntries()).map((x) => x.e);
+    const chained = all.filter((e) => Number.isInteger(e.seq)).sort((a, b) => a.seq - b.seq);
+    const problems = [];
+    const say = (m) => problems.length < 50 && problems.push(m);
+    const gap = (from, to) => say(from === to ? `Entry #${from} is missing` : `Entries #${from} to #${to} are missing`);
+    const UNKNOWN = Symbol('unknown');
+    let prev = null;
+    let expect = 1;
+    if (head?.pruned) {
+      const { mac, ...p } = head.pruned;
+      if (!s.sameSecret(String(mac ?? ''), prunedHash(p))) say('The record of pruned entries has been changed');
+      else {
+        prev = p.hash;
+        expect = p.seq + 1;
+        // A day's grace for clocks and the retention setting changing.
+        if (p.at > Date.now() - retainMs + 86400000) say(`Entries up to #${p.seq} were removed before the end of the retention period`);
+      }
+    }
+    const last = head?.seq ?? 0;
+    for (const e of chained) {
+      if (e.seq < expect) say(`Entry #${e.seq} should have been pruned, or is out of place`);
+      else if (e.seq > last) say(`Entry #${e.seq} comes after the newest entry`);
+      else {
+        if (e.seq > expect) gap(expect, e.seq - 1);
+        const intact = s.sameSecret(String(e.hash ?? ''), hashOf(e));
+        if (!intact) say(`Entry #${e.seq} has been changed`);
+        // After a gap or a changed entry there is nothing trustworthy to link to, so the next link is not judged.
+        else if (e.seq === expect && prev !== UNKNOWN && e.prev !== prev) say(`Entry #${e.seq} does not follow the one before it`);
+        prev = intact ? e.hash : UNKNOWN;
+        expect = e.seq + 1;
+      }
+    }
+    if (expect <= last) gap(expect, last);
+    else if (last && prev !== UNKNOWN && prev !== head.hash) say('The newest entry does not match the chain head');
+    if (!head && chained.length) say('The chain head is missing');
+    return {
+      ok: !problems.length,
+      signed: !!auditKey,
+      entries: chained.length,
+      unchained: all.length - chained.length,
+      head: head ? { seq: head.seq, hash: head.hash } : null,
+      problems,
+    };
   }
 
   route('GET', '/audit', forTokens('admin'), async ({ url }) => {
@@ -53,6 +152,7 @@ export function setupUsers(ctx) {
     const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || 50));
     const keys = (await storage.list('audit/'))
       .map((x) => x.key)
+      .filter(isEntryKey)
       .sort()
       .reverse()
       .filter((k) => !before || k.slice(6, -5) < before);
@@ -60,6 +160,7 @@ export function setupUsers(ctx) {
     const rows = (await Promise.all(page.map((k) => records.read(k)))).filter(Boolean);
     return json({ events: rows, next: keys.length > limit ? page.at(-1).slice(6, -5) : null });
   });
+  route('GET', '/audit/verify', forTokens('admin'), async () => json(await verifyAudit()));
 
   // ---- Accounts ------------------------------------------------------------------
   /*
@@ -195,5 +296,5 @@ export function setupUsers(ctx) {
     });
   }
 
-  return { scopeOf, audit, createUser, userCount, setPassword, resetTotp };
+  return { scopeOf, audit, verifyAudit, createUser, userCount, setPassword, resetTotp };
 }

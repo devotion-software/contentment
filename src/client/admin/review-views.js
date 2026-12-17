@@ -71,8 +71,25 @@ export const reviewViews = {
       older.hidden = !next;
       if (!wrap.children.length) wrap.append(el('div', { className: 'empty', textContent: 'Nothing recorded yet.' }));
     };
+    // Whether the log is as it was written: each entry's hash, and that each follows the one before.
+    const check = el('p', { className: 'muted', role: 'status' });
+    const verify = button(
+      'Check the log',
+      guard(async () => {
+        check.textContent = 'Checking…';
+        const r = await api('/audit/verify');
+        check.textContent = r.ok
+          ? `Intact: ${r.entries} entries checked${r.signed ? ', signed with the site’s key' : ''}.`
+          : `Changed: ${r.problems.slice(0, 3).join('; ')}${r.problems.length > 3 ? '…' : ''}`;
+      }),
+    );
     await load();
-    return [head('Activity', 'Who changed what, newest first. Content itself is never recorded here.'), wrap, older];
+    return [
+      head('Activity', 'Who changed what, newest first. Content itself is never recorded here.'),
+      el('div', {}, verify, check),
+      wrap,
+      older,
+    ];
   },
 
   async Backup() {

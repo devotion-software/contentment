@@ -39,6 +39,110 @@ test('activity log can be turned off or stripped of addresses', async (t) => {
   assert.equal((await noIp.api('GET', '/audit')).data.events[0].ip, undefined);
 });
 
+test('activity log: a chain that shows changed, removed and added entries', async (t) => {
+  const { createStorage } = await import('../src/storage.js');
+  const KEY = 'a-long-secret-key-for-the-activity-log-0123';
+  for (const key of [undefined, KEY]) {
+    const { api, storage: config, cms } = await setup(t, { audit: { key } }, 'admin');
+    for (let i = 0; i < 5; i++) await api('POST', '/redirects', { from: `/a${i}`, to: '/b' });
+    const ok = (await api('GET', '/audit/verify')).data;
+    assert.deepEqual([ok.ok, ok.signed, ok.entries, ok.problems], [true, !!key, 5, []]);
+    assert.deepEqual(ok.head.seq, 5);
+    // The chain head is not an entry.
+    assert.equal((await api('GET', '/audit')).data.events.length, 5);
+
+    const store = createStorage(config);
+    t.after(() => store.close?.());
+    const keys = (await store.list('audit/'))
+      .map((x) => x.key)
+      .filter((k) => k !== 'audit/chain.json')
+      .sort();
+    const read = async (k) => JSON.parse((await store.get(k)).body);
+    const write = (k, v) => store.put(k, JSON.stringify(v));
+    const problems = async () => (await cms.verifyAudit()).problems;
+
+    // Changing an entry.
+    const third = await read(keys[2]);
+    await write(keys[2], { ...third, by: 'someone-else@x.test' });
+    assert.deepEqual(await problems(), [`Entry #${third.seq} has been changed`]);
+    // Rebuilding the entry's hash without the key: with a key it is still wrong; without one the entry passes, but
+    // the hash no longer matches what the next entry points to.
+    const { createHash } = await import('node:crypto');
+    const forged = { ...third, by: 'someone-else@x.test' };
+    const canonical = JSON.stringify(
+      Object.keys(forged)
+        .filter((k) => k !== 'hash')
+        .sort()
+        .map((k) => [k, forged[k]]),
+    );
+    forged.hash = createHash('sha256').update(`contentment-audit:${canonical}`).digest('hex');
+    await write(keys[2], forged);
+    assert.deepEqual(await problems(), [
+      key ? `Entry #${third.seq} has been changed` : `Entry #${third.seq + 1} does not follow the one before it`,
+    ]);
+    await write(keys[2], third);
+    assert.deepEqual(await problems(), []);
+
+    // Removing one.
+    const second = await read(keys[1]);
+    await store.delete(keys[1]);
+    assert.deepEqual(await problems(), ['Entry #2 is missing']);
+    await write(keys[1], second);
+    // Removing the newest.
+    const newest = await read(keys[4]);
+    await store.delete(keys[4]);
+    assert.ok((await problems()).includes('Entry #5 is missing'));
+    await write(keys[4], newest);
+    // Adding one after the head.
+    await write('audit/9999999999999-abcdefgh.json', { ...newest, seq: 6, prev: newest.hash, id: '9999999999999-abcdefgh' });
+    assert.ok((await problems()).includes('Entry #6 comes after the newest entry'));
+    await store.delete('audit/9999999999999-abcdefgh.json');
+    // A faked record of pruning is caught too.
+    const head = await read('audit/chain.json');
+    await write('audit/chain.json', { ...head, pruned: { seq: 1, at: 1, hash: 'x', mac: 'y' } });
+    assert.ok((await problems()).includes('The record of pruned entries has been changed'));
+    await write('audit/chain.json', head);
+  }
+  await assert.rejects(setup(t, { audit: { key: 'short' } }), /audit.key/);
+});
+
+test('activity log: pruning keeps the chain checkable', async (t) => {
+  const { api, storage: config, cms } = await setup(t, { audit: { retainDays: 1 } }, 'admin');
+  const { createStorage } = await import('../src/storage.js');
+  const store = createStorage(config);
+  t.after(() => store.close?.());
+  for (let i = 0; i < 4; i++) await api('POST', '/redirects', { from: `/p${i}`, to: '/b' });
+  // Entries from before the chain (no seq) are counted, not checked.
+  await store.put('audit/0000000000001-oldentry.json', JSON.stringify({ at: 1, by: 'x', action: 'OLD' }));
+  const before = await cms.verifyAudit();
+  assert.deepEqual([before.ok, before.unchained], [true, 1]);
+  // Age the two oldest past the retention period, then prune (as a 2% chance after each write does).
+  const keys = (await store.list('audit/'))
+    .map((x) => x.key)
+    .filter((k) => /\/\d{13}-/.test(k) && !k.includes('oldentry'))
+    .sort();
+  const two = Date.now() - 3 * 86400000;
+  for (const k of keys.slice(0, 2)) {
+    const e = JSON.parse((await store.get(k)).body);
+    await store.put(k, JSON.stringify({ ...e, at: two }));
+  }
+  const { Math: M } = globalThis;
+  const random = M.random;
+  M.random = () => 0;
+  try {
+    await api('POST', '/redirects', { from: '/last', to: '/b' });
+  } finally {
+    M.random = random;
+  }
+  // The aged entries (and the one from before the chain) are gone; the oldest left links to the last one pruned.
+  assert.equal((await api('GET', '/audit')).data.events.length, 3);
+  const after = await cms.verifyAudit();
+  assert.deepEqual([after.ok, after.entries, after.unchained, after.problems], [true, 3, 0, []]);
+  // The head remembers the newest entry pruned.
+  const head = JSON.parse((await store.get('audit/chain.json')).body);
+  assert.ok(head.pruned.seq === 2);
+});
+
 test('scopes limit people to some collections and page keys; admins are never limited', async (t) => {
   const { api, as } = await setup(t, { collections }, 'admin');
   const blogger = await as({ id: 'b', email: 'b@x.test', role: 'publisher', scope: { collections: ['posts'], pages: ['blog.'] } });

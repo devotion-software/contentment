@@ -649,6 +649,18 @@ comments. Webhooks and `onPublish` get `review_requested` and `changes_requested
 Never passwords, tokens or content. Admins read it in the Activity tab or `GET /cms/api/audit`. Kept 365 days (`audit: { retainDays }`),
 `audit: false` turns it off. Failed attempts and reads are not recorded.
 
+The log is a chain: each entry carries a number, its own hash and the hash of the one before, so a changed, added or
+removed entry shows up when it is checked (Activity → **Check the log**, `GET /cms/api/audit/verify`, or
+`npx contentment verify-log`). Give it a secret kept out of storage to sign each entry, so even someone who can write to
+storage cannot rebuild the chain:
+
+```js
+createCMS({ audit: { key: process.env.CONTENTMENT_AUDIT_KEY } }); // 32+ characters, e.g. openssl rand -base64 32
+```
+
+Removing the newest entries and winding the chain back is caught only against a copy of the head kept elsewhere: the
+check prints it (`Head: #1234 …`), so record it from time to time. Entries from before 1.0 are counted, not checked.
+
 **Backups and moving.** Dashboard, Backup tab, or `contentment export backup.ndjson` (`--without-users` leaves out accounts and API tokens).
 One text file with content, drafts, history, uploads and redirects. To restore, or to move between files, S3 and any database:
 `contentment import backup.ndjson` against the new setup (into an empty store; `--force` merges over existing data). Imports are
@@ -989,7 +1001,7 @@ penetration test. Have one done before storing anything sensitive or exposing th
 - Limits cover page keys and collections, not individual pages or items, and not uploads. Reviews have one requester and any publisher approves.
 - SEO: one sitemap of up to 50,000 addresses; item SEO comes from fields; redirects are exact paths or whole folders (`/old/*`), not patterns;
   structured data covers the site, organisation, articles, products, events and questions, from collection items only.
-- The activity log is not tamper-proof (anyone who can write to storage can change it) and is pruned by age.
+- The activity log is tamper-evident, not tamper-proof: changes are detected, not prevented, and without `audit.key` someone who rebuilds the whole chain goes unnoticed. It is pruned by age.
 - Webhooks: events for scheduled publications can be up to about 30 seconds late (on serverless hosts, until `cms.sendDue()` is next called).
 - The hosted MCP endpoint answers with plain JSON (no streaming), so very long-running tools are not supported; it needs built-in logins.
 - Direct uploads: the signed address cannot limit size, so an editor could briefly leave an oversized object in the bucket (removed
