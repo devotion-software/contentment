@@ -9,7 +9,7 @@ import { defineLanguages, defineSeo } from './seo.js';
 import { createImages } from './images.js';
 import { createHooks, defineWebhooks } from './webhooks.js';
 import { allowsPage, allowsCollection } from './access.js';
-import { sharedLimiter } from './limits.js';
+import { sharedLimiter, defineLimitStore } from './limits.js';
 import { defineCollections, PAGES_COLLECTION } from './collections.js';
 import { HttpError, RANK, BASE_HEADERS, json } from './core/shared.js';
 import { setupUsers } from './core/users.js';
@@ -148,6 +148,7 @@ export function createCMS({
   customCode: customCodeOption,
   breakpoints: breakpointsOption,
   trustProxy = 0,
+  rateLimits: rateLimitOption,
   auth,
   mail: mailOption,
   signIn: signInOption,
@@ -189,7 +190,8 @@ export function createCMS({
   const records = createRecords(storage, cache);
   const hooks = createHooks({ webhooks: defineWebhooks(webhookConfig), onPublish, store: records });
   const imagesReady = createImages(imageOption);
-  const limits = sharedLimiter(records, s.rateLimiter());
+  const limitStore = defineLimitStore(rateLimitOption);
+  const limits = sharedLimiter(records, s.rateLimiter(), undefined, limitStore);
   // How stale visitors' content may be. Editors always read the latest.
   const publicAge = cacheMs ?? ([storageConfig, storageConfig.media].some((c) => c?.type === 's3') ? 5000 : 0);
   const base = basePath.replace(/\/+$/, '');
@@ -212,6 +214,7 @@ export function createCMS({
   };
 
   const ctx = {
+    limitStore,
     route,
     builtIn,
     storage,

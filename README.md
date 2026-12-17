@@ -796,7 +796,27 @@ The sign-in page then shows **Forgot password?**. The link works once, for an ho
 follows. The page answers the same whether or not the address has an account. Without `mail`, an admin sets
 a password in the Users tab, or run `contentment reset-password <email>`.
 
-Login, two-step, reset and token-failure limits are kept in storage, so they hold across several servers.
+Login, two-step, reset, token-failure, form and hosted-MCP limits are kept in storage, so they hold across several servers.
+Each counted attempt is a write; to keep them elsewhere (for instance Redis), give a store:
+
+```js
+createCMS({
+  rateLimits: {
+    store: {
+      // Add one and return the count; a new key (or one whose window is over) starts a window of windowMs.
+      async hit(key, windowMs) {
+        const n = await redis.incr(key);
+        if (n === 1) await redis.pexpire(key, windowMs);
+        return n;
+      },
+      clear: (key) => redis.del(key),
+    },
+  },
+});
+```
+
+Keys are hashed, so the store never sees an email or address. A count it cannot give counts as over the limit, and each
+server still turns away floods by itself before asking the store.
 
 ## Check it against your own storage
 
@@ -952,7 +972,7 @@ penetration test. Have one done before storing anything sensitive or exposing th
 - The hosted MCP endpoint answers with plain JSON (no streaming), so very long-running tools are not supported; it needs built-in logins.
 - Direct uploads: the signed address cannot limit size, so an editor could briefly leave an oversized object in the bucket (removed
   when finishing, or after an hour if abandoned).
-- A login-limit flood of made-up emails writes short-lived records to storage.
+- A login-limit flood of made-up emails writes short-lived records to storage (unless `rateLimits.store` keeps them elsewhere).
 - Visitors' content from a bucket can be up to `cacheMs` old; there is no push invalidation between instances.
 - Moving content between storage types is possible with export and import (from 0.12 onward), not from versions 0.1 or 0.2.
 

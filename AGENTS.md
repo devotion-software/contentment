@@ -93,6 +93,8 @@ to `cms.handle`. Item pages need `seo: { url: '/blog/{slug}' }` on the collectio
 - `auth.getUser` must return `null` when unsure; it must read cookies/headers only (it never receives the body).
 - Keep the storage bucket/database private; it holds password hashes. Never print or commit credentials.
 - Never edit files in `cms-data/` or rows in the `contentment*` tables by hand; use the API, dashboard or CLI.
+- Attempt limits are shared through storage (or `rateLimits.store`). A store must return the real count: never one that
+  lets attempts through, and never raise the limits.
 
 ## Storage
 
@@ -133,7 +135,7 @@ responses unless asked, and never weaken the spam checks (`cms_hp`, `cms_t`) or 
 
 collection items are
 edited in the dashboard, not click-to-edit (pages made on the Pages screen are the exception: their `data-field="title"` and
-`data-field="body"` are edited on the page); rate limits are per process; frameworks that re-render the DOM (React/Vue)
+`data-field="body"` are edited on the page); frameworks that re-render the DOM (React/Vue)
 may overwrite filled content, so feed them from `cms.getContent()` / `/cms/api/content` as state.
 
 ## Verify before saying "done"

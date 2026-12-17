@@ -19,7 +19,7 @@ const DAY = 86400000;
 
 export function setupForms(ctx) {
   const { route, records, mail, origin, base, adminUrl } = ctx;
-  const limits = sharedLimiter(records, s.rateLimiter(60 * 60 * 1000), 60 * 60 * 1000);
+  const limits = sharedLimiter(records, s.rateLimiter(60 * 60 * 1000), 60 * 60 * 1000, ctx.limitStore);
 
   const newId = () => versionId(Date.now());
   const allForms = async () => (await records.list('forms/')).filter((f) => f && !f.deleted);

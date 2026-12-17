@@ -317,6 +317,59 @@ test('behind a trusted proxy, visitors get their own sign-in limits; a password 
   assert.equal((await login('a@x.test', 'a brand new long password', '9.9.9.9')).status, 200);
 });
 
+test('sign-in limits hold across servers sharing one storage, or one rateLimits.store', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'contentment-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const login = (cms, ip) =>
+    cms.handle(
+      new Request(`${ORIGIN}/cms/api/login`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'a@x.test', password: 'wrong password!' }),
+      }),
+      { ip },
+    );
+  // Two servers in front of the same storage: guesses spread over both still add up to one limit of 5.
+  const one = createCMS({ storage: { type: 'file', dir } });
+  const two = createCMS({ storage: { type: 'file', dir } });
+  t.after(() => Promise.all([one.close(), two.close()]));
+  await one.createUser('a@x.test', PASS, 'admin');
+  const spread = [];
+  for (let i = 0; i < 6; i++) spread.push((await login(i % 2 ? two : one, '5.5.5.5')).status);
+  assert.deepEqual(spread, [401, 401, 401, 401, 401, 429]);
+
+  // A store the host provides (shared by both servers here) is used instead of storage, with hashed keys.
+  const counts = new Map();
+  const seen = [];
+  const store = {
+    hit(key, windowMs) {
+      seen.push([key, windowMs]);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+      return counts.get(key);
+    },
+    clear: (key) => void counts.delete(key),
+  };
+  const dir2 = mkdtempSync(join(tmpdir(), 'contentment-'));
+  t.after(() => rmSync(dir2, { recursive: true }));
+  const a = createCMS({ storage: { type: 'file', dir: dir2 }, rateLimits: { store } });
+  const b = createCMS({ storage: { type: 'file', dir: dir2 }, rateLimits: { store } });
+  t.after(() => Promise.all([a.close(), b.close()]));
+  await a.createUser('a@x.test', PASS, 'admin');
+  const viaStore = [];
+  for (let i = 0; i < 6; i++) viaStore.push((await login(i % 2 ? b : a, '6.6.6.6')).status);
+  assert.deepEqual(viaStore, [401, 401, 401, 401, 401, 429]);
+  assert.ok(seen.length && seen.every(([k, w]) => /^contentment:900000:[a-f0-9]{64}$/.test(k) && w === 900000));
+  assert.ok(!seen.some(([k]) => k.includes('a@x.test') || k.includes('6.6.6.6')), 'the store never sees emails or addresses');
+  const { readdirSync, existsSync } = await import('node:fs');
+  assert.ok(!existsSync(join(dir2, 'limits')) || !readdirSync(join(dir2, 'limits')).length, 'nothing written to storage');
+
+  // A store that cannot count turns attempts away rather than letting them all through.
+  const broken = createCMS({ storage: { type: 'file', dir: dir2 }, rateLimits: { store: { hit: () => undefined, clear() {} } } });
+  t.after(() => broken.close());
+  assert.equal((await login(broken, '7.7.7.7')).status, 429);
+  assert.throws(() => createCMS({ rateLimits: { store: {} } }), /rateLimits.store/);
+});
+
 test('secrets are compared without leaking how much matched', async () => {
   const { sameSecret } = await import('../src/security.js');
   assert.equal(sameSecret('abc', 'abc'), true);

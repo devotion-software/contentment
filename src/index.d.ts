@@ -195,6 +195,12 @@ export interface Item {
   [field: string]: unknown;
 }
 
+/** A shared counter for attempt limits. Keys are already hashed. */
+export interface RateLimitStore {
+  hit(key: string, windowMs: number): number | Promise<number>;
+  clear(key: string): void | Promise<void>;
+}
+
 export type WhereValue = string | number | boolean;
 
 export interface FindOptions {
@@ -380,6 +386,12 @@ export interface CMSOptions {
   passwords?: { minLength?: number; lowercase?: boolean; uppercase?: boolean; numbers?: boolean; symbols?: boolean };
   /** Number of proxies in front of the site (0 to 10), for visitor addresses. Default 0. */
   trustProxy?: number;
+  /**
+   * Where attempt limits (sign-in, forms, the hosted MCP endpoint) are counted. By default they are kept in storage, so
+   * they already hold across several servers; a store (for instance Redis) saves those writes. `hit` adds one to the
+   * key's count, starting a window of `windowMs` when the key is new or its window is over, and returns the count.
+   */
+  rateLimits?: { store: RateLimitStore };
   /** Let your own site sign people in instead of the built-in logins. */
   auth?: AuthOption;
   mail?: MailOption;
