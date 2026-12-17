@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/icons/contentment-transparent-dark.svg">
+    <img src=".github/icons/contentment-transparent-light.svg" alt="Contentment" width="96" height="96">
+  </picture>
+</p>
+
 # Contentment
 
 A self-hosted CMS you add to an existing website. Mark up elements, sign in, click and edit.
