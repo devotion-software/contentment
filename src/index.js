@@ -4,7 +4,7 @@ import { createCMS } from './core.js';
 export { createCMS };
 export { storageFromEnv } from './storage.js';
 export { mailFromEnv } from './mail.js';
-export { sectionsHtml } from './sections.js';
+export { sectionsHtml, focusCss } from './sections.js';
 
 /**
  * Adapter for node:http, Express, Connect and Fastify (raw). Mount BEFORE any body parser.

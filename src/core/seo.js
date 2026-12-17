@@ -271,40 +271,77 @@ export function setupSeo(ctx) {
   const redirectPath = (path) => `redirects/${s.sha256(path)}.json`;
   const MAX_REDIRECTS = 2000;
 
+  // A pattern ("/blog/*") moves every address under a folder; a "*" at the end of its new address is replaced by the
+  // rest of the old one ("/blog/2024/bread" to "/news/*" is "/news/2024/bread"). An exact address wins over a pattern,
+  // and a deeper pattern over a shallower one.
+  const PATTERN = /^(\/[a-zA-Z0-9._~/-]*?)\/\*$/;
+  const SAFE_REST = /^[a-zA-Z0-9._~%/-]*$/;
+
+  /** The redirect for a path, looking up the exact address and then each folder above it: { to, status } or null. */
+  async function match(path, age) {
+    const exact = await records.read(redirectPath(path), age);
+    if (exists(exact)) return { to: exact.to, status: exact.status };
+    const parts = path.split('/');
+    for (let n = parts.length; n >= 2; n--) {
+      // n = parts.length: the folder's own address ("/blog" for "/blog/*").
+      const folder = parts.slice(0, n).join('/');
+      const row = await records.read(redirectPath(`${folder}/*`), age);
+      if (!exists(row)) continue;
+      // The rest is joined as a path only: no doubled slashes (which would make "//host"), nothing but plain characters.
+      const rest = parts.slice(n).filter(Boolean).join('/');
+      if (!SAFE_REST.test(rest)) return null;
+      return { to: row.to.endsWith('*') ? row.to.slice(0, -1) + rest : row.to, status: row.status };
+    }
+    return null;
+  }
+
   /** { to, status } if this address has been moved, else null. */
   async function redirectFor(url) {
     const { path } = parseUrl(url);
     if (path === '/' || path.startsWith(`${base}/`) || path === base) return null;
-    const row = await records.read(redirectPath(path), publicAge);
-    return exists(row) ? { to: row.to, status: row.status } : null;
+    return match(path, publicAge);
   }
 
   const cleanRedirect = async ({ from, to, status = 301 }) => {
     if (typeof from !== 'string' || typeof to !== 'string') throw new HttpError(400, 'Give an old and a new address');
-    const old = parseUrl(from).path;
-    if (!REDIRECT_FROM.test(from.split(/[?#]/)[0]) || old === '/' || old.length > 300)
-      throw new HttpError(400, 'The old address must be a path such as /old-page');
-    if (old === base || old.startsWith(`${base}/`)) throw new HttpError(400, `Addresses under ${base} cannot be redirected`);
+    const folder = PATTERN.exec(from.trim())?.[1];
+    const old = folder !== undefined ? `${folder}/*` : parseUrl(from).path;
+    if (
+      !REDIRECT_FROM.test((folder ?? from).split(/[?#]/)[0]) ||
+      old === '/' ||
+      old.length > 300 ||
+      (folder !== undefined && (!folder || folder.includes('//')))
+    )
+      throw new HttpError(400, 'The old address must be a path such as /old-page, or a folder such as /blog/*');
+    const under = (path) => (folder !== undefined ? path.startsWith(`${folder}/`) || path === folder : path === old);
+    if (old === base || old.startsWith(`${base}/`) || (folder !== undefined && (base.startsWith(`${folder}/`) || base === folder)))
+      throw new HttpError(400, `Addresses under ${base} cannot be redirected`);
     if (![301, 302, 307, 308].includes(status)) throw new HttpError(400, 'Status must be 301, 302, 307 or 308');
+    // A "*" is only allowed at the end of the new address, after a "/", and only when the old one is a folder.
+    const star = to.endsWith('/*');
+    if (to.includes('*') && (!star || folder === undefined || to.indexOf('*') !== to.length - 1))
+      throw new HttpError(400, 'Use * only at the end of both addresses, as in /blog/* to /news/*');
+    const plain = star ? to.slice(0, -1) : to;
     let target;
-    if (to.startsWith('/') && !to.startsWith('//')) {
-      const u = parseUrl(to);
-      if (!REDIRECT_FROM.test(to.split(/[?#]/)[0]) || to.length > 600) throw new HttpError(400, 'The new address is not valid');
-      if (u.path === old) throw new HttpError(400, 'An address cannot redirect to itself');
+    if (plain.startsWith('/') && !plain.startsWith('//')) {
+      const u = parseUrl(plain);
+      if (!REDIRECT_FROM.test(plain.split(/[?#]/)[0]) || to.length > 600 || (star && /[?#]/.test(plain)))
+        throw new HttpError(400, 'The new address is not valid');
+      if (under(u.path) || (star && under(`${u.path}/x`))) throw new HttpError(400, 'An address cannot redirect to itself');
       target = to.split('#')[0];
-      // Follow the chain: it must end, and must not come back here.
-      let at = u.path;
+      // Follow the chain from where this one leads (for a folder, an address under it): it must end, and must not come back.
+      let at = star ? `${u.path}/x` : u.path;
       for (let hop = 0; hop < 6; hop++) {
-        const next = await records.read(redirectPath(at));
-        if (!exists(next)) break;
-        if (!next.to.startsWith('/')) break;
+        const next = await match(at, 0);
+        if (!next || !next.to.startsWith('/')) break;
         at = parseUrl(next.to).path;
-        if (at === old) throw new HttpError(400, 'That would make a loop of redirects');
+        if (under(at)) throw new HttpError(400, 'That would make a loop of redirects');
         if (hop === 5) throw new HttpError(400, 'Too many redirects in a row');
       }
     } else {
       try {
-        target = s.safeUrl(to);
+        target = s.safeUrl(plain) + (star ? '*' : '');
+        if (star && /[?#]/.test(plain)) throw new Error('no query before *');
       } catch {
         throw new HttpError(400, 'The new address must start with / or be an https address');
       }

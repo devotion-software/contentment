@@ -424,6 +424,15 @@ export function importantCss(css) {
   return lastImportant[1];
 }
 
+/**
+ * A picture's focal point: { x, y }, each 0 to 100 (percent across and down), kept in view when the picture is cropped
+ * to fit (object-fit: cover). Anything else is dropped. Rounded to a tenth.
+ */
+export function cleanFocus(f) {
+  const ok = (n) => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 100;
+  return f && typeof f === 'object' && ok(f.x) && ok(f.y) ? { x: Math.round(f.x * 10) / 10, y: Math.round(f.y * 10) / 10 } : undefined;
+}
+
 const str = (v, max) => (typeof v === 'string' && v.length <= max ? v : fail('Value is missing or too long'));
 
 export function cleanValue(type, value, opts) {
@@ -433,7 +442,11 @@ export function cleanValue(type, value, opts) {
     case 'rich':
       return cleanHtml(str(value, 200000), opts);
     case 'image':
-      return { src: safeUrl(value?.src), alt: str(value?.alt ?? '', 500) };
+      return {
+        src: safeUrl(value?.src),
+        alt: str(value?.alt ?? '', 500),
+        ...(cleanFocus(value?.focus) && { focus: cleanFocus(value.focus) }),
+      };
     case 'link':
       return { href: safeUrl(value?.href, { links: true }), text: str(value?.text ?? '', 500) };
     case 'sections':
@@ -472,7 +485,13 @@ function cleanBlock(b, opts) {
     case 'text':
       return { type: 'text', html: cleanHtml(str(b.html ?? '', 100000), opts) };
     case 'image':
-      return { type: 'image', src: safeUrl(b.src ?? ''), alt: str(b.alt ?? '', 500), caption: str(b.caption ?? '', 500) };
+      return {
+        type: 'image',
+        src: safeUrl(b.src ?? ''),
+        alt: str(b.alt ?? '', 500),
+        caption: str(b.caption ?? '', 500),
+        ...(cleanFocus(b.focus) && { focus: cleanFocus(b.focus) }),
+      };
     case 'columns':
       if (!Array.isArray(b.columns) || b.columns.length < 2 || b.columns.length > 4) fail('Columns need 2 to 4 columns');
       return { type: 'columns', columns: b.columns.map((c) => cleanHtml(str(c ?? '', 50000), opts)) };

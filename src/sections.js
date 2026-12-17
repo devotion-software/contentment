@@ -5,6 +5,13 @@
  */
 import { escapeHtml } from './seo.js';
 import { onClasses } from './sizes.js';
+import { cleanFocus } from './security.js';
+
+/** The CSS that keeps a picture's focal point in view when it is cropped to fit, or '' without one. Numbers only. */
+export function focusCss(focus) {
+  const f = cleanFocus(focus);
+  return f ? `object-position: ${f.x}% ${f.y}%` : '';
+}
 
 export const SECTION_TYPES = ['text', 'image', 'columns', 'button', 'quote', 'divider', 'html', 'form'];
 
@@ -26,9 +33,9 @@ function blockHtml(b) {
       return `<div class="cms-block cms-text">${b.html}</div>`;
     case 'image':
       if (!b.src) return '';
-      return `<figure class="cms-block cms-image"><img src="${escapeHtml(b.src)}" alt="${escapeHtml(b.alt)}" loading="lazy">${
-        b.caption ? `<figcaption>${escapeHtml(b.caption)}</figcaption>` : ''
-      }</figure>`;
+      return `<figure class="cms-block cms-image"><img src="${escapeHtml(b.src)}" alt="${escapeHtml(b.alt)}"${
+        focusCss(b.focus) ? ` style="${focusCss(b.focus)}"` : ''
+      } loading="lazy">${b.caption ? `<figcaption>${escapeHtml(b.caption)}</figcaption>` : ''}</figure>`;
     case 'columns':
       return `<div class="cms-block cms-columns cms-cols-${b.columns.length}">${b.columns
         .map((c) => `<div class="cms-column">${c}</div>`)

@@ -9,6 +9,7 @@ import {
   checkRequired,
   slugify,
   indexDoc,
+  dashboardText,
   parseQuery,
   queryInMemory,
   relationIds,
@@ -71,6 +72,8 @@ export function setupItems(ctx) {
         const row = await records.read(path);
         const tr = lang ? await records.read(at) : null;
         const doc = indexDoc(c, row, Date.now(), { translation: translationValue(tr) ?? undefined });
+        // The item's own row also holds what the dashboard searches, drafts included.
+        if (doc && !lang) doc.dashboard = dashboardText(row);
         // A scheduled translation changes the item in that language when it goes live.
         const coming = exists(tr) ? tr.releases.filter((v) => v.publishAt > Date.now()).map((v) => v.publishAt) : [];
         if (doc && coming.length) doc.nextAt = Math.min(doc.nextAt ?? Infinity, ...coming);
@@ -86,6 +89,13 @@ export function setupItems(ctx) {
     }
   }
 
+  // Every write to an item or a translation (a draft saved, shared or discarded too) brings its index rows up to date.
+  if (storage.index)
+    records.watch(/^(items|translations\/[a-z]{2,3})\/[^/]+\/[\w-]+\.json$/, async (key) => {
+      const c = collections.get(key.split('/').at(-2));
+      if (c) await reindex(c, key);
+    });
+
   // Rebuilds a collection's index when its fields have changed since it was built.
   const prepared = new Map();
   function prepare(c) {
@@ -95,7 +105,10 @@ export function setupItems(ctx) {
         (async () => {
           const path = `schema/${c.name}.json`;
           // Languages count too: each has its own rows, and a field's translate setting changes what they hold.
-          const hash = s.sha256(JSON.stringify([[...c.fields.values()].map((f) => [f.name, f.type, f.translate]), languages?.all ?? []]));
+          // "dashboard": rows hold the dashboard's search text (indexes built before that are rebuilt).
+          const hash = s.sha256(
+            JSON.stringify([[...c.fields.values()].map((f) => [f.name, f.type, f.translate]), languages?.all ?? [], 'dashboard']),
+          );
           if ((await records.read(path))?.hash === hash) return;
           await storage.index.clear(c.name);
           for (const { key } of await storage.list(`items/${c.name}/`)) await reindex(c, key);
@@ -303,7 +316,6 @@ export function setupItems(ctx) {
         }
       },
       restore: (value) => cleanItem(c, value, richOpts),
-      changed: () => reindex(c, path),
       identify: (row) => ({ kind: 'item', collection: c.name, id, slug: row.slug, url: c.seo ? itemUrl(c, row.slug) : undefined }),
     };
   };
@@ -325,7 +337,6 @@ export function setupItems(ctx) {
         cleanTranslation(c, value, richOpts);
       },
       restore: (value) => cleanTranslation(c, value, richOpts),
-      changed: () => reindex(c, itemPath(c.name, id)),
       identify: (row) => {
         const slug = row.slug ?? row.itemSlug;
         return { kind: 'item', collection: c.name, id, lang, slug, url: c.seo ? prefixPath(languages, lang, itemUrl(c, slug)) : undefined };
@@ -406,7 +417,14 @@ export function setupItems(ctx) {
         ),
       });
     }
-    const rows = (await records.list(`items/${c.name}/`))
+    // On a database, it narrows the search to the items whose text holds the term, drafts included; each is then checked
+    // here as before (what this person may see). Terms with JSON punctuation are searched the long way.
+    let candidates;
+    if (storage.index && !/["\\[\]{},:]/.test(term)) {
+      await prepare(c);
+      candidates = (await Promise.all((await storage.index.dashboard(c.name, term)).map((k) => records.read(k)))).filter(Boolean);
+    }
+    const rows = (candidates ?? (await records.list(`items/${c.name}/`)))
       .filter((r) => exists(r) && visibleTo(r, user))
       .map((r) => describeFor(r, user))
       .filter((e) => `${e.slug} ${JSON.stringify([e.value, e.shared.map((d) => d.value)])}`.toLowerCase().includes(term))
@@ -476,7 +494,6 @@ export function setupItems(ctx) {
       if (live && !row.drafts[me]) row.drafts[me] = { value: live.value, rev: row.rev, at: Date.now(), by: user.email, share: 'all' };
       return row;
     });
-    await doc.changed();
     await hooks.emit({ event: 'unpublished', ...doc.identify(row), by: user.email });
     return json(describeTranslation(doc, row, user));
   });
@@ -514,7 +531,6 @@ export function setupItems(ctx) {
     // A new item is its maker's draft until they share or publish it.
     const row = setOwnDraft({ id, slug, createdAt: Date.now(), rev: 0, releases: [], drafts: {} }, clean, user);
     await records.create(itemPath(c.name, id), row);
-    await reindex(c, itemPath(c.name, id));
     return json(describeFor(row, user), 201);
   });
 
@@ -549,7 +565,6 @@ export function setupItems(ctx) {
       if (live && !row.drafts[me]) row.drafts[me] = { value: live.value, rev: row.rev, at: Date.now(), by: user.email, share: 'all' };
       return row;
     });
-    await doc.changed();
     await hooks.emit({ event: 'unpublished', ...doc.identify(row), by: user.email });
     return json(describeFor(row, user));
   });
@@ -570,7 +585,6 @@ export function setupItems(ctx) {
       slug = row.slug;
       return { deleted: true, rev: row.rev };
     });
-    await doc.changed();
     for (const { key } of await storage.list(doc.history)) await records.remove(key);
     await records.remove(slugKey(doc.c, slug));
     // Its translations go with it: their drafts, history and slugs.

@@ -10,6 +10,9 @@ test('a post is translated in the dashboard and shows in French on the site', as
   const french = `Pain de seigle ${Date.now()}`;
   await page.goto('/cms/admin/posts/new');
   await page.getByLabel('Title').fill(english);
+  // The home page lists the five posts with the latest dates: a far-off date (later on each run) keeps this one there
+  // however many posts other tests have made.
+  await page.getByLabel('Date').fill(`${2100 + (Math.floor(Date.now() / 1000) % 7000)}-01-01`);
   await page.getByRole('textbox', { name: 'Body' }).fill('Dark and sour.');
   await page.getByRole('button', { name: 'Publish…' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Publish now' }).click();

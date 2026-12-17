@@ -345,6 +345,11 @@ JPEGs are rotated and stripped of camera data such as location, and every pictur
 Pictures you place with `data-cms` or `data-field` get a `srcset` automatically. Without sharp everything
 works as before and pictures are served as uploaded. GIFs and PDFs are never changed.
 
+**Focal points.** When editors choose a picture (an image field, a picture on the page, or a picture section) they can click
+the part to keep in view, or move it with the arrow keys. It is saved with the picture (`{ src, alt, focus: { x, y } }`, in
+percent across and down) and drawn as `object-position`, so a picture your CSS crops with `object-fit: cover` (cards, banners)
+keeps its subject in frame. Frameworks drawing pictures themselves can use `focusCss(value.focus)` from `contentment`.
+
 **Files that can be uploaded.** Each upload is identified from its bytes, never from its name or the type the
 browser claims, and anything else is refused:
 
@@ -556,7 +561,10 @@ with a database, each language has its own search index. The MCP tools take `lan
 
 **Redirects.** The dashboard's Redirects tab (publishers) sends an old address to a new path or `https` address (301, 302, 307 or 308).
 `cms.renderPage()` returns `{ redirect: { to, status } }`; for addresses that have no page at all, call `cms.redirect(url)` where you
-handle "not found". Loops, paths under `/cms` and non-https targets are refused.
+handle "not found". Loops, paths under `/cms` and non-https targets are refused. To move a whole folder, end the old address with
+`/*`: `/blog/*` sends `/blog` and everything under it. End the new address with `/*` too to keep the rest of the address
+(`/blog/*` to `/news/*` sends `/blog/2024/bread` to `/news/2024/bread`), or leave it off to send them all to one page. An exact
+address wins over a folder, and a deeper folder over a shallower one.
 
 ## Telling other systems: webhooks and onPublish
 
@@ -924,11 +932,11 @@ penetration test. Have one done before storing anything sensitive or exposing th
 - Forms: no file uploads, no fields that show or hide depending on other answers, no payments, no multi-page forms; responses
   cannot be edited, and new-response emails need the `mail` option.
 - No free-form page builder: a page's layout is its own HTML. Areas marked `sections` let editors add and reorder text, pictures, columns, buttons, quotes and dividers; collection items are edited in the dashboard.
-- Pictures: no focal points. Cropping and resizing need `sharp` (a native module). Relations cannot filter lists by several values.
+- Pictures: cropping and resizing need `sharp` (a native module); focal points steer CSS cropping only, not the smaller copies. Relations cannot filter lists by several values.
 - Collections and fields are defined in code; there is no screen or MCP tool to change them.
-- Searching the dashboard (not the public site on a database) reads every item of a collection. Public search on a database uses SQL.
+- Searching the dashboard reads every item of a collection on file and bucket storage; on a database it asks the database first.
 - Limits cover page keys and collections, not individual pages or items, and not uploads. Reviews have one requester and any publisher approves.
-- SEO: one sitemap of up to 50,000 addresses; item SEO comes from fields; redirects are exact paths;
+- SEO: one sitemap of up to 50,000 addresses; item SEO comes from fields; redirects are exact paths or whole folders (`/old/*`), not patterns;
   structured data covers site, organisation and articles only.
 - The activity log is not tamper-proof (anyone who can write to storage can change it) and is pruned by age.
 - Webhooks: events for scheduled publications can be up to about 30 seconds late (on serverless hosts, until `cms.sendDue()` is next called).

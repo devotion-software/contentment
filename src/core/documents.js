@@ -212,7 +212,6 @@ export function setupDocuments(ctx) {
         return row;
       });
       await prune(doc);
-      await doc.changed?.();
       if (at === undefined) await hooks.emit({ event: 'published', ...doc.identify(row), by: user.email });
       else {
         const { kind, key, collection, id, lang } = doc.identify(row);
@@ -379,7 +378,6 @@ export function setupDocuments(ctx) {
         row.releases.splice(i, 1);
         return row;
       });
-      await doc.changed?.();
       return json({ ok: true });
     });
   }

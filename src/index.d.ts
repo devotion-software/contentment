@@ -78,7 +78,7 @@ export type Section = SectionBlock & {
 };
 type SectionBlock =
   | { type: 'text'; html: string }
-  | { type: 'image'; src: string; alt: string; caption: string }
+  | { type: 'image'; src: string; alt: string; caption: string; focus?: Focus }
   | { type: 'columns'; columns: string[] }
   | { type: 'button'; text: string; href: string }
   | { type: 'quote'; text: string; cite: string }
@@ -89,6 +89,8 @@ type SectionBlock =
   | { type: 'form'; form: string };
 /** HTML for a sections value (classes cms-block, cms-text, cms-columns cms-cols-2…; default styles at basePath + '/sections.css'). */
 export function sectionsHtml(sections: Section[]): string;
+/** CSS for a picture's focal point ("object-position: 30% 20%"), or '' without one. For frameworks drawing pictures with object-fit: cover. */
+export function focusCss(focus: Focus | undefined): string;
 
 /** A cache shared by several instances (for example backed by Redis). Only ever used together with stored etags. */
 export interface SharedCache {
@@ -168,9 +170,16 @@ export interface CollectionConfig {
   };
 }
 
+/** A picture's focal point, in percent across (x) and down (y), kept in view when it is cropped to fit. */
+export interface Focus {
+  x: number;
+  y: number;
+}
 export interface ImageValue {
   src: string;
   alt: string;
+  /** Set by editors when the picture is chosen; use it as object-position (see focusCss). */
+  focus?: Focus;
 }
 export interface LinkValue {
   text: string;

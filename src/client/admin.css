@@ -837,6 +837,15 @@ textarea {
   flex: 1;
 }
 .tile .name {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
   font-weight: 500;
   font-size: 13px;
   overflow: hidden;
@@ -1186,7 +1195,8 @@ main#app:not(.shell) h1 {
 @media (max-width: 760px) { .media-body > .media-detail { max-width: none; position: static; } }
 .media-grid .tile { position: relative; cursor: pointer; transition: box-shadow .12s, border-color .12s; }
 .media-grid .tile:hover { border-color: #c4cad4; }
-.media-grid .tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.media-grid .tile:has(.name:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.media-grid .tile .name:focus-visible { outline: none; }
 .media-grid .tile.current { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 .media-grid .tile.picked .pic { outline: 3px solid var(--accent); outline-offset: -3px; }
 .media-grid .tile .body { gap: 3px; }

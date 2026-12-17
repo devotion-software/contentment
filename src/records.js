@@ -106,7 +106,11 @@ export function createRecords(storage, shared) {
         if (queues.get(key) === tail) queues.delete(key);
       });
     queues.set(key, tail);
-    return job;
+    // Watchers run once the record is written (outside the queue, so they may read it again).
+    return job.then(async (next) => {
+      if (next) await written(key);
+      return next;
+    });
   }
 
   /** Writes a record only if it does not exist. Returns false if it does. */
@@ -119,6 +123,7 @@ export function createRecords(storage, shared) {
       throw e;
     }
     lists.clear();
+    await written(key);
     return true;
   }
 
@@ -126,7 +131,16 @@ export function createRecords(storage, shared) {
     await storage.delete(key);
     await cache.delete(key);
     lists.clear();
+    await written(key);
   }
 
-  return { read, list, keys, update, create, remove };
+  // Code that keeps something in step with records (the database index) is told of every write to keys it watches.
+  const watchers = [];
+  /** fn(key) runs after each write or removal of a key matching the pattern, before that write's call returns. */
+  const watch = (pattern, fn) => watchers.push({ pattern, fn });
+  async function written(key) {
+    for (const w of watchers) if (w.pattern.test(key)) await w.fn(key);
+  }
+
+  return { read, list, keys, update, create, remove, watch };
 }

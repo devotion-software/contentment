@@ -193,9 +193,11 @@ export function databaseStorage(config, check, checkPrefix) {
         });
       await ensure(
         items,
-        `CREATE TABLE IF NOT EXISTS ${items} (k ${db.key} PRIMARY KEY, coll VARCHAR(40) NOT NULL, visible SMALLINT NOT NULL, next_at BIGINT, q ${db.long} ${db.text} NOT NULL)`,
+        `CREATE TABLE IF NOT EXISTS ${items} (k ${db.key} PRIMARY KEY, coll VARCHAR(40) NOT NULL, visible SMALLINT NOT NULL, next_at BIGINT, q ${db.long} ${db.text} NOT NULL, d ${db.long} ${db.text})`,
         `CREATE INDEX ${items}_coll ON ${items} (coll, visible, next_at)`,
       );
+      // Tables made before the dashboard searched here lack its column (the index is then rebuilt; see items.js).
+      await db.query(`SELECT d FROM ${items} WHERE 1 = 0`).catch(() => db.query(`ALTER TABLE ${items} ADD COLUMN d ${db.long} ${db.text}`));
       await ensure(
         fields,
         `CREATE TABLE IF NOT EXISTS ${fields} (k ${db.key} NOT NULL, coll VARCHAR(40) NOT NULL, field VARCHAR(40) NOT NULL, s VARCHAR(191) ${db.text}, n ${db.float}, PRIMARY KEY (k, field))`,
@@ -221,12 +223,13 @@ export function databaseStorage(config, check, checkPrefix) {
             await write(tx, `DELETE FROM ${fields} WHERE k = ?`, [k]);
             await write(tx, `DELETE FROM ${items} WHERE k = ?`, [k]);
             if (!doc) return;
-            await write(tx, `INSERT INTO ${items} (k, coll, visible, next_at, q) VALUES (?, ?, ?, ?, ?)`, [
+            await write(tx, `INSERT INTO ${items} (k, coll, visible, next_at, q, d) VALUES (?, ?, ?, ?, ?, ?)`, [
               k,
               doc.collection,
               doc.visible ? 1 : 0,
               doc.nextAt,
               doc.text,
+              doc.dashboard ?? '',
             ]);
             for (const [name, v] of Object.entries(doc.fields)) {
               await write(tx, `INSERT INTO ${fields} (k, coll, field, s, n) VALUES (?, ?, ?, ?, ?)`, [k, doc.collection, name, v.s, v.n]);
@@ -247,6 +250,18 @@ export function databaseStorage(config, check, checkPrefix) {
       const db = await indexed();
       await db.query(`DELETE FROM ${fields} WHERE coll = ?`, [collection]);
       await db.query(`DELETE FROM ${items} WHERE coll = ?`, [collection]);
+    },
+    /** The dashboard's search: keys of a collection's items whose text (drafts too) may hold the term (lowercased). */
+    async dashboard(collection, term) {
+      const db = await indexed();
+      const prefix = `items/${collection}/`;
+      const { rows } = await db.query(`SELECT k FROM ${items} WHERE coll = ? AND k >= ? AND k < ? AND (d LIKE ? ESCAPE '!' OR d = '*')`, [
+        collection,
+        prefix,
+        `${prefix.slice(0, -1)}0`,
+        `%${term.replace(/[!%_]/g, '!$&')}%`,
+      ]);
+      return rows.map((r) => r.k.toString());
     },
     /** prefix: whose rows to search, the items themselves (default) or one language's (translations/<lang>/<name>/). */
     async query(collection, q, prefix = `items/${collection}/`) {

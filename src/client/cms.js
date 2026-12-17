@@ -65,6 +65,10 @@
     if (!value.src) return;
     const ours = WIDTHS.length && /\/media\/[\w-]+\.(png|jpg|webp)$/.test(value.src);
     img.src = value.src;
+    // The focal point stays in view when the page crops the picture to fit (object-fit: cover).
+    const f = value.focus;
+    const ok = (n) => typeof n === 'number' && n >= 0 && n <= 100;
+    img.style.objectPosition = f && ok(f.x) && ok(f.y) ? `${f.x}% ${f.y}%` : '';
     if (ours) {
       img.srcset = WIDTHS.map((w) => `${value.src}?w=${w} ${w}w`).join(', ');
       img.sizes ||= '100vw';
@@ -233,6 +237,13 @@
     .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; margin: 10px 0; }
     .grid button { display: block; overflow: hidden; font-size: 12px; }
     .grid img { width: 100%; height: 80px; object-fit: cover; display: block; }
+    .focus-box { margin: 4px 0 10px; }
+    .focus-spot { position: relative; display: inline-block; cursor: crosshair; line-height: 0; border-radius: 6px; }
+    .focus-spot img { max-width: 100%; max-height: 220px; border-radius: 6px; }
+    .focus-spot:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+    .focus-dot { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; border: 3px solid #fff;
+      box-shadow: 0 0 0 2px #111, 0 1px 4px rgba(0,0,0,.5); pointer-events: none; }
+    .focus-say { margin: 6px 0; flex: 1; }
     .item { border-top: 1px solid #e4e7ec; padding: 9px 0; display: flex; gap: 10px; align-items: center; justify-content: space-between; }
     .item span { overflow-wrap: anywhere; }
     .item-link { white-space: nowrap; position: fixed; z-index: 2147482999; transform: translateX(-100%); font-size: 12px; font-weight: 600; padding: 4px 10px; background: #0f766e; border-color: #0f766e; color: #fff; box-shadow: 0 2px 8px #0003; }
@@ -634,9 +645,51 @@
     return wrap;
   }
 
-  function pickImage(current) {
+  /**
+   * Chooses a picture. With { focus: true }, also its focal point: the part kept in view when the page crops the
+   * picture to fit. It is set by clicking the preview, or with the arrow keys.
+   */
+  function pickImage(current, { focus: withFocus = false } = {}) {
     return modal('Image', (done) => {
       const src = el('input', { value: current.src || '' });
+      let focus = current.focus ?? null;
+      const preview = el('img', { alt: '' });
+      const dot = el('span', { className: 'focus-dot' });
+      const spot = el('div', { className: 'focus-spot', tabIndex: 0, role: 'button' }, preview, dot);
+      const say = el('p', { className: 'muted focus-say' });
+      let focusBox = null; // shown once there is a picture
+      const drawFocus = () => {
+        preview.src = src.value;
+        if (focusBox) focusBox.hidden = !src.value;
+        dot.hidden = !focus;
+        if (focus) Object.assign(dot.style, { left: `${focus.x}%`, top: `${focus.y}%` });
+        const where = focus ? `${Math.round(focus.x)}% across, ${Math.round(focus.y)}% down` : 'not set (the middle)';
+        spot.ariaLabel = `Focal point: ${where}. Click the picture or use the arrow keys to move it.`;
+        say.textContent = `Focal point: ${where}. Click the part of the picture to keep in view when it is cropped.`;
+      };
+      spot.addEventListener('click', (e) => {
+        const r = preview.getBoundingClientRect();
+        if (!r.width || !r.height) return;
+        const pct = (v) => Math.round(Math.min(100, Math.max(0, v)) * 10) / 10;
+        focus = { x: pct(((e.clientX - r.left) / r.width) * 100), y: pct(((e.clientY - r.top) / r.height) * 100) };
+        drawFocus();
+      });
+      spot.addEventListener('keydown', (e) => {
+        const step = { ArrowLeft: [-5, 0], ArrowRight: [5, 0], ArrowUp: [0, -5], ArrowDown: [0, 5] }[e.key];
+        if (!step) return;
+        e.preventDefault();
+        const at = focus ?? { x: 50, y: 50 };
+        focus = { x: Math.min(100, Math.max(0, at.x + step[0])), y: Math.min(100, Math.max(0, at.y + step[1])) };
+        drawFocus();
+      });
+      const clearFocus = button('Use the middle', () => {
+        focus = null;
+        drawFocus();
+      });
+      src.addEventListener('input', () => {
+        focus = null; // a new picture has its own subject
+        drawFocus();
+      });
       const alt = el('input', { value: current.alt || '', placeholder: 'Describe the image' });
       const grid = el('div', { className: 'grid' });
       const msg = el('div', { className: 'msg error' });
@@ -645,9 +698,12 @@
         grid.replaceChildren(
           ...items.map((m) => {
             const b = button('', () => {
+              if (src.value !== m.url) focus = null;
               src.value = m.url;
+              if (withFocus) drawFocus();
             });
-            b.append(el('img', { src: m.url, alt: m.name }), m.name);
+            // The name beside it names the button, so the thumbnail itself is decorative.
+            b.append(el('img', { src: m.url, alt: '' }), m.name);
             return b;
           }),
         );
@@ -657,6 +713,8 @@
         try {
           msg.textContent = '';
           src.value = (await upload(file.files[0])).url;
+          focus = null;
+          if (withFocus) drawFocus();
           await show();
         } catch (e) {
           msg.textContent = e.message;
@@ -665,17 +723,28 @@
       show().catch((e) => {
         msg.textContent = e.message;
       });
+      if (withFocus) drawFocus();
       return [
         field('Upload new', file),
         msg,
         grid,
         field('Image address', src),
         field('Alt text', alt),
+        ...(withFocus
+          ? [
+              (focusBox = el(
+                'div',
+                { className: 'focus-box', hidden: !src.value },
+                spot,
+                el('div', { className: 'row start' }, say, clearFocus),
+              )),
+            ]
+          : []),
         el(
           'div',
           { className: 'row' },
           button('Cancel', () => done(null)),
-          button('Use image', () => done({ src: src.value, alt: alt.value }), 'primary'),
+          button('Use image', () => done({ src: src.value, alt: alt.value, ...(withFocus && focus && src.value && { focus }) }), 'primary'),
         ),
       ];
     });
@@ -760,8 +829,11 @@
                 { className: 'row start' },
                 shown,
                 button(b.src ? 'Change picture' : 'Choose picture', async () => {
-                  const picked = await pickImage({ src: b.src, alt: b.alt });
-                  if (picked) Object.assign(b, picked);
+                  const picked = await pickImage({ src: b.src, alt: b.alt, focus: b.focus }, { focus: true });
+                  if (picked) {
+                    delete b.focus;
+                    Object.assign(b, picked);
+                  }
                   draw();
                 }),
               ),
@@ -1381,8 +1453,11 @@
       }
       case 'rich':
         return n.innerHTML;
-      case 'image':
-        return { src: n.getAttribute('src') || '', alt: n.alt };
+      case 'image': {
+        const src = n.getAttribute('src') || '';
+        const stored = itemFor(n.dataset.cms)?.value;
+        return { src, alt: n.alt, ...(stored?.src === src && stored.focus && { focus: stored.focus }) };
+      }
       case 'link':
         return { href: n.getAttribute('href') || '', text: n.textContent };
       default:
@@ -1924,7 +1999,7 @@
       // A phone or tablet version is the same kind of content as the desktop one.
       const type = entries.get(key)?.type ?? entries.get(storeKey(n.dataset.cms))?.type ?? entries.get(n.dataset.cms)?.type ?? typeOf(n);
       if (type === 'image' || type === 'link') {
-        const value = await (type === 'image' ? pickImage : editLink)(read(n));
+        const value = await (type === 'image' ? pickImage(read(n), { focus: true }) : editLink(read(n)));
         if (value) await save(key, type, value);
         return;
       }

@@ -6,7 +6,7 @@ import { parseDocument } from 'htmlparser2';
 import { findAll, findOne, textContent, appendChild, replaceElement } from 'domutils';
 import render from 'dom-serializer';
 import { metaTags, escapeHtml } from './seo.js';
-import { sectionsHtml } from './sections.js';
+import { sectionsHtml, focusCss } from './sections.js';
 import { VARIANT_SIZES, mediaOf, onClasses } from './sizes.js';
 
 // Elements whose text is written out without escaping: a value placed in them could become markup or run.
@@ -23,6 +23,17 @@ const setHtml = (n, html) => setChildren(n, [...parseDocument(html).children]);
 const elements = (root) => findAll(() => true, root.children ?? []);
 const within = (n) => [n, ...elements(n)];
 
+/** Puts a picture's focal point over any object-position the template set (its other styles are kept). */
+function setFocus(n, focus) {
+  const css = focusCss(focus);
+  if (!css) return;
+  const own = (n.attribs.style ?? '')
+    .split(';')
+    .map((d) => d.trim())
+    .filter((d) => d && !/^object-position\s*:/i.test(d));
+  n.attribs.style = [...own, css].join('; ');
+}
+
 function paint(n, item, srcset) {
   if (UNSAFE.has(n.name) || !item) return;
   const { type, value } = item;
@@ -37,6 +48,7 @@ function paint(n, item, srcset) {
       else delete n.attribs.srcset;
     }
     n.attribs.alt = value.alt;
+    setFocus(n, value.focus);
   } else if (type === 'link' && n.name === 'a') {
     n.attribs.href = value.href;
     setText(n, value.text);
@@ -154,6 +166,7 @@ function fill(nodes, item, locale, srcset, rich = new Set(), prefix = '', langPa
         Object.assign(n.attribs, { src: v.src, alt: v.alt });
         const set = srcset?.(v.src);
         if (set) Object.assign(n.attribs, { srcset: set, sizes: n.attribs.sizes ?? '100vw' });
+        setFocus(n, v.focus);
       } else n.attribs.hidden = '';
     } else if (typeof v === 'object') {
       if (v.src !== undefined) continue;

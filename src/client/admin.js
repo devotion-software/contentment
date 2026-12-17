@@ -516,7 +516,7 @@
 
   function editValue(entry) {
     if (entry.type === 'seo') return editSeo(entry.value, `SEO: ${entry.key}`);
-    if (entry.type === 'image') return pickImage(entry.value);
+    if (entry.type === 'image') return pickImage(entry.value, { focus: true });
     if (entry.type === 'link') return editLink(entry.value);
     if (entry.type === 'sections') return editSections(entry.value, { embeds: !!me.embeds });
     return modal(`Edit ${entry.key}`, (done) => {
@@ -3835,20 +3835,24 @@
               tile.classList.toggle('picked', pick.checked);
               drawSel();
             };
+            // The name is the button that opens the details (the checkbox beside it selects); a click anywhere on the
+            // tile opens them too.
+            const open = el('button', {
+              type: 'button',
+              className: 'name',
+              textContent: m.name,
+              title: m.name,
+              ariaLabel: `${m.name}: details`,
+            });
             const tile = el(
               'div',
-              {
-                className: `tile${ui.selected.has(m.id) ? ' picked' : ''}${ui.open === m.id ? ' current' : ''}`,
-                tabIndex: 0,
-                role: 'button',
-                ariaLabel: `${m.name}: details`,
-              },
+              { className: `tile${ui.selected.has(m.id) ? ' picked' : ''}${ui.open === m.id ? ' current' : ''}` },
               el('label', { className: 'pick' }, pick),
               el('div', { className: 'pic' }, thumb(m)),
               el(
                 'div',
                 { className: 'body' },
-                el('div', { className: 'name', textContent: m.name, title: m.name }),
+                open,
                 el('div', { className: 'hint', textContent: [dims(m), size(m)].filter(Boolean).join(' · ') }),
                 el('div', {
                   className: 'hint',
@@ -3863,12 +3867,6 @@
               drawDetail();
             };
             tile.onclick = choose;
-            tile.onkeydown = (e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                choose();
-              }
-            };
             return tile;
           }),
         );
@@ -4664,7 +4662,7 @@
 
     async Redirects() {
       const list = await api('/redirects');
-      const from = input({ required: true, placeholder: '/old-page' });
+      const from = input({ required: true, placeholder: '/old-page or /old-folder/*' });
       const to = input({ required: true, placeholder: '/new-page or https://…' });
       const status = el('select');
       status.append(
@@ -4682,6 +4680,11 @@
         el('p', {
           textContent:
             'When someone asks for the old address, your site sends them to the new one. Use this when you rename or remove a page.',
+        }),
+        el('p', {
+          className: 'hint',
+          textContent:
+            'To move a whole folder, end both addresses with /*: /blog/* to /news/* sends /blog/2024/bread to /news/2024/bread. An exact address wins over a folder.',
         }),
         el('div', { className: 'stack two' }, field('Old address', from), field('New address', to)),
         field('Kind', status),
@@ -5260,12 +5263,13 @@
           if (thumb) {
             thumb.hidden = !current.src;
             if (current.src) thumb.src = current.src;
+            thumb.style.objectPosition = current.focus ? `${current.focus.x}% ${current.focus.y}%` : '';
           }
         };
         const choose = button(
           f.type === 'image' ? 'Choose image' : 'Edit link',
           guard(async () => {
-            const next = await (f.type === 'image' ? pickImage : editLink)(current);
+            const next = await (f.type === 'image' ? pickImage(current, { focus: true }) : editLink(current));
             if (next) {
               current = next;
               show();

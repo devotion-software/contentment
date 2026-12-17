@@ -168,6 +168,47 @@ test('redirects: managed by publishers, loop-free, applied when rendering', asyn
   assert.equal((await api('DELETE', `/redirects/${'0'.repeat(64)}`)).status, 404);
 });
 
+test('redirects for whole folders: /blog/* to /news/*, exact addresses first, deepest folder first, no loops', async (t) => {
+  const { api, cms } = await setup(t);
+  const add = (from, to, status) => api('POST', '/redirects', { from, to, status });
+  const to = async (url) => (await cms.redirect(url))?.to;
+  assert.equal((await add('/blog/*', '/news/*')).status, 201);
+  assert.equal((await add('/blog/2020/*', '/archive')).status, 201, 'a folder can go to one address');
+  assert.equal((await add('/blog/special', '/special')).status, 201);
+  assert.equal((await add('/shop/*', 'https://shop.example/store/*', 308)).status, 201);
+  assert.equal(await to('/blog/2024/bread'), '/news/2024/bread');
+  assert.equal(await to('/blog/2024/bread/?utm=x'), '/news/2024/bread');
+  assert.equal(await to('/blog'), '/news/', 'the folder itself');
+  assert.equal(await to('/blog/2020/old-post'), '/archive', 'the deeper folder wins');
+  assert.equal(await to('/blog/special'), '/special', 'an exact address wins');
+  assert.equal(await to('/blogging'), undefined, 'only whole folder names');
+  assert.deepEqual(await cms.redirect('/shop/bread'), { to: 'https://shop.example/store/bread', status: 308 });
+  // The rest of the address can never make a link to another site.
+  assert.equal(await to('/blog//evil.example'), '/news/evil.example');
+  assert.equal(await to('/blog/%2F%2Fevil.example'), '/news/%2F%2Fevil.example', 'encoded, so still a path here');
+  assert.equal(await to('/blog/a"b'), '/news/a%22b');
+
+  for (const bad of [
+    ['/news/*', '/blog/*'], // /news/x → /blog/x → /news/x
+    ['/a/*', '/a/b/*'], // into itself
+    ['/a/*', '/a'],
+    ['/*', '/y'],
+    ['/a/*', '/b/*/c'],
+    ['/a', '/b/*'], // * needs a folder
+    ['/a*', '/b'],
+    ['/a/*', '/b/*?x=1'],
+    ['/a/*', 'https://x.example/*?q'],
+    ['/cms/*', '/y'],
+  ]) {
+    assert.equal((await add(...bad)).status, 400, JSON.stringify(bad));
+  }
+  const list = (await api('GET', '/redirects')).data;
+  assert.ok(list.some((r) => r.from === '/blog/*' && r.to === '/news/*'));
+  assert.equal((await api('DELETE', `/redirects/${list.find((r) => r.from === '/blog/*').id}`)).status, 200);
+  assert.equal(await to('/blog/2024/bread'), undefined);
+  assert.equal((await add('/news/*', '/blog/*')).status, 201, 'no loop once the other is gone');
+});
+
 test('redirects need a publisher', async (t) => {
   const { api } = await setup(t, {}, 'editor');
   assert.equal((await api('POST', '/redirects', { from: '/a', to: '/b' })).status, 403);

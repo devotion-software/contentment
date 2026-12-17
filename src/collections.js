@@ -324,6 +324,17 @@ export function indexDoc(collection, row, now = Date.now(), { draft = false, tra
   return doc;
 }
 
+/**
+ * What the dashboard's search looks through for an item, for the database to narrow it down: its slug and every
+ * version anyone could see (live, scheduled, each person's draft), lowercased as the search is. "*" (match anything)
+ * when it is too long to store, so the dashboard checks that item itself.
+ */
+export function dashboardText(row) {
+  if (!row || row.deleted) return '';
+  const text = `${row.slug} ${JSON.stringify([row.releases.map((v) => v.value), Object.values(row.drafts ?? {}).map((d) => d.value)])}`;
+  return text.length > 1_000_000 ? '*' : text.toLowerCase();
+}
+
 /** Turns caller options into a checked query. */
 export function parseQuery(collection, { where = {}, search = '', sort = collection.sort, limit = 20, offset = 0 } = {}) {
   const typeOf = (name) => {

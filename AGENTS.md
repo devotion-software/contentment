@@ -131,7 +131,7 @@ responses unless asked, and never weaken the spam checks (`cms_hp`, `cms_t`) or 
 
 ## Known gaps (do not promise these to users)
 
-no relations between collections; no JSON-LD or redirects; collection items are
+collection items are
 edited in the dashboard, not click-to-edit (pages made on the Pages screen are the exception: their `data-field="title"` and
 `data-field="body"` are edited on the page); rate limits are per process; frameworks that re-render the DOM (React/Vue)
 may overwrite filled content, so feed them from `cms.getContent()` / `/cms/api/content` as state.
@@ -144,7 +144,8 @@ may overwrite filled content, so feed them from `cms.getContent()` / `/cms/api/c
 ## Pictures, relations and blocks (0.10)
 
 - Uploaded pictures can be requested smaller with `?w=320|640|960|1280|1920` when `sharp` is installed. Never link to variants
-  yourself; use the stored `url` and let the page add `srcset`.
+  yourself; use the stored `url` and let the page add `srcset`. A picture value may carry `focus: { x, y }` (percent): keep it, and
+  draw it with `focusCss()` where your own code crops pictures with `object-fit: cover`.
 - `relation` fields hold item ids (an id, or a list with `many`). `list` fields hold an array of objects with the list's
   sub-fields. Ask for related data with `expand=<field>`; templates reach into it with `data-field="author.name"`.
 - Preview links are secrets that show unpublished drafts. Do not print or commit them.
@@ -155,7 +156,7 @@ may overwrite filled content, so feed them from `cms.getContent()` / `/cms/api/c
 - Collection items have translations of their own (`.../items/<id>/translations/<lang>`, or `lang` on the MCP item tools), published
   separately. Fields are translated by default for text, rich, sections, link and image (`translate: false` shares one). Read with
   `cms.find(name, { lang })` / `cms.findBySlug(name, slug, { lang })`. Do not publish a translation unless asked.
-- Redirects live under `/cms/api/redirects` (publisher). Do not create redirects unless asked.
+- Redirects live under `/cms/api/redirects` (publisher); `/old/*` to `/new/*` moves a whole folder. Do not create redirects unless asked.
 - Webhook secrets and preview links are secrets: never print or commit them.
 
 ## Team features (0.12)
