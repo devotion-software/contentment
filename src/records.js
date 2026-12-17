@@ -1,4 +1,5 @@
 /* One JSON object per record, cached by ETag and changed with compare-and-swap. */
+import { randomUUID } from 'node:crypto';
 import { Conflict } from './storage.js';
 
 /** The default cache lives in this process. A site running several instances can pass `cache`
@@ -27,10 +28,55 @@ export function memoryCache(limit = 20000) {
   };
 }
 
-export function createRecords(storage, shared) {
+/** Checks an invalidation option: { publish(message), subscribe(onMessage) } carrying short text messages. */
+export function defineInvalidation(option) {
+  if (option === undefined || option === null) return null;
+  if (typeof option.publish !== 'function' || typeof option.subscribe !== 'function')
+    throw new TypeError('invalidation needs publish(message) and subscribe(onMessage) functions');
+  return option;
+}
+
+/**
+ * invalidation: a message channel shared by every server (Redis pub/sub, Postgres NOTIFY...). Each write is announced
+ * by key (never its content), and the other servers forget their copy of it at once instead of after cacheMs. The
+ * cacheMs window stays as the safety net for a lost message.
+ */
+export function createRecords(storage, shared, invalidation = null) {
   const cache = shared ?? memoryCache(); // key -> {data, etag, at}; data is never changed in place
   const lists = new Map();
   const queues = new Map();
+  const self = randomUUID();
+  const forgetters = [];
+  /** Another server changed key: drop what this one remembers of it. A shared cache already holds the new version. */
+  async function forget(key) {
+    if (!shared) await cache.delete(key);
+    lists.clear();
+    for (const f of forgetters) if (f.pattern.test(key)) await f.fn(key);
+  }
+  const unsubscribe = invalidation
+    ? invalidation.subscribe(async (message) => {
+        let m;
+        try {
+          m = typeof message === 'string' && message.length < 2000 ? JSON.parse(message) : null;
+        } catch {
+          return; // not one of ours
+        }
+        // Only keys of this store's own shape are taken; a message never carries content, so nothing else is trusted.
+        if (m?.v !== 1 || m.from === self || typeof m.key !== 'string' || !/^[\w./@:-]{1,600}$/.test(m.key)) return;
+        try {
+          await forget(m.key);
+        } catch (e) {
+          console.error('[contentment] could not apply a change from another server:', e.message);
+        }
+      })
+    : null;
+  const announce = (key) => {
+    if (!invalidation) return;
+    // Never held up or broken by the channel: a lost message only means the other servers wait out cacheMs.
+    Promise.resolve()
+      .then(() => invalidation.publish(JSON.stringify({ v: 1, from: self, key })))
+      .catch((e) => console.error('[contentment] could not tell other servers about a change:', e.message));
+  };
   // stamp: the file storage's cheap version marker, when the driver gives one (see list).
   const remember = async (key, data, etag, at = Date.now(), stamp = undefined) => {
     const entry = { data, etag, at, ...(stamp && { stamp }) };
@@ -139,8 +185,16 @@ export function createRecords(storage, shared) {
   /** fn(key) runs after each write or removal of a key matching the pattern, before that write's call returns. */
   const watch = (pattern, fn) => watchers.push({ pattern, fn });
   async function written(key) {
+    announce(key);
     for (const w of watchers) if (w.pattern.test(key)) await w.fn(key);
   }
+  /** fn(key) runs when another server says it changed a key matching the pattern (with an invalidation channel). */
+  const onForget = (pattern, fn) => forgetters.push({ pattern, fn });
+  /** Stops listening for other servers' changes. */
+  const close = async () => {
+    const stop = await unsubscribe;
+    if (typeof stop === 'function') await stop();
+  };
 
-  return { read, list, keys, update, create, remove, watch };
+  return { read, list, keys, update, create, remove, watch, onForget, close };
 }

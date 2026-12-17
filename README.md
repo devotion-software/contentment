@@ -963,6 +963,26 @@ The API: `PATCH /api/media/<id>` (`name`, `alt`, `path`), `PUT /api/media/<id>/f
   to `0` for always-fresh). To share the cache itself, pass `cache` with async `get(key)`, `set(key, {data, etag, at})`
   and `delete(key)` (for example backed by Redis). It is only used together with the stored etag, so it can make
   reads cheaper but never wrong. Login limits, sessions, reviews and everything else already live in storage.
+- **Changes reach every server at once.** Give the servers a message channel they share, and each change is
+  announced by its key (never its content); the others forget their copy straight away instead of after `cacheMs`:
+
+  ```js
+  import { createClient } from 'redis';
+  const pub = createClient({ url: process.env.REDIS_URL });
+  const sub = pub.duplicate();
+  await Promise.all([pub.connect(), sub.connect()]);
+  createCMS({
+    invalidation: {
+      publish: (message) => pub.publish('contentment', message),
+      subscribe: async (onMessage) => {
+        await sub.subscribe('contentment', onMessage);
+        return () => sub.unsubscribe('contentment');
+      },
+    },
+  });
+  ```
+
+  A lost message only means that server waits out `cacheMs`, so keep it as the safety net.
 
 ## Options
 
@@ -1019,7 +1039,7 @@ penetration test. Have one done before storing anything sensitive or exposing th
 - Direct uploads: the signed address cannot limit size, so an editor could briefly leave an oversized object in the bucket (removed
   when finishing, or after an hour if abandoned).
 - A login-limit flood of made-up emails writes short-lived records to storage (unless `rateLimits.store` keeps them elsewhere).
-- Visitors' content from a bucket can be up to `cacheMs` old; there is no push invalidation between instances.
+- Visitors' content from a bucket can be up to `cacheMs` old unless the servers share an `invalidation` channel.
 - Moving content between storage types is possible with export and import (from 0.12 onward), not from versions 0.1 or 0.2.
 
 ## Licence

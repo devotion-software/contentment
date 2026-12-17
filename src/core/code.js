@@ -101,6 +101,7 @@ export function setupCode(ctx) {
     return cache.value ?? { snippets: [], rev: 0 };
   }
   const forgetCode = () => (cache = { at: 0, value: null });
+  records.onForget(/^settings\/code\.json$/, forgetCode);
 
   /** The site's custom CSS and the snippets for one address, ready to put into the page. */
   async function siteCode(url = '/', { nonce } = {}) {

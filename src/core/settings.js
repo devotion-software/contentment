@@ -133,6 +133,7 @@ export function setupSettings(ctx) {
 
   /** Drops this process's copy, after a backup was restored. */
   const forgetSettings = () => (cache = { at: 0, value: {} });
+  records.onForget(/^settings\/site\.json$/, forgetSettings);
 
   return { siteSettings, brand, siteFile, cleanSettings, forgetSettings };
 }

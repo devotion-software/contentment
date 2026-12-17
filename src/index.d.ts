@@ -92,6 +92,12 @@ export function sectionsHtml(sections: Section[]): string;
 /** CSS for a picture's focal point ("object-position: 30% 20%"), or '' without one. For frameworks drawing pictures with object-fit: cover. */
 export function focusCss(focus: Focus | undefined): string;
 
+/** Carries short text messages between servers. subscribe may return a function that stops listening. */
+export interface Invalidation {
+  publish(message: string): void | Promise<void>;
+  subscribe(onMessage: (message: string) => void): void | (() => void) | Promise<void | (() => void)>;
+}
+
 /** A cache shared by several instances (for example backed by Redis). Only ever used together with stored etags. */
 export interface SharedCache {
   get(key: string): Promise<{ data: unknown; etag?: string; at: number } | undefined | null>;
@@ -376,6 +382,11 @@ export interface CMSOptions {
   /** How stale visitors' content may be, in ms. Default 5000 on S3, 0 otherwise. */
   cacheMs?: number;
   cache?: SharedCache;
+  /**
+   * A message channel every server shares (Redis pub/sub, Postgres LISTEN/NOTIFY...). Each change is announced by key
+   * (never its content), so the other servers forget their copy at once instead of after cacheMs.
+   */
+  invalidation?: Invalidation;
   /** Default '/cms'. */
   basePath?: string;
   /** How the sign-in screen and dashboard look (admins can change these on the Settings screen, over these values). name defaults to seo.siteName; logo is an https:// address or a site path; color is a hex colour like '#2f5bea' (dark enough for white text); message is a line under the sign-in heading. */

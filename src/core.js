@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { createStorage } from './storage.js';
 import { defineSso, createSsoClient } from './sso.js';
-import { createRecords } from './records.js';
+import { createRecords, defineInvalidation } from './records.js';
 import * as s from './security.js';
 import { defineLanguages, defineSeo } from './seo.js';
 import { createImages } from './images.js';
@@ -136,6 +136,7 @@ export function createCMS({
   storage: storageConfig = { type: 'file' },
   cacheMs,
   cache,
+  invalidation: invalidationOption,
   mcp: mcpOption,
   basePath = '/cms',
   adminPath,
@@ -188,7 +189,7 @@ export function createCMS({
   const breakpoints = defineBreakpoints(breakpointsOption);
   const signIn = auth ? new Set() : defineSignIn(signInOption, { mail, origin });
   const storage = createStorage(storageConfig);
-  const records = createRecords(storage, cache);
+  const records = createRecords(storage, cache, defineInvalidation(invalidationOption));
   const hooks = createHooks({ webhooks: defineWebhooks(webhookConfig), onPublish, store: records });
   const imagesReady = createImages(imageOption);
   const limitStore = defineLimitStore(rateLimitOption);
@@ -461,6 +462,7 @@ export function createCMS({
     if (ticker) clearInterval(ticker);
     hooks.stop();
     await hooks.settle();
+    await records.close();
     await storage.close?.();
   };
   return {

@@ -70,6 +70,69 @@ test("two instances sharing storage and a shared cache see each other's changes 
   assert.ok(hits > 0);
 });
 
+test('an invalidation channel makes other servers forget their copy at once, despite a long cacheMs', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'contentment-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  // An in-process stand-in for Redis pub/sub.
+  const listeners = new Set();
+  const sent = [];
+  const channel = {
+    publish: async (m) => {
+      sent.push(m);
+      for (const l of listeners) await l(m);
+    },
+    subscribe: (onMessage) => {
+      listeners.add(onMessage);
+      return () => listeners.delete(onMessage);
+    },
+  };
+  const make = (invalidation) =>
+    createCMS({
+      storage: { type: 'file', dir },
+      cacheMs: 60_000,
+      invalidation,
+      auth: { getUser: () => ({ id: 'a', email: 'a@x.test', role: 'admin' }) },
+    });
+  const [one, two, deaf] = [make(channel), make(channel), make(undefined)];
+  t.after(() => Promise.all([one.close(), two.close(), deaf.close()]));
+  const call = async (cms, method, path, body) => {
+    const me = await (await cms.handle(new Request(`${ORIGIN}/cms/api/me`))).json();
+    const res = await cms.handle(
+      new Request(`${ORIGIN}/cms/api${path}`, {
+        method,
+        body: body && JSON.stringify(body),
+        headers: { origin: ORIGIN, 'content-type': 'application/json', 'x-csrf-token': me.csrf },
+      }),
+    );
+    return { status: res.status, data: await res.json() };
+  };
+  const publish = async (value) => {
+    const rev = (await call(one, 'GET', '/entries?keys=home.title')).data[0]?.rev ?? 0;
+    const saved = await call(one, 'PUT', '/entries/home.title', { type: 'text', value, rev });
+    await call(one, 'POST', '/entries/home.title/publish', { rev: saved.data.rev });
+    await new Promise((r) => setImmediate(r)); // announcements are sent after the write, without waiting
+  };
+  const title = async (cms) => (await cms.getContent(['home.title']))['home.title']?.value;
+  await publish('First');
+  // Both visitors' servers read it once, and would keep that copy for a minute.
+  assert.deepEqual([await title(two), await title(deaf)], ['First', 'First']);
+  await publish('Second');
+  assert.equal(await title(two), 'Second', 'told of the change, it reads the new version');
+  assert.equal(await title(deaf), 'First', 'without the channel, it waits out cacheMs');
+  // Messages name keys only, never content, and a server ignores its own and malformed ones.
+  assert.ok(sent.some((m) => /^entries\/[a-f0-9]{64}\.json$/.test(JSON.parse(m).key)));
+  assert.ok(sent.every((m) => !m.includes('Second') && Object.keys(JSON.parse(m)).join() === 'v,from,key'));
+  for (const l of listeners) for (const bad of ['', 'not json', '{"v":1,"key":"../x y"}', 'x'.repeat(5000)]) await l(bad);
+  assert.equal(await title(two), 'Second');
+  // Site settings, kept in memory by each server, follow too.
+  await call(two, 'GET', '/settings');
+  const changed = await call(one, 'PUT', '/settings', { name: 'Renamed' });
+  assert.equal(changed.status, 200, JSON.stringify(changed.data));
+  await new Promise((r) => setImmediate(r));
+  assert.equal((await call(two, 'GET', '/settings')).data.inEffect.name, 'Renamed');
+  assert.throws(() => make({ publish() {} }), /invalidation/);
+});
+
 test('direct uploads: only offered with a bucket', { skip: S3 ? false : 'needs S3 storage (TEST_STORAGE)' }, async (t) => {
   const { api, cms } = await setup(t);
   assert.equal((await (await cms.handle(new Request(`${ORIGIN}/cms/api/me`))).json()).direct, true);

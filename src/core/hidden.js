@@ -27,6 +27,7 @@ export function setupHidden(ctx) {
     return cache.paths;
   }
   const forget = () => (cache = { at: 0, paths: new Set() });
+  records.onForget(/^hidden\//, forget);
 
   /** Whether an address (with or without a language prefix) is hidden. */
   async function isHidden(pathname) {
