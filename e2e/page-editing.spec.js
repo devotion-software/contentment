@@ -4,8 +4,7 @@ import { stateFile } from './users.js';
 
 const visitor = { storageState: { cookies: [], origins: [] } };
 const bar = (page) => page.getByRole('group', { name: 'Mode' });
-// The dialog has no accessible name yet (its heading is not linked to it), so it is found by its text.
-const changes = (page) => page.getByRole('dialog').filter({ hasText: 'Changes on this page' });
+const changes = (page) => page.getByRole('dialog', { name: 'Changes on this page' });
 
 test.describe('as a publisher', () => {
   test.use({ storageState: stateFile('publisher') });

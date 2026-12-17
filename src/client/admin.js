@@ -837,8 +837,15 @@
       title: 'Drag to resize; double-click to reset',
     });
     grip.setAttribute('aria-orientation', 'vertical');
+    grip.setAttribute('aria-valuemin', '280');
     const saved = Number(localStorage.getItem(KEY));
     if (saved) body.style.setProperty('--detail-w', `${saved}px`);
+    // A focusable separator needs its current value from the start: the panel's width once it is on screen.
+    grip.setAttribute('aria-valuenow', String(saved || 360));
+    requestAnimationFrame(() => {
+      const w = Math.round(side.getBoundingClientRect().width);
+      if (w) grip.setAttribute('aria-valuenow', String(w));
+    });
     grip.onpointerdown = (e) => {
       e.preventDefault();
       grip.setPointerCapture(e.pointerId);
@@ -923,7 +930,7 @@
   function viewMedia(list, start) {
     let at = Math.max(0, list.indexOf(start));
     let actual = false;
-    const d = el('dialog', { className: 'viewer' });
+    const d = el('dialog', { className: 'viewer', ariaLabel: 'File viewer' });
     const stage = el('div', { className: 'stage' });
     const caption = el('div', { className: 'caption' });
     const close = () => {
@@ -3361,7 +3368,7 @@
     const cssCard = el(
       'section',
       { className: 'card' },
-      el('h3', { textContent: 'Custom CSS' }),
+      el('h2', { className: 'sub', textContent: 'Custom CSS' }),
       el('p', {
         className: 'hint',
         textContent:
@@ -3482,7 +3489,7 @@
       ? el(
           'div',
           { className: 'card pending-code' },
-          el('h3', { textContent: 'A change waits for approval' }),
+          el('h2', { className: 'sub', textContent: 'A change waits for approval' }),
           el(
             'p',
             {},
@@ -3534,7 +3541,7 @@
       ? el(
           'section',
           { className: 'card' },
-          el('h3', { textContent: 'Code snippets' }),
+          el('h2', { className: 'sub', textContent: 'Code snippets' }),
           el('p', {
             className: 'hint',
             textContent:
@@ -3575,7 +3582,7 @@
       : el(
           'section',
           { className: 'card' },
-          el('h3', { textContent: 'Code snippets' }),
+          el('h2', { className: 'sub', textContent: 'Code snippets' }),
           el('p', {
             className: 'muted',
             textContent: 'Code snippets are turned off in this site’s code (customCode: false). Ask whoever looks after the site.',
@@ -3633,7 +3640,7 @@
       const add = el(
         'form',
         { className: 'card' },
-        el('h3', { textContent: 'Add settings for a page' }),
+        el('h2', { className: 'sub', textContent: 'Add settings for a page' }),
         el('p', { textContent: 'The title and description search engines and social apps show for one address.' }),
         el('div', { className: 'toolbar' }, path, el('button', { textContent: 'Add page' })),
       );
@@ -3648,7 +3655,7 @@
       const others = el(
         'section',
         { className: 'card seo-pages' },
-        el('h3', { textContent: 'Pages using the site defaults' }),
+        el('h2', { className: 'sub', textContent: 'Pages using the site defaults' }),
         el('p', { className: 'muted', textContent: 'Reading your site’s pages…' }),
       );
       (async () => {
@@ -3681,7 +3688,7 @@
           ),
         );
         others.replaceChildren(
-          el('h3', { textContent: `Pages using the site defaults (${pages.length})` }),
+          el('h2', { className: 'sub', textContent: `Pages using the site defaults (${pages.length})` }),
           el('p', {
             className: 'muted',
             textContent: pages.length
@@ -3693,7 +3700,7 @@
       })().catch((e) => {
         others.replaceChildren(el('p', { className: 'muted', textContent: `Could not read your site’s pages: ${e.message}` }));
       });
-      add.querySelector('h3').textContent = 'Another address';
+      add.querySelector('h2').textContent = 'Another address';
       add.querySelector('p').textContent = 'For a page not listed here, such as one no other page links to.';
       return [
         ...(await entryList('SEO', isSeo, 'No page settings yet.', [
@@ -4428,7 +4435,7 @@
         el(
           'div',
           { className: 'card' },
-          el('h3', { textContent: 'Back up everything' }),
+          el('h2', { className: 'sub', textContent: 'Back up everything' }),
           el('p', { textContent: 'One file with all content, drafts, history, uploads, redirects and (if ticked) accounts.' }),
           el(
             'label',
@@ -4443,7 +4450,7 @@
         el(
           'div',
           { className: 'card' },
-          el('h3', { textContent: 'Restore or move to another storage' }),
+          el('h2', { className: 'sub', textContent: 'Restore or move to another storage' }),
           el('p', {}, 'Run this on the server, into an empty store: ', el('code', { textContent: 'contentment import <file>' })),
           el('p', {
             textContent:
@@ -4567,7 +4574,7 @@
         el(
           'section',
           { className: 'card' },
-          el('h3', { textContent: 'Your site' }),
+          el('h2', { className: 'sub', textContent: 'Your site' }),
           field('Site name', name),
           el('p', {
             className: 'hint',
@@ -4578,7 +4585,7 @@
         el(
           'section',
           { className: 'card' },
-          el('h3', { textContent: 'Look' }),
+          el('h2', { className: 'sub', textContent: 'Look' }),
           el(
             'div',
             { className: 'field' },
@@ -4592,7 +4599,7 @@
         el(
           'section',
           { className: 'card' },
-          el('h3', { textContent: 'Search engines' }),
+          el('h2', { className: 'sub', textContent: 'Search engines' }),
           field('Listing', engines),
           field('robots.txt', robots),
           robotsNote,
@@ -4636,7 +4643,7 @@
       const fromCode = el(
         'section',
         { className: 'card' },
-        el('h3', { textContent: 'Set in code' }),
+        el('h2', { className: 'sub', textContent: 'Set in code' }),
         el('p', {
           className: 'hint',
           textContent:
@@ -4670,7 +4677,7 @@
       const form = el(
         'form',
         { className: 'card' },
-        el('h3', { textContent: 'Add a redirect' }),
+        el('h2', { className: 'sub', textContent: 'Add a redirect' }),
         el('p', {
           textContent:
             'When someone asks for the old address, your site sends them to the new one. Use this when you rename or remove a page.',
@@ -4718,7 +4725,7 @@
       const form = el(
         'form',
         { className: 'card' },
-        el('h3', { textContent: 'Add a person' }),
+        el('h2', { className: 'sub', textContent: 'Add a person' }),
         el('p', { textContent: 'Editors write drafts, publishers also publish, admins also manage people.' }),
         el('div', { className: 'stack two' }, field('Email', email), field('Role', newRole)),
         methods.has('password')
@@ -4840,7 +4847,7 @@
       const form = el(
         'form',
         { className: 'card' },
-        el('h3', { textContent: 'Password' }),
+        el('h2', { className: 'sub', textContent: 'Password' }),
         el('div', { className: 'stack two' }, field('Current password', current), field(`New password (${pwHint})`, next)),
         el('button', { textContent: 'Change password' }),
       );
@@ -4852,7 +4859,7 @@
       const twoFactor = el(
         'div',
         { className: 'card' },
-        el('h3', {}, 'Two-step sign-in ', me.totp ? badge('On', 'ok') : badge('Off', 'muted')),
+        el('h2', { className: 'sub' }, 'Two-step sign-in ', me.totp ? badge('On', 'ok') : badge('Off', 'muted')),
       );
       if (me.totp) {
         twoFactor.append(
@@ -4983,7 +4990,7 @@
       const create = el(
         'form',
         { className: 'card' },
-        el('h3', { textContent: 'API tokens for AI agents' }),
+        el('h2', { className: 'sub', textContent: 'API tokens for AI agents' }),
         el('p', {
           textContent:
             'A token lets an agent (through the Contentment MCP server) work as you, with at most the access you choose. Prefer “Edit drafts”.',
@@ -5023,7 +5030,7 @@
       const accent = el(
         'div',
         { className: 'card' },
-        el('h3', { textContent: 'Accent colour' }),
+        el('h2', { className: 'sub', textContent: 'Accent colour' }),
         el('p', {
           className: 'muted',
           textContent: `The colour of buttons and highlights in the dashboard, just for you. ${brand.color ? 'Without one you see the site’s colour.' : ''}`,
@@ -5051,7 +5058,7 @@
         ),
       );
       // Passkeys: sign in with a fingerprint, face or device PIN instead of typing anything.
-      const keys = el('div', { className: 'card' }, el('h3', { textContent: 'Passkeys' }));
+      const keys = el('div', { className: 'card' }, el('h2', { className: 'sub', textContent: 'Passkeys' }));
       const drawKeys = async (rows) => {
         rows ??= await api('/passkeys');
         const add = button(
@@ -5113,7 +5120,7 @@
         );
         keys.replaceChildren(
           ...[
-            el('h3', {}, 'Passkeys ', rows.length ? badge(String(rows.length), 'ok') : badge('None', 'muted')),
+            el('h2', { className: 'sub' }, 'Passkeys ', rows.length ? badge(String(rows.length), 'ok') : badge('None', 'muted')),
             el('p', {
               className: 'muted',
               textContent:

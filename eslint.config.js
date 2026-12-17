@@ -23,4 +23,6 @@ export default [
   },
   // Browser scripts: plain scripts, not modules.
   { files: ['src/client/**/*.js'], languageOptions: { sourceType: 'script', globals: { ...globals.browser } } },
+  // Browser tests: Node modules, with code passed to page.evaluate() running in the page.
+  { files: ['e2e/**/*.js'], languageOptions: { globals: { ...globals.node, ...globals.browser } } },
 ];

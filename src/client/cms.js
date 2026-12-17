@@ -323,6 +323,7 @@
     setTimeout(() => t.remove(), 4500);
   }
 
+  let dialogCount = 0;
   function modal(title, build) {
     return new Promise((resolve) => {
       const d = el('dialog');
@@ -335,7 +336,10 @@
         e.preventDefault();
         done(null);
       });
-      d.append(el('h2', { textContent: title }), ...build(done));
+      // The heading names the dialog for screen readers.
+      const heading = el('h2', { id: `contentment-dialog-${++dialogCount}`, textContent: title });
+      d.setAttribute('aria-labelledby', heading.id);
+      d.append(heading, ...build(done));
       root().append(d);
       d.showModal();
     });
@@ -595,8 +599,8 @@
     wrap.append(
       format('B', 'bold', null, 'Bold'),
       format('I', 'italic', null, 'Italic'),
-      format('H2', 'formatBlock', 'h2', 'Heading'),
-      format('H3', 'formatBlock', 'h3', 'Subheading'),
+      format('H2', 'formatBlock', 'h2', 'H2 heading'),
+      format('H3', 'formatBlock', 'h3', 'H3 subheading'),
       format('¶', 'formatBlock', 'p', 'Normal text'),
       format('• List', 'insertUnorderedList'),
       format('1. List', 'insertOrderedList'),
@@ -608,7 +612,7 @@
       image,
       table,
       ...(video ? [video] : []),
-      format('Clear', 'removeFormat', null, 'Remove formatting'),
+      format('Clear', 'removeFormat', null, 'Clear formatting'),
     );
     return wrap;
   }
@@ -2594,7 +2598,9 @@
             },
             'item-link',
           );
-          b.ariaLabel = `Edit this ${name} item in the dashboard`;
+          // The name starts with the words on the button (for voice control) and says which item it opens.
+          const title = node.querySelector('[data-field="title"]')?.textContent.trim();
+          b.ariaLabel = `Edit in dashboard: ${title ? title.slice(0, 80) : `${name} item`}`;
           return { node, b };
         });
         itemButtons.replaceChildren(...placed.map((p) => p.b));

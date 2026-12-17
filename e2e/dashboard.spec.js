@@ -34,12 +34,14 @@ test.describe('as a publisher', () => {
     // The item's heading gets a Published badge.
     await expect(page.getByRole('heading', { level: 1 }).getByText('Published', { exact: true })).toBeVisible();
 
+    // A visitor finds it in the public list and reads its page. (The home page shows only the five newest posts, which
+    // after repeated runs need not include this one.)
     const guest = await browser.newContext({ storageState: { cookies: [], origins: [] } });
     const site = await guest.newPage();
-    await site.goto('/');
-    const link = site.getByRole('link', { name: title });
-    await expect(link).toBeVisible();
-    await link.click();
+    const found = await (await site.request.get(`/cms/api/public/posts?where.title=${encodeURIComponent(title)}`)).json();
+    expect(found.items.map((i) => i.title)).toEqual([title]);
+    await site.goto(`/post?slug=${found.items[0].slug}`);
+    await expect(site.getByRole('heading', { name: title })).toBeVisible();
     await expect(site.getByText('Out of the oven at seven.')).toBeVisible();
     await guest.close();
   });
