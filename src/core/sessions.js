@@ -247,6 +247,7 @@ export function setupSessions(ctx) {
       admin: adminUrl,
       brand: await ctx.brand(), // name, logo, colour and message for the sign-in screen and dashboard (Settings over code)
       embeds: !!richText?.embeds,
+      languages: ctx.languages && { default: ctx.languages.default, all: ctx.languages.all },
       direct: !!storage.presign,
       canReset: !!mail && signIn.has('password'),
       methods: [...signIn], // the ways in: password, email (codes), passkey

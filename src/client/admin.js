@@ -5699,16 +5699,72 @@
     });
   }
 
-  async function itemEditor(c, id) {
+  /** A language's name in the person's own language ("French"), or its code if the browser does not know it. */
+  const langName = (code) => {
+    try {
+      return new Intl.DisplayNames([navigator.language, 'en'], { type: 'language' }).of(code) ?? code;
+    } catch {
+      return code;
+    }
+  };
+  const TRANSLATION_STATUS = { published: 'Published', changed: 'Draft', unpublished: 'Draft' };
+  /** A short, readable form of a stored value, to show the original beside its translation. Never as HTML. */
+  function plainValue(f, v) {
+    if (v === null || v === undefined || v === '') return '';
+    if (f.type === 'rich') return new DOMParser().parseFromString(String(v), 'text/html').body.textContent.trim();
+    if (f.type === 'sections') return Array.isArray(v) && v.length ? `${v.length} ${v.length === 1 ? 'block' : 'blocks'}` : '';
+    if (f.type === 'link') return v.href ? `${v.text || v.href} → ${v.href}` : '';
+    if (f.type === 'image') return v.src ? v.alt || v.src : '';
+    if (f.type === 'list') return Array.isArray(v) && v.length ? `${v.length} ${v.length === 1 ? 'entry' : 'entries'}` : '';
+    return String(v);
+  }
+
+  /**
+   * One item, or (lang) its translation into another language: the same drafts, review, sharing, history and publishing,
+   * on the fields that are translated, with the default language's values shown beside them as a guide.
+   */
+  async function itemEditor(c, id, lang = null) {
     const path = `/collections/${c.name}/items`;
+    const LANGS = me.languages;
+    const translatable = c.fields.filter((f) => f.translate);
+    const languagesShown = !!(LANGS && id && translatable.length);
+    if (!languagesShown || lang === LANGS.default || !LANGS.all.includes(lang)) lang = null;
     let item = id ? await api(`${path}/${id}`) : null;
+    // Where this item (or translation) is: a new item has its address once it is first saved.
+    let docPath = lang ? `${path}/${id}/translations/${lang}` : `${path}/${id}`;
+    let doc = lang ? await api(docPath) : item;
     // Drafts are personal: you edit your own, or what is live, or else start from a draft someone shared with you.
-    const shown = item && valueOf(item);
-    const form = fieldsForm(c.fields, shown ?? {});
+    const original = item && valueOf(item);
+    const shown = lang ? (doc.value ?? doc.shared?.[0]?.value ?? null) : original;
+    // A translation's own title, or the original's while it has none.
+    const title = item ? titleOf(c, lang && shown?.[c.titleField] ? shown : original) : null;
+    // In a translation nothing is required: a field left empty shows the default language's value.
+    const fields = lang ? translatable.map((f) => ({ ...f, required: false })) : c.fields;
+    const form = fieldsForm(fields, shown ?? {});
+    if (lang) {
+      // Under each field, what it says in the default language. Each field is one element of the form, in order.
+      const parts = [...form.box.children];
+      fields.forEach((f, i) => {
+        const text = plainValue(f, original[f.name]);
+        parts[i]?.after(
+          el(
+            'p',
+            { className: 'original' },
+            el('span', { textContent: `${langName(LANGS.default)}: ` }),
+            text ? text.slice(0, 300) + (text.length > 300 ? '…' : '') : el('em', { textContent: 'empty' }),
+          ),
+        );
+      });
+    }
+    // A translation's address is chosen the first time it is saved (from its title, or as written here), then kept.
+    const slugInput =
+      lang && !doc.slug && !c.served
+        ? input({ placeholder: 'Made from the title', maxLength: 80, ariaLabel: `Address in ${langName(lang)}` })
+        : null;
     // Compare with what was last saved, so changes from pickers count too.
     const snapshot = () => {
       try {
-        return JSON.stringify(form.read());
+        return JSON.stringify([form.read(), slugInput?.value ?? '']);
       } catch {
         return null;
       }
@@ -5716,43 +5772,55 @@
     let saved = snapshot();
     unsavedChanges = () => snapshot() !== saved;
     const save = async () => {
-      item = item
-        ? await api(`${path}/${item.id}`, { method: 'PUT', body: { value: form.read(), rev: item.rev } })
-        : await api(path, { method: 'POST', body: { value: form.read() } });
-      if (!id) remember(hashFor(`collection:${c.name}`, item.id), false);
-      id = item.id;
+      if (lang)
+        doc = await api(docPath, { method: 'PUT', body: { value: form.read(), rev: doc.rev, slug: slugInput?.value || undefined } });
+      else {
+        item = item
+          ? await api(`${path}/${item.id}`, { method: 'PUT', body: { value: form.read(), rev: item.rev } })
+          : await api(path, { method: 'POST', body: { value: form.read() } });
+        if (!id) remember(hashFor(`collection:${c.name}`, item.id), false);
+        id = item.id;
+        doc = item;
+        docPath = `${path}/${id}`;
+      }
       saved = snapshot();
     };
     const back = () => open(c.served ? 'Pages' : `collection:${c.name}`);
-    const redraw = async () => view.replaceChildren(...(await itemEditor(c, id)));
+    const redraw = async () => view.replaceChildren(...(await itemEditor(c, id, lang)));
     const act = (label, fn, cls) => button(label, guard(fn), cls);
+    const here = lang ? ` (${langName(lang)})` : '';
     const publish = async (at) => {
       await save();
-      await api(`${path}/${id}/publish`, { method: 'POST', body: { rev: item.rev, at } });
+      await api(`${docPath}/publish`, { method: 'POST', body: { rev: doc.rev, at } });
       if (c.served) sessionStorage.removeItem(SCAN_KEY);
       await redraw();
       toast(at ? 'Scheduled.' : 'Published.');
     };
-    const live = item && item.status !== 'unpublished';
+    const live = doc && doc.status !== 'unpublished';
     const backLink = el('a', {
       className: 'back',
       href: c.served ? hashFor('Pages') : hashFor(`collection:${c.name}`),
       textContent: `← ${c.served ? 'Pages' : c.label}`,
     });
     backLink.onclick = guard(back);
+    // Where it is on the site in this language: a page keeps its address under the language's prefix.
+    const prefix = lang ? `/${lang}` : '';
+    const slug = lang ? (doc.slug ?? item.slug) : item?.slug;
     const facts = el('dl', { className: 'facts' });
     const fact = (k, v) => v && facts.append(el('dt', { textContent: k }), el('dd', { textContent: v, title: v }));
-    fact('Status', item ? (STATUS[item.status]?.[0] ?? item.status) : 'New, not saved');
-    if (item?.scheduled.length) fact('Scheduled', new Date(item.scheduled[0].at).toLocaleString());
-    fact('Address', c.served ? shown?.path : item?.slug);
-    if (item) fact('Your draft', item.mine ? 'Yes' : 'None yet');
-    if (item?.updatedAt) fact('Saved', ago(item.updatedAt));
+    const started = !lang || doc.value !== null || doc.shared.length || doc.status !== 'unpublished';
+    fact('Status', !item ? 'New, not saved' : started ? (STATUS[doc.status]?.[0] ?? doc.status) : 'Not translated yet');
+    if (doc?.scheduled.length) fact('Scheduled', new Date(doc.scheduled[0].at).toLocaleString());
+    if (c.served) fact('Address', original?.path ? prefix + original.path : null);
+    else if (!slugInput) fact('Address', lang && !doc.slug ? `${slug} (as in ${langName(LANGS.default)})` : slug);
+    if (doc) fact('Your draft', doc.mine ? 'Yes' : 'None yet');
+    if (doc?.updatedAt) fact('Saved', ago(doc.updatedAt));
     // Publish… asks once: now, or later at a chosen time (as on the page's own editing bar).
     const publishButton = canPublish
       ? act(
           'Publish…',
           async () => {
-            const at = await askPublish(item ? titleOf(c, shown) : 'this new item');
+            const at = await askPublish(item ? `${title}${here}` : 'this new item');
             if (at !== null) await publish(at);
           },
           'primary',
@@ -5761,40 +5829,43 @@
     // Nothing to publish when the saved version is already live and nothing has been typed since.
     const syncPublish = () => {
       // Publish acts on your own draft (saving first); drafts others shared are published from Shared drafts.
-      if (publishButton) publishButton.disabled = !!item && !item.mine && !unsavedChanges();
+      if (publishButton) publishButton.disabled = !!doc && !doc.mine && !unsavedChanges();
     };
     syncPublish();
     form.box.addEventListener('input', syncPublish);
     form.box.addEventListener('change', syncPublish);
+    slugInput?.addEventListener('input', syncPublish);
+    const named = `${title}${here}`;
     const side = [
-      item ? reviewButtons(item, `${path}/${id}`, redraw) : [],
-      item?.shared.length
-        ? act(`Shared drafts (${item.shared.length})…`, async () => {
-            const body = (value) => ({ value, rev: item.rev });
-            if (await sharedDrafts(item, `${path}/${id}`, { title: titleOf(c, shown), show: (v) => titleOf(c, v), body })) await redraw();
+      // A translation nobody has started has nothing to comment on or review yet.
+      doc && started ? reviewButtons(doc, docPath, redraw) : [],
+      doc?.shared.length
+        ? act(`Shared drafts (${doc.shared.length})…`, async () => {
+            const body = (value) => ({ value, rev: doc.rev });
+            if (await sharedDrafts(doc, docPath, { title: named, show: (v) => titleOf(c, v), body })) await redraw();
           })
         : null,
-      item?.mine
-        ? act(item.share ? 'Sharing…' : 'Share…', async () => {
-            if (await shareDraft(item, `${path}/${id}`, titleOf(c, shown))) await redraw();
+      doc?.mine
+        ? act(doc.share ? 'Sharing…' : 'Share…', async () => {
+            if (await shareDraft(doc, docPath, named)) await redraw();
           })
         : null,
       item && (c.url || c.served)
         ? act('Preview link', async () => {
-            await previewLink(c.served ? shown.path : c.url.replace('{slug}', item.slug));
+            await previewLink(prefix + (c.served ? original.path : c.url.replace('{slug}', slug)));
           })
         : null,
-      c.served && live ? act('View page', () => window.open(shown.path, '_blank', 'noopener')) : null,
-      item
+      c.served && item?.status !== 'unpublished' ? act('View page', () => window.open(prefix + original.path, '_blank', 'noopener')) : null,
+      doc && started
         ? act('History', async () => {
-            if (await history(item, `${path}/${id}`, titleOf(c, shown), (v) => titleOf(c, v))) await redraw();
+            if (await history(doc, docPath, named, (v) => titleOf(c, v))) await redraw();
           })
         : null,
       // Throwing away your draft goes back to what is live (an item nobody else has drafts of is deleted instead).
-      item?.mine && (live || item.shared.length || item.otherDrafts)
+      doc?.mine && (lang || live || doc.shared.length || doc.otherDrafts)
         ? act('Discard my draft', async () => {
             if (!(await confirmBox('Throw away your draft? Others’ drafts and what is published stay as they are.', 'Discard'))) return;
-            await api(`${path}/${id}/discard`, { method: 'POST', body: { rev: item.rev } });
+            await api(`${docPath}/discard`, { method: 'POST', body: { rev: doc.rev } });
             unsavedChanges = () => false;
             await redraw();
             toast('Draft discarded.');
@@ -5804,13 +5875,21 @@
       .flat()
       .filter(Boolean);
     const danger = [
-      canPublish && (live || item?.scheduled.length)
+      canPublish && lang && (live || doc.scheduled.length)
+        ? act('Unpublish translation', async () => {
+            const ask = `Take the ${langName(lang)} translation off the website? Visitors see the ${langName(LANGS.default)} text instead. The draft is kept.`;
+            if (!(await confirmBox(ask, 'Unpublish'))) return;
+            await api(`${docPath}/unpublish`, { method: 'POST', body: { rev: doc.rev } });
+            await redraw();
+          })
+        : null,
+      canPublish && !lang && (live || item?.scheduled.length)
         ? act(c.served ? 'Archive' : 'Unpublish', async () => {
             if (!(await archive(c, item))) return;
             await redraw();
           })
         : null,
-      item
+      item && !lang
         ? act(
             'Delete',
             async () => {
@@ -5822,6 +5901,32 @@
           )
         : null,
     ].filter(Boolean);
+    // One button per language, each with how far its translation has got.
+    let switcher = null;
+    if (languagesShown) {
+      const others = await Promise.all(
+        LANGS.all.map(async (l) =>
+          l === LANGS.default ? item : l === lang ? doc : api(`${path}/${id}/translations/${l}`).catch(() => null),
+        ),
+      );
+      switcher = el(
+        'div',
+        { className: 'seg languages', role: 'group', ariaLabel: 'Language' },
+        ...LANGS.all.map((l, i) => {
+          const d = others[i];
+          const state =
+            l === LANGS.default
+              ? STATUS[item.status]?.[0]
+              : !d || (d.value === null && !d.shared?.length && d.status === 'unpublished')
+                ? 'Not translated'
+                : (TRANSLATION_STATUS[d.status] ?? d.status);
+          const b = el('button', { type: 'button' }, langName(l), el('span', { className: 'count', textContent: state ?? '' }));
+          b.setAttribute('aria-pressed', String((lang ?? LANGS.default) === l));
+          b.onclick = guard(() => openItem(c, id, { lang: l === LANGS.default ? null : l }));
+          return b;
+        }),
+      );
+    }
     return [
       backLink,
       el(
@@ -5833,12 +5938,23 @@
           el(
             'h1',
             {},
-            item ? titleOf(c, shown) : c.served ? 'New page' : `New ${c.label.toLowerCase()} item`,
+            item ? title : c.served ? 'New page' : `New ${c.label.toLowerCase()} item`,
             ' ',
-            ...(item ? [statusBadge(item), reviewBadge(item), ...shareBadges(item)] : []),
+            ...(doc ? [started ? statusBadge(doc) : badge('Not translated yet', 'muted'), reviewBadge(doc), ...shareBadges(doc)] : []),
           ),
         ),
       ),
+      switcher,
+      lang
+        ? el('p', {
+            className: 'muted',
+            textContent: `Fields left empty show the ${langName(LANGS.default)} text. ${
+              translatable.length < c.fields.length
+                ? `Other fields are the same in every language: change them in ${langName(LANGS.default)}.`
+                : ''
+            }`,
+          })
+        : null,
       el(
         'div',
         { className: 'editor' },
@@ -5851,6 +5967,7 @@
             { className: 'card' },
             el('h2', { textContent: 'Publishing' }),
             facts,
+            slugInput ? field(`Address in ${langName(lang)} (optional)`, slugInput) : null,
             el(
               'div',
               { className: 'stack' },
@@ -5867,8 +5984,17 @@
             : null,
         ),
       ),
-    ];
+    ].filter(Boolean);
   }
+
+  /** In lists, how far each translation has got: "FR" (published), "FR draft", or "FR missing". */
+  const translationBadges = (item) =>
+    Object.entries(item.translations ?? {}).map(([l, status]) => {
+      const text = `${l.toUpperCase()}${status === 'published' ? '' : status ? ' draft' : ' missing'}`;
+      const b = badge(text, status === 'published' ? 'ok' : status ? 'warn' : 'muted');
+      b.title = `${langName(l)}: ${status === 'published' ? 'published' : status ? 'draft, not published' : 'not translated'}`;
+      return b;
+    });
 
   // Collections get their own keys, so one named "media" or "users" never replaces a built-in screen.
   const NAMES = { Content: 'Text content', SEO: 'SEO', Users: 'People' };
@@ -5933,7 +6059,7 @@
           items.map((item) =>
             row({
               title: titleOf(c, valueOf(item)),
-              badges: [statusBadge(item), reviewBadge(item), ...shareBadges(item)],
+              badges: [statusBadge(item), reviewBadge(item), ...shareBadges(item), ...translationBadges(item)],
               meta: [item.slug, item.updatedAt ? `Changed ${ago(item.updatedAt)}` : null],
               actions: [button('Edit', edit(item.id))],
             }),
@@ -6089,7 +6215,7 @@
   let shown = location.pathname;
   const remember = (path, push) => {
     shown = path;
-    if (location.pathname === path && !location.hash) return;
+    if (location.pathname + location.search === path && !location.hash) return;
     if (push) window.history.pushState(null, '', path);
     else window.history.replaceState(null, '', path);
   };
@@ -6114,11 +6240,12 @@
     return true;
   }
   /** Shows one collection item (id null: a new one). */
-  async function openItem(c, id, { push = true } = {}) {
+  async function openItem(c, id, { push = true, lang = null } = {}) {
     if (!(await leaveOk())) return false;
     mark(c.served ? 'Pages' : `collection:${c.name}`);
-    remember(hashFor(`collection:${c.name}`, id ?? 'new'), push);
-    view.replaceChildren(...(await itemEditor(c, id)));
+    // A translation is the item's address with ?lang=fr.
+    remember(hashFor(`collection:${c.name}`, id ?? 'new') + (lang && id ? `?lang=${encodeURIComponent(lang)}` : ''), push);
+    view.replaceChildren(...(await itemEditor(c, id, lang)));
     scrollTo(0, 0);
     return true;
   }
@@ -6126,7 +6253,8 @@
   async function route({ push = false } = {}) {
     const [, name, id] = /^(_?[a-z][a-z0-9_-]*)(?:\/([\w-]+))?$/.exec(screenOf()) ?? [];
     const c = collections.find((x) => x.name === name);
-    if (c) return id ? openItem(c, id === 'new' ? null : id, { push }) : open(c.served ? 'Pages' : `collection:${c.name}`, { push });
+    const lang = new URLSearchParams(location.search).get('lang');
+    if (c) return id ? openItem(c, id === 'new' ? null : id, { push, lang }) : open(c.served ? 'Pages' : `collection:${c.name}`, { push });
     const builtIn = Object.keys(SLUGS).find((k) => name === SLUGS[k] || name === `_${SLUGS[k]}`);
     // One form: forms/<id>, or forms/new.
     if (builtIn === 'Forms' && id) return openForm(id === 'new' ? null : id, undefined, { push });

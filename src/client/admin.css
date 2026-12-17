@@ -1354,3 +1354,18 @@ dl.facts.code-facts dd { overflow: visible; white-space: normal; overflow-wrap: 
 .add-field { margin: 12px 0 24px; justify-content: flex-start; }
 .add-field select { width: auto; }
 .snippet-line { display: block; padding: 10px 12px; border-radius: 8px; background: var(--ground); font-size: 13px; overflow-wrap: anywhere; user-select: all; }
+
+/* A translation's fields: the default language's value under each one, as a guide. */
+.original {
+  margin: -4px 0 14px;
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.original span {
+  font-weight: 600;
+}
+.seg.languages {
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}

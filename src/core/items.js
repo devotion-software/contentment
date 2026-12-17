@@ -371,6 +371,21 @@ export function setupItems(ctx) {
     );
   });
 
+  /** For the dashboard's lists: each item's status in each other language (null: not translated). */
+  async function withTranslations(c, entries, user) {
+    if (!languages || !translatedFields(c).length) return entries;
+    return Promise.all(
+      entries.map(async (e) => {
+        const translations = {};
+        for (const lang of languages.others) {
+          const tr = await records.read(translationPath(c.name, lang, e.id));
+          translations[lang] = exists(tr) && visibleTo(tr, user) ? describeFor(tr, user).status : null;
+        }
+        return { ...e, translations };
+      }),
+    );
+  }
+
   // The dashboard's list: drafts, newest first.
   route('GET', ITEMS, forTokens('editor', COLLECTION_SCOPE), async ({ url, user, params: [name] }) => {
     const c = collectionFor(name);
@@ -382,14 +397,21 @@ export function setupItems(ctx) {
       // Items nobody has published and whose drafts are not shared with this person stay out of sight.
       const page = (await Promise.all(names.slice(offset, offset + PAGE).map(({ key }) => records.read(key)))).filter(exists);
       const seen = page.filter((r) => visibleTo(r, user));
-      return json({ total: names.length - (page.length - seen.length), items: seen.map((r) => describeFor(r, user)) });
+      return json({
+        total: names.length - (page.length - seen.length),
+        items: await withTranslations(
+          c,
+          seen.map((r) => describeFor(r, user)),
+          user,
+        ),
+      });
     }
     const rows = (await records.list(`items/${c.name}/`))
       .filter((r) => exists(r) && visibleTo(r, user))
       .map((r) => describeFor(r, user))
       .filter((e) => `${e.slug} ${JSON.stringify([e.value, e.shared.map((d) => d.value)])}`.toLowerCase().includes(term))
       .sort((a, b) => b.createdAt - a.createdAt);
-    return json({ total: rows.length, items: rows.slice(offset, offset + PAGE) });
+    return json({ total: rows.length, items: await withTranslations(c, rows.slice(offset, offset + PAGE), user) });
   });
 
   /** The row, if it exists and this person can see something of it. */

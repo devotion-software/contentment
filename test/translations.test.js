@@ -291,3 +291,24 @@ test('on a database, each language has its own rows in the search index', async 
   await api('DELETE', `/collections/posts/items/${post.id}`, { rev });
   assert.equal(rows('translations/').length, 2);
 });
+
+test('the dashboard learns the languages, and lists say how far each translation has got', async (t) => {
+  const { api } = await setup(t, opts);
+  assert.deepEqual((await api('GET', '/me')).data.languages, { default: 'en', all: ['en', 'fr', 'de'] });
+  const post = await published(api, { title: 'Rye' });
+  const saved = await api('PUT', tr(post.id, 'fr'), { value: { title: 'Seigle' }, rev: 0 });
+  let list = await api('GET', '/collections/posts/items');
+  assert.deepEqual(list.data.items[0].translations, { fr: 'unpublished', de: null });
+  await api('POST', `${tr(post.id, 'fr')}/publish`, { rev: saved.data.rev });
+  list = await api('GET', '/collections/posts/items?search=rye');
+  assert.deepEqual(list.data.items[0].translations, { fr: 'published', de: null });
+  assert.equal((await api('GET', '/collections/prices/items')).data.items.length, 0);
+});
+
+test('a site without languages tells the dashboard so', async (t) => {
+  const { api } = await setup(t, { collections });
+  assert.equal((await api('GET', '/me')).data.languages, null);
+  const made = await api('POST', '/collections/posts/items', { value: { title: 'Rye' } });
+  assert.equal((await api('GET', '/collections/posts/items')).data.items[0].translations, undefined);
+  assert.equal((await api('GET', tr(made.data.id, 'fr'))).status, 404);
+});
