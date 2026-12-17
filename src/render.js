@@ -117,14 +117,18 @@ const insideTemplate = (n) => {
  * rich: the dotted paths that really are rich text fields (see richPaths). data-field-type="rich" only
  * shows a value as HTML when its field is one of them; a text value is always text, whatever the template says.
  */
-function fill(nodes, item, locale, srcset, rich = new Set(), prefix = '') {
+function fill(nodes, item, locale, srcset, rich = new Set(), prefix = '', langPath = '') {
   for (const n of nodes) {
     if (!isTag(n) || insideTemplate(n)) continue;
     if (has(n, 'data-cms-href')) {
-      n.attribs.href = n.attribs['data-cms-href'].replace(/\{(\w+)\}/g, (m, k) => {
+      const href = n.attribs['data-cms-href'].replace(/\{(\w+)\}/g, (m, k) => {
         const v = lookup(item, k);
         return ['string', 'number'].includes(typeof v) ? encodeURIComponent(v) : '';
       });
+      // On a page in another language, a link to one of the site's own addresses stays in that language
+      // ("/blog/{slug}" on a French page is /fr/blog/<the French slug>).
+      const local = langPath && /^\/(?!\/)/.test(href) && href !== langPath && !href.startsWith(`${langPath}/`);
+      n.attribs.href = local ? (href === '/' ? langPath : langPath + href) : href;
     }
     const name = n.attribs['data-field'];
     if (name === undefined || UNSAFE.has(n.name)) continue;
@@ -140,7 +144,7 @@ function fill(nodes, item, locale, srcset, rich = new Set(), prefix = '') {
       for (const entry of v) {
         for (const child of template.children) {
           const copy = child.cloneNode(true);
-          if (isTag(copy)) fill(within(copy), entry, locale, srcset, rich, `${prefix}${name}.`);
+          if (isTag(copy)) fill(within(copy), entry, locale, srcset, rich, `${prefix}${name}.`, langPath);
           appendChild(n, copy);
         }
       }
@@ -199,7 +203,7 @@ export async function renderHtml(html, data, meta) {
           for (const child of template.children) {
             const copy = child.cloneNode(true);
             if (isTag(copy)) {
-              fill(within(copy), item, data.locale, data.srcset, data.richPaths?.(n.attribs['data-cms-collection']));
+              fill(within(copy), item, data.locale, data.srcset, data.richPaths?.(n.attribs['data-cms-collection']), '', data.langPath);
               // Each item says which one it is, so editors can open it in the dashboard.
               copy.attribs['data-cms-of'] = n.attribs['data-cms-collection'];
               if (/^[\w-]+$/.test(item.id ?? '')) copy.attribs['data-cms-id'] = item.id;
@@ -211,7 +215,7 @@ export async function renderHtml(html, data, meta) {
       } else if (has(n, 'data-cms-item')) {
         const item = await data.item(n);
         if (item) {
-          fill(within(n), item, data.locale, data.srcset, data.richPaths?.(n.attribs['data-cms-item']));
+          fill(within(n), item, data.locale, data.srcset, data.richPaths?.(n.attribs['data-cms-item']), '', data.langPath);
           n.attribs['data-cms-rendered'] = '';
           if (/^[\w-]+$/.test(item.id ?? '')) n.attribs['data-cms-id'] = item.id;
         } else n.attribs['data-cms-missing'] = '';

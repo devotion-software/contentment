@@ -215,8 +215,8 @@ export function setupDocuments(ctx) {
       await doc.changed?.();
       if (at === undefined) await hooks.emit({ event: 'published', ...doc.identify(row), by: user.email });
       else {
-        const { kind, key, collection, id } = doc.identify(row);
-        await hooks.schedule({ at, release, target: { kind, key, collection, id }, by: user.email });
+        const { kind, key, collection, id, lang } = doc.identify(row);
+        await hooks.schedule({ at, release, target: { kind, key, collection, id, lang }, by: user.email });
       }
       return json(out(doc, row, user));
     });
@@ -403,13 +403,21 @@ export function setupDocuments(ctx) {
   });
   documentRoutes('/entries/([^/]+)', 1, PAGE_SCOPE, pageDoc);
   documentRoutes(`${ITEMS}/([\\w-]+)`, 2, COLLECTION_SCOPE, (name, id) => ctx.itemDoc(name, id));
+  documentRoutes(`${ITEMS}/([\\w-]+)/translations/([a-z]{2,3})`, 3, COLLECTION_SCOPE, (name, id, lang) =>
+    ctx.translationDoc(name, id, lang),
+  );
 
   // A scheduled publication whose time has come is announced only if it is still there: cancelling it, unpublishing
   // or deleting the item removes it from the document (once replaced by a later one it is in the history).
   hooks.setScheduledEvent(async ({ release, target }) => {
     let doc;
     try {
-      doc = target.kind === 'page' ? pageDoc(target.key) : ctx.itemDoc(target.collection, target.id);
+      doc =
+        target.kind === 'page'
+          ? pageDoc(target.key)
+          : target.lang
+            ? ctx.translationDoc(target.collection, target.id, target.lang)
+            : ctx.itemDoc(target.collection, target.id);
     } catch {
       return null; // the collection or key is no longer accepted
     }

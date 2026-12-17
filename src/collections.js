@@ -8,7 +8,9 @@ const fail = (m) => {
 const SIMPLE = ['text', 'rich', 'image', 'link', 'number', 'boolean', 'date', 'select'];
 const TYPES = [...SIMPLE, 'sections', 'relation', 'list'];
 const QUERYABLE = ['text', 'number', 'boolean', 'date', 'select', 'relation'];
-const RESERVED = ['id', 'slug', 'createdAt', 'publishedAt', 'modifiedAt'];
+const RESERVED = ['id', 'slug', 'createdAt', 'publishedAt', 'modifiedAt', 'lang'];
+/** Field types translated by default: the wording. Numbers, dates, yes/no, choices and relations are shared. */
+const WORDING = ['text', 'rich', 'sections', 'link', 'image'];
 const ID = /^[a-f0-9]{24}$/;
 const own = (o, k) => (Object.hasOwn(o, k) ? o[k] : undefined);
 
@@ -25,6 +27,8 @@ function parseField(field, spec, nested) {
     options: f.options,
     ...(f.path && f.type === 'text' && { path: true }),
   };
+  if (f.translate !== undefined && typeof f.translate !== 'boolean')
+    throw new TypeError(`Field "${field}": translate must be true or false`);
   if (f.type === 'relation') {
     if (!/^[a-z][a-z0-9_-]{0,39}$/.test(f.collection ?? ''))
       throw new TypeError(`Field "${field}" needs the name of the collection it points to`);
@@ -34,6 +38,12 @@ function parseField(field, spec, nested) {
     out.max = Math.min(Number(f.max) || 50, 200);
     out.fields = parseFields(f.fields, true, `list "${field}"`);
   }
+  // With languages, whether each language has its own value (a list is translated as a whole). A page address is shared.
+  if (!nested)
+    out.translate =
+      f.translate ??
+      (!out.path &&
+        (WORDING.includes(out.type) || (out.type === 'list' && [...out.fields.values()].some((x) => WORDING.includes(x.type)))));
   return out;
 }
 function parseFields(config = {}, nested, where) {
@@ -203,6 +213,23 @@ export const cleanItem = (collection, value, opts) => {
   return Object.fromEntries([...collection.fields.values()].map((f) => [f.name, cleanField(f, own(value, f.name), opts)]));
 };
 
+/** The fields each language has its own value for. */
+export const translatedFields = (collection) => [...collection.fields.values()].filter((f) => f.translate);
+
+/** A translation keeps only the translated fields; one left empty shows the default language's value. */
+export const cleanTranslation = (collection, value, opts) => {
+  if (!value || typeof value !== 'object') fail('Missing item fields');
+  return Object.fromEntries(translatedFields(collection).map((f) => [f.name, cleanField(f, own(value, f.name), opts)]));
+};
+
+/** An item in another language: the translated fields that are filled in, over the default language's values. */
+export function mergeTranslation(collection, base, translation) {
+  if (!translation) return base;
+  const out = { ...base };
+  for (const f of translatedFields(collection)) if (!missing(f, translation[f.name])) out[f.name] = translation[f.name];
+  return out;
+}
+
 export const plainText = (html) =>
   sanitizeHtml(html.replace(/<\/(p|div|li|h\d|tr)>|<br\s*\/?>/g, '$& '), { allowedTags: [], allowedAttributes: {} })
     .replace(/&lt;/g, '<')
@@ -269,9 +296,11 @@ const column = (type, v) => {
 export const newestFirst = (a, b) => b.publishAt - a.publishAt || (b.seq ?? 0) - (a.seq ?? 0) || (b.id < a.id ? -1 : 1);
 
 /** What is searchable about an item. draft: a draft value to use instead (previews). Databases store this; files compute it on demand. */
-export function indexDoc(collection, row, now = Date.now(), { draft = false } = {}) {
+export function indexDoc(collection, row, now = Date.now(), { draft = false, translation } = {}) {
   if (!row || row.deleted) return null;
-  const live = draft ? { value: draft, publishAt: row.createdAt } : row.releases.filter((v) => v.publishAt <= now).sort(newestFirst)[0];
+  const found = draft ? { value: draft, publishAt: row.createdAt } : row.releases.filter((v) => v.publishAt <= now).sort(newestFirst)[0];
+  // In another language: its published (or previewed) translation over the default language's values.
+  const live = found && translation ? { ...found, value: mergeTranslation(collection, found.value, translation) } : found;
   const future = row.releases.filter((v) => v.publishAt > now).map((v) => v.publishAt);
   const doc = { collection: collection.name, visible: !!live, nextAt: future.length ? Math.min(...future) : null, text: '', fields: {} };
   if (!live) return doc;

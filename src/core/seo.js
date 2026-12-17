@@ -53,7 +53,7 @@ export function setupSeo(ctx) {
       (await ctx.findBySlug(
         match.collection.name,
         match.slug,
-        { expand: match.collection.seo.author && collectionAuthorExpand(match.collection) },
+        { expand: match.collection.seo.author && collectionAuthorExpand(match.collection), lang: lang ?? undefined },
         { draft },
       ));
     const site = publishedSeo(content, 'seo-default');
@@ -86,12 +86,14 @@ export function setupSeo(ctx) {
       status: match && !item ? 404 : 200,
     };
     if (seo && (!match || item)) {
-      const path = match ? itemUrl(match.collection, match.slug) : at.path;
-      meta.canonical = seo.siteUrl + prefixPath(languages, lang, path);
+      // An item has an address per language: its own slug there once its translation is published.
+      const slugs = item && languages ? await ctx.itemSlugs(match.collection.name, item.id) : null;
+      const pathIn = (l) => (match ? itemUrl(match.collection, slugs?.[l ?? languages?.default] ?? item.slug) : at.path);
+      meta.canonical = seo.siteUrl + prefixPath(languages, lang, pathIn(lang));
       if (languages && !meta.noindex) {
         meta.alternates = [
-          ...languages.all.map((l) => ({ lang: l, href: seo.siteUrl + prefixPath(languages, l, path) })),
-          { lang: 'x-default', href: seo.siteUrl + path },
+          ...languages.all.map((l) => ({ lang: l, href: seo.siteUrl + prefixPath(languages, l, pathIn(l)) })),
+          { lang: 'x-default', href: seo.siteUrl + pathIn(languages.default) },
         ];
       }
       if (!meta.noindex) meta.jsonld = structuredData({ item, match, meta, at, lang });
@@ -201,6 +203,7 @@ export function setupSeo(ctx) {
       {
         content,
         locale: lang ?? seo?.locale ?? 'en-GB',
+        langPath: lang && languages && lang !== languages.default ? `/${lang}` : '',
         srcset: srcsetFor((await imagesReady)?.widths ?? []),
         breakpoints: ctx.breakpoints,
         richPaths: (name) => ctx.richSets.get(name),
@@ -211,7 +214,11 @@ export function setupSeo(ctx) {
           const options = clean({ sort: a['data-cms-sort'], limit: a['data-cms-limit'], search: a['data-cms-search'] });
           try {
             return (
-              await ctx.search(ctx.collectionFor(a['data-cms-collection']), { ...options, expand: a['data-cms-expand'], where }, { draft })
+              await ctx.search(
+                ctx.collectionFor(a['data-cms-collection']),
+                { ...options, expand: a['data-cms-expand'], where, lang: lang ?? undefined },
+                { draft },
+              )
             ).items;
           } catch (e) {
             if (e instanceof HttpError) return null;
@@ -223,7 +230,7 @@ export function setupSeo(ctx) {
           if (!collections.has(name)) return null;
           const match = matchItem(collections, at);
           const slug = node.attribs['data-cms-slug'] || (match?.collection.name === name ? match.slug : at.query.get('slug'));
-          return slug ? ctx.findBySlug(name, slug, { expand: node.attribs['data-cms-expand'] }, { draft }) : null;
+          return slug ? ctx.findBySlug(name, slug, { expand: node.attribs['data-cms-expand'], lang: lang ?? undefined }, { draft }) : null;
         },
       },
       draft ? { ...meta, referrer: 'no-referrer' } : meta,
@@ -247,9 +254,10 @@ export function setupSeo(ctx) {
       if (!c.seo) continue;
       for (const row of (await records.list(`items/${c.name}/`, publicAge)).filter(exists)) {
         const live = liveOf(row);
-        if (live)
-          for (const l of languages?.all ?? [null])
-            urls.push({ loc: seo.siteUrl + prefixPath(languages, l, itemUrl(c, row.slug)), lastmod: live.publishAt });
+        if (!live) continue;
+        const slugs = languages ? await ctx.slugsOf(c, row) : null;
+        for (const l of languages?.all ?? [null])
+          urls.push({ loc: seo.siteUrl + prefixPath(languages, l, itemUrl(c, slugs?.[l] ?? row.slug)), lastmod: live.publishAt });
       }
     }
     // Pages Contentment serves itself (the pages option).

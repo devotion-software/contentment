@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import * as s from '../security.js';
 import { Conflict } from '../storage.js';
 import { allowsCollection } from '../access.js';
-import { itemUrl } from '../seo.js';
+import { itemUrl, prefixPath } from '../seo.js';
 import {
   cleanItem,
   checkRequired,
@@ -16,6 +16,9 @@ import {
   richPaths,
   checkTree,
   nestItems,
+  translatedFields,
+  cleanTranslation,
+  mergeTranslation,
 } from '../collections.js';
 import { HttpError, RANK, PAGE, liveOf, exists, itemPath, json, readJson, forTokens, COLLECTION_SCOPE } from './shared.js';
 import { ownerOf, draftsOf, personal, checkOwnRev, checkSeenRev, setOwnDraft, describeFor, visibleTo, previewValue } from './drafts.js';
@@ -23,7 +26,26 @@ import { ownerOf, draftsOf, personal, checkOwnRev, checkSeenRev, setOwnDraft, de
 export const ITEMS = '/collections/([a-z][a-z0-9_-]*)/items';
 
 export function setupItems(ctx) {
-  const { route, storage, records, collections, hooks, richOpts, publicAge } = ctx;
+  const { route, storage, records, collections, hooks, richOpts, publicAge, languages } = ctx;
+
+  // ---- Languages: a translation of an item is a document of its own, beside it -----------------------------------
+  const translationPath = (name, lang, id) => `translations/${lang}/${name}/${id}.json`;
+  /** Where a slug is claimed: per collection, and per language for translated slugs. */
+  const slugKey = (c, slug, lang = null) => `slugs/${c.name}/${s.sha256(lang ? `${lang}\n${slug}` : String(slug))}.json`;
+  /** A language other than the default, or null for the default (or when none is asked for). */
+  const otherLang = (lang) => {
+    if (lang === undefined || lang === null || lang === '') return null;
+    if (!languages?.all.includes(lang)) throw new HttpError(400, 'Unknown language');
+    return lang === languages.default ? null : lang;
+  };
+  /** The value of a translation that visitors (or a preview link's maker) see, or null. */
+  const translationValue = (row, draft) => {
+    if (!exists(row)) return null;
+    return (draft ? previewValue(row, draft) : null) ?? liveOf(row)?.value ?? null;
+  };
+  /** Every translation of a collection's items into one language, by item id. */
+  const translationsOf = async (c, lang, age) =>
+    new Map((await records.list(`translations/${lang}/${c.name}/`, age)).filter(exists).map((r) => [r.id, r]));
 
   const collectionFor = (name) => {
     const c = collections.get(name);
@@ -78,29 +100,36 @@ export function setupItems(ctx) {
   }
 
   // Only the published fields: never drafts or who wrote them. A preview link ({ by }) shows its maker's drafts.
-  const publicItem = (row, draft = false) => {
+  // In another language (lang), the published translation (tr, its row) takes the place of the fields it fills in,
+  // and its own slug the item's once it is published.
+  const publicItem = (row, draft = false, c = null, lang = null, tr = null) => {
     if (!exists(row)) return null;
+    const translated = lang ? translationValue(tr, draft) : null;
+    const inLang = (value) => (translated ? mergeTranslation(c, value, translated) : value);
+    const slug = translated && tr.slug ? tr.slug : row.slug;
+    const language = lang ? { lang } : {};
     if (draft) {
       const value = previewValue(row, draft);
       return value
-        ? { ...value, id: row.id, slug: row.slug, createdAt: row.createdAt, publishedAt: row.firstPublished ?? row.createdAt }
+        ? { ...inLang(value), id: row.id, slug, createdAt: row.createdAt, publishedAt: row.firstPublished ?? row.createdAt, ...language }
         : null;
     }
     const live = liveOf(row);
     return live
       ? {
-          ...live.value,
+          ...inLang(live.value),
           id: row.id,
-          slug: row.slug,
+          slug,
           createdAt: row.createdAt,
           publishedAt: row.firstPublished ?? live.publishAt,
           modifiedAt: live.publishAt,
+          ...language,
         }
       : null;
   };
 
   /** Replaces relation ids with the published items they point to (one level). */
-  async function expandItems(c, items, expand, draft) {
+  async function expandItems(c, items, expand, draft, lang = null) {
     const names = (typeof expand === 'string' ? expand.split(',') : (expand ?? [])).filter(Boolean);
     if (!names.length) return items;
     const fields = names.map((n) => {
@@ -113,7 +142,12 @@ export function setupItems(ctx) {
       const ids = [...new Set(result.flatMap((it) => (f.many ? (it[f.name] ?? []) : it[f.name] ? [it[f.name]] : [])))];
       const found = new Map(
         await Promise.all(
-          ids.map(async (id) => [id, publicItem(await records.read(itemPath(f.collection, id), draft ? 0 : publicAge), draft)]),
+          ids.map(async (id) => {
+            const age = draft ? 0 : publicAge;
+            const row = await records.read(itemPath(f.collection, id), age);
+            const tr = lang ? await records.read(translationPath(f.collection, lang, id), age) : null;
+            return [id, publicItem(row, draft, collections.get(f.collection), lang, tr)];
+          }),
         ),
       );
       result = result.map((it) => ({
@@ -143,8 +177,23 @@ export function setupItems(ctx) {
 
   async function search(c, options, { draft = false } = {}) {
     const q = parseQuery(c, options);
+    const lang = otherLang(options.lang);
+    const age = draft ? 0 : publicAge;
+    const trs = lang ? await translationsOf(c, lang, age) : null;
     let found;
-    if (storage.index && !draft) {
+    if (lang) {
+      // In another language, what is searched and sorted is the item as it reads in that language.
+      const rows = await records.list(`items/${c.name}/`, age);
+      const now = Date.now();
+      found = queryInMemory(
+        rows.map((row) => {
+          const preview = draft ? draftsOf(row)[draft.by]?.value : undefined;
+          const translation = translationValue(trs.get(row.id), draft) ?? undefined;
+          return { key: itemPath(c.name, row.id), doc: indexDoc(c, row, now, { draft: preview, translation }) };
+        }),
+        q,
+      );
+    } else if (storage.index && !draft) {
       await prepare(c);
       for (const key of await storage.index.due(c.name, Date.now())) await reindex(c, key);
       found = await storage.index.query(c.name, q);
@@ -157,19 +206,46 @@ export function setupItems(ctx) {
       );
     }
     // The record itself decides what is published, so a stale index cannot leak a draft.
-    const rows = await Promise.all(found.keys.map((k) => records.read(k, draft ? 0 : publicAge)));
-    const items = await expandItems(c, rows.map((r) => publicItem(r, draft)).filter(Boolean), options.expand, draft);
+    const rows = await Promise.all(found.keys.map((k) => records.read(k, age)));
+    const items = await expandItems(
+      c,
+      rows.map((r) => r && publicItem(r, draft, c, lang, trs?.get(r.id))).filter(Boolean),
+      options.expand,
+      draft,
+      lang,
+    );
     return { items, total: found.total, limit: q.limit, offset: q.offset };
   }
 
   /** Published items: find('posts', { where, search, sort, limit, offset, expand }). */
   const find = async (name, options = {}, mode) => search(collectionFor(name), options, mode);
+  /** findBySlug('posts', slug, { expand, lang }). In another language, its own slug finds the item once that
+   *  translation is published; the default language's slug finds it too. */
   async function findBySlug(name, slug, options = {}, { draft = false } = {}) {
     const c = collectionFor(name);
-    const ref = await records.read(`slugs/${c.name}/${s.sha256(String(slug))}.json`, draft ? 0 : publicAge);
-    const row = ref && (await records.read(itemPath(c.name, ref.id), draft ? 0 : publicAge));
-    const item = row && publicItem(row, draft);
-    return item ? (await expandItems(c, [item], options.expand, draft))[0] : null;
+    const lang = otherLang(options.lang);
+    const age = draft ? 0 : publicAge;
+    const look = async (ref) => {
+      const row = ref && (await records.read(itemPath(c.name, ref.id), age));
+      const tr = row && lang ? await records.read(translationPath(c.name, lang, row.id), age) : null;
+      return row ? { row, tr } : null;
+    };
+    let found = lang ? await look(await records.read(slugKey(c, slug, lang), age)) : null;
+    // A translated slug counts only once its translation is published (or previewed), and only as that translation's.
+    if (found && (found.tr?.slug !== String(slug) || !translationValue(found.tr, draft))) found = null;
+    found ??= await look(await records.read(slugKey(c, slug), age));
+    const item = found && publicItem(found.row, draft, c, lang, found.tr);
+    return item ? (await expandItems(c, [item], options.expand, draft, lang))[0] : null;
+  }
+
+  /** Each language's slug for an item, for addresses in other languages (hreflang, the sitemap). */
+  async function slugsOf(c, row, age = publicAge) {
+    const out = languages ? { [languages.default]: row.slug } : {};
+    for (const lang of languages?.others ?? []) {
+      const tr = await records.read(translationPath(c.name, lang, row.id), age);
+      out[lang] = tr?.slug && liveOf(tr) ? tr.slug : row.slug;
+    }
+    return out;
   }
 
   /** Where an item lives, for the publishing, history and review routes (see documents.js). */
@@ -193,6 +269,31 @@ export function setupItems(ctx) {
       restore: (value) => cleanItem(c, value, richOpts),
       changed: () => reindex(c, path),
       identify: (row) => ({ kind: 'item', collection: c.name, id, slug: row.slug, url: c.seo ? itemUrl(c, row.slug) : undefined }),
+    };
+  };
+
+  /** Where an item's translation into `lang` lives, for the same routes. Only the translated fields are kept. */
+  const translationDoc = (name, id, lang) => {
+    const c = collectionFor(name);
+    if (!languages?.others.includes(lang)) throw new HttpError(404, 'No such language');
+    if (!translatedFields(c).length) throw new HttpError(400, `${c.label} has nothing to translate`);
+    const path = translationPath(c.name, lang, id);
+    return {
+      c,
+      lang,
+      path,
+      history: `history/${s.sha256(path)}/`,
+      personal: true,
+      publishable: async (value) => {
+        if (!exists(await records.read(itemPath(c.name, id)))) throw new HttpError(404, 'No such content');
+        cleanTranslation(c, value, richOpts);
+      },
+      restore: (value) => cleanTranslation(c, value, richOpts),
+      changed: () => reindex(c, itemPath(c.name, id)),
+      identify: (row) => {
+        const slug = row.slug ?? row.itemSlug;
+        return { kind: 'item', collection: c.name, id, lang, slug, url: c.seo ? prefixPath(languages, lang, itemUrl(c, slug)) : undefined };
+      },
     };
   };
   // Which item fields are rich text, per collection. The page script reads this header so only those become HTML.
@@ -264,13 +365,84 @@ export function setupItems(ctx) {
     json(describeFor(seeable(await records.read(itemDoc(name, id).path), user), user)),
   );
 
-  async function claimSlug(c, wanted, id) {
+  // ---- Translations: /collections/<name>/items/<id>/translations/<lang> -----------------------------------------
+  const TRANSLATION = `${ITEMS}/([\\w-]+)/translations/([a-z]{2,3})`;
+  /** A translation as one person sees it, with the item's own slug. One nobody has started is empty. */
+  const describeTranslation = (doc, row, user) => ({
+    ...describeFor(row ?? { id: doc.path, rev: 0, releases: [], drafts: {} }, user),
+    id: doc.path
+      .split('/')
+      .pop()
+      .replace(/\.json$/, ''),
+    lang: doc.lang,
+    slug: row?.slug ?? null,
+  });
+  route('GET', TRANSLATION, forTokens('editor', COLLECTION_SCOPE), async ({ user, params: [name, id, lang] }) => {
+    const doc = translationDoc(name, id, lang);
+    seeable(await records.read(itemPath(doc.c.name, id)), user);
+    const row = await records.read(doc.path);
+    return json(describeTranslation(doc, exists(row) ? row : null, user));
+  });
+  // Saving changes the person's own draft of the translation. Its slug is chosen the first time one is given (or
+  // the title is translated) and then kept for good, like the item's own.
+  route('PUT', TRANSLATION, forTokens('editor', COLLECTION_SCOPE), async ({ req, user, params: [name, id, lang] }) => {
+    const doc = translationDoc(name, id, lang);
+    const item = seeable(await records.read(itemPath(doc.c.name, id)), user);
+    const { value, rev, slug: wanted } = await readJson(req);
+    const clean = cleanTranslation(doc.c, value, richOpts);
+    const title = doc.c.fields.get(doc.c.titleField)?.translate ? clean[doc.c.titleField] : '';
+    const before = await records.read(doc.path);
+    const slug = !before?.slug && (wanted || title) ? await claimSlug(doc.c, slugify(wanted || title), id, lang) : null;
+    const row = await records.update(doc.path, (old) => {
+      const row =
+        old && !old.deleted ? personal(old) : { id, lang, itemSlug: item.slug, createdAt: Date.now(), rev: 0, releases: [], drafts: {} };
+      if (old && !old.deleted) checkOwnRev(row, ownerOf(user), rev);
+      else if ((rev ?? 0) !== 0) throw new HttpError(409, 'This was changed meanwhile. Reload to see the latest version');
+      row.slug ??= slug;
+      return setOwnDraft(row, clean, user);
+    });
+    return json(describeTranslation(doc, row, user));
+  });
+  // Takes one language's translation off the site: that language shows the default language's text again.
+  route('POST', `${TRANSLATION}/unpublish`, forTokens('publisher', COLLECTION_SCOPE), async ({ req, user, params: [name, id, lang] }) => {
+    const doc = translationDoc(name, id, lang);
+    const { rev } = await readJson(req);
+    const row = await records.update(doc.path, async (old) => {
+      const row = personal(seeable(old, user));
+      const me = ownerOf(user);
+      checkSeenRev(row, me, rev);
+      const live = liveOf(row);
+      for (const v of row.releases.filter((x) => x.publishAt <= Date.now())) await records.create(`${doc.history}${v.id}.json`, v);
+      row.releases = [];
+      row.rev += 1;
+      if (live && !row.drafts[me]) row.drafts[me] = { value: live.value, rev: row.rev, at: Date.now(), by: user.email, share: 'all' };
+      return row;
+    });
+    await doc.changed();
+    await hooks.emit({ event: 'unpublished', ...doc.identify(row), by: user.email });
+    return json(describeTranslation(doc, row, user));
+  });
+
+  /**
+   * Claims a slug for an item in one language. With languages, an address must mean one item in every language (an
+   * item without a slug of its own in a language uses its default one there), so a slug another item holds in any
+   * language is taken.
+   */
+  async function claimSlug(c, wanted, id, lang = null) {
+    const others = [null, ...(languages?.others ?? [])].filter((l) => l !== lang);
+    const free = async (slug) => {
+      for (const l of others) {
+        const ref = await records.read(slugKey(c, slug, l));
+        if (ref && ref.id !== id) return false;
+      }
+      return records.create(slugKey(c, slug, lang), { id });
+    };
     for (let n = 1; n <= 30; n++) {
       const slug = n === 1 ? wanted : `${wanted}-${n}`;
-      if (await records.create(`slugs/${c.name}/${s.sha256(slug)}.json`, { id })) return slug;
+      if (await free(slug)) return slug;
     }
     const slug = `${wanted}-${randomBytes(4).toString('hex')}`;
-    await records.create(`slugs/${c.name}/${s.sha256(slug)}.json`, { id });
+    await records.create(slugKey(c, slug, lang), { id });
     return slug;
   }
 
@@ -342,7 +514,16 @@ export function setupItems(ctx) {
     });
     await doc.changed();
     for (const { key } of await storage.list(doc.history)) await records.remove(key);
-    await records.remove(`slugs/${doc.c.name}/${s.sha256(slug)}.json`);
+    await records.remove(slugKey(doc.c, slug));
+    // Its translations go with it: their drafts, history and slugs.
+    for (const lang of languages?.others ?? []) {
+      const path = translationPath(doc.c.name, lang, id);
+      const tr = await records.read(path);
+      if (!tr) continue;
+      for (const { key } of await storage.list(`history/${s.sha256(path)}/`)) await records.remove(key);
+      if (tr.slug) await records.remove(slugKey(doc.c, tr.slug, lang));
+      await records.remove(path);
+    }
     await records.remove(doc.path);
     if (wasLive) await hooks.emit({ event: 'deleted', ...doc.identify({ slug }), by: user.email });
     return json({ removed: true });
@@ -352,7 +533,7 @@ export function setupItems(ctx) {
     const options = {};
     const where = [];
     for (const [k, v] of url.searchParams) {
-      if (['search', 'sort', 'limit', 'offset', 'expand'].includes(k)) options[k] = v;
+      if (['search', 'sort', 'limit', 'offset', 'expand', 'lang'].includes(k)) options[k] = v;
       else if (k.startsWith('where.')) where.push([k.slice(6), v]);
     }
     // fromEntries keeps names like "__proto__" as ordinary keys, so they are rejected too.
@@ -363,7 +544,7 @@ export function setupItems(ctx) {
     const item = await findBySlug(
       name,
       slug,
-      { expand: url.searchParams.get('expand') ?? undefined },
+      { expand: url.searchParams.get('expand') ?? undefined, lang: url.searchParams.get('lang') ?? undefined },
       { draft: await ctx.previewOk(url.searchParams.get('preview')) },
     );
     if (!item) throw new HttpError(404, 'Not found');
@@ -381,8 +562,16 @@ export function setupItems(ctx) {
   async function tree(name, options = {}, { draft = false } = {}) {
     const c = nestedFor(name);
     const age = draft ? 0 : publicAge;
+    const lang = otherLang(options.lang);
+    const trs = lang ? await translationsOf(c, lang, age) : null;
     const rows = await records.list(`items/${c.name}/`, age);
-    const items = await expandItems(c, rows.map((r) => publicItem(r, draft)).filter(Boolean), options.expand, draft);
+    const items = await expandItems(
+      c,
+      rows.map((r) => publicItem(r, draft, c, lang, trs?.get(r.id))).filter(Boolean),
+      options.expand,
+      draft,
+      lang,
+    );
     return nestItems(items, (await records.read(treePath(c), age))?.nodes);
   }
 
@@ -424,7 +613,7 @@ export function setupItems(ctx) {
       json(
         await tree(
           name,
-          { expand: url.searchParams.get('expand') ?? undefined },
+          { expand: url.searchParams.get('expand') ?? undefined, lang: url.searchParams.get('lang') ?? undefined },
           { draft: await ctx.previewOk(url.searchParams.get('preview')) },
         ),
       ),
@@ -432,5 +621,12 @@ export function setupItems(ctx) {
     ),
   );
 
-  return { collectionFor, reindex, reindexAll, search, find, findBySlug, itemDoc, richSets, tree };
+  /** Each language's slug for a published item, by id (for its addresses in every language). */
+  const itemSlugs = async (name, id) => {
+    const c = collectionFor(name);
+    const row = await records.read(itemPath(c.name, id), publicAge);
+    return exists(row) ? slugsOf(c, row) : null;
+  };
+
+  return { collectionFor, reindex, reindexAll, search, find, findBySlug, itemDoc, translationDoc, slugsOf, itemSlugs, richSets, tree };
 }

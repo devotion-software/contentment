@@ -106,6 +106,11 @@ export type FieldType = SimpleFieldType | 'sections' | 'relation' | 'list';
 interface FieldCommon {
   label?: string;
   required?: boolean;
+  /**
+   * With `languages`: whether each language has its own value. Default true for text, rich, sections, link, image
+   * (and lists holding them), false for numbers, dates, yes/no, choices and relations. Ignored inside a list.
+   */
+  translate?: boolean;
 }
 export type SimpleFieldSpec =
   | Exclude<SimpleFieldType, 'select'>
@@ -194,6 +199,8 @@ export interface FindOptions {
   offset?: number;
   /** Relation fields to fill in with the related items. */
   expand?: string | string[];
+  /** With `languages`: the language to read the items in. Untranslated fields show the default language. */
+  lang?: string;
 }
 
 export interface FindResult<T = Item> {
@@ -448,13 +455,13 @@ export interface CMS {
   findBySlug<T = Item>(
     collection: string,
     slug: string,
-    options?: Pick<FindOptions, 'expand'>,
+    options?: Pick<FindOptions, 'expand' | 'lang'>,
     mode?: { draft?: false | { by: string } },
   ): Promise<T | null>;
   /** A nested collection's published items as a tree, in the order publishers arranged them. */
   tree<T = Item>(
     collection: string,
-    options?: Pick<FindOptions, 'expand'>,
+    options?: Pick<FindOptions, 'expand' | 'lang'>,
     mode?: { draft?: false | { by: string } },
   ): Promise<Array<T & { children: Array<T & { children: unknown[] }> }>>;
   /** Rebuilds the database search index (databases only; it also rebuilds itself when fields change). */

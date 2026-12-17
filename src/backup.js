@@ -18,7 +18,7 @@ const HEX = /^[a-f0-9]{64}$/;
 const ID = /^[\w-]{1,64}$/;
 const FORM_ID = /^[0-9a-z]{10}-[0-9a-f]{8}$/;
 
-export async function* exportLines({ storage, collections, users, version, sha256 }) {
+export async function* exportLines({ storage, collections, languages = [], users, version, sha256 }) {
   const hash = createHash('sha256');
   let count = 0;
   const line = (o) => {
@@ -72,6 +72,13 @@ export async function* exportLines({ storage, collections, users, version, sha25
     yield* dump(await keysOf(`items/${name}/`));
     for (const [key, row] of seen.slice()) if (!row.deleted) yield* historyOf(key)();
   }
+  // Translations of items (languages other than the default), each with its history.
+  for (const lang of languages)
+    for (const name of collections) {
+      const keys = await keysOf(`translations/${lang}/${name}/`);
+      yield* dump(keys);
+      for (const key of keys) yield* historyOf(key)();
+    }
   yield* dump(await keysOf('meta/'));
   for (const [, m] of seen.slice()) {
     const bytes = m.file && (await get(`media/${m.file}`));
@@ -165,6 +172,20 @@ export function checkLine(o, deps, state) {
         out = cleaned(() => deps.cleanItem(second, row));
       }
       break;
+    case 'translations': {
+      const [, lang, name, file] = key.split('/');
+      need(deps.collections.has(name), `unknown collection "${name}" (add it to your configuration first)`);
+      need(deps.languages?.includes(lang), `unknown language "${lang}" (add it to the languages option first)`);
+      if (!row.deleted) {
+        const slug = (v) => v === null || v === undefined || /^[a-z0-9-]{1,200}$/.test(v);
+        need(
+          ID.test(row.id ?? '') && `${row.id}.json` === file && row.lang === lang && slug(row.slug) && slug(row.itemSlug),
+          'bad translation',
+        );
+        out = cleaned(() => deps.cleanTranslation(name, row));
+      }
+      break;
+    }
     case 'users':
       need(state.users, 'users are in a file that says it has none');
       need(

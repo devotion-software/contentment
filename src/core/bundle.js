@@ -4,14 +4,15 @@ import * as s from '../security.js';
 import { validKey } from '../storage.js';
 import { exportLines, checkLine } from '../backup.js';
 import { VERSION } from '../version.js';
-import { cleanItem } from '../collections.js';
+import { cleanItem, cleanTranslation } from '../collections.js';
 import { RANK, BASE_HEADERS, entryPath } from './shared.js';
 
 export function setupBundle(ctx) {
-  const { route, storage, collections, richOpts } = ctx;
+  const { route, storage, collections, richOpts, languages } = ctx;
 
   const bundleDeps = () => ({
     collections: new Set(collections.keys()),
+    languages: languages?.others ?? [],
     storageKeyOk: validKey,
     sniff: s.sniff,
     sha256: s.sha256,
@@ -28,6 +29,7 @@ export function setupBundle(ctx) {
       ...(typeof row.by === 'string' && { by: row.by.slice(0, 254) }),
     }),
     cleanItem: (name, row) => cleanVersions(row, (v) => cleanItem(ctx.collectionFor(name), v, richOpts)),
+    cleanTranslation: (name, row) => cleanVersions(row, (v) => cleanTranslation(ctx.collectionFor(name), v, richOpts)),
     cleanCodeRecord: (row) => ctx.cleanCodeRecord(row),
     cleanForm: (row) => ctx.cleanFormRecord(row),
     cleanResponse: (formId, row) => ctx.cleanResponseRecord(formId, row),
@@ -48,7 +50,7 @@ export function setupBundle(ctx) {
   });
   /** Lines of an export (async iterable of strings without line ends). users: false leaves out accounts and tokens. */
   const exportBundle = ({ users = true } = {}) =>
-    exportLines({ storage, collections: [...collections.keys()], users, version: VERSION, sha256: s.sha256 });
+    exportLines({ storage, collections: [...collections.keys()], languages: languages?.others, users, version: VERSION, sha256: s.sha256 });
 
   /**
    * Restores an export. openLines() must give the lines afresh each time it is called: the file is checked completely
@@ -72,6 +74,8 @@ export function setupBundle(ctx) {
         if (write && out) {
           await storage.put(out.key, out.body, { type: out.type });
           if (/^items\//.test(out.key) && o.json && !o.json.deleted) items.push([out.key.split('/')[1], o.json]);
+          if (/^translations\//.test(out.key) && o.json?.slug && !o.json.deleted)
+            items.push([out.key.split('/')[2], o.json, out.key.split('/')[1]]);
         }
       }
       if (!state.ended) throw new Error('The file ends early: it has no end line, so it is incomplete');
@@ -89,8 +93,11 @@ export function setupBundle(ctx) {
         throw new Error('This site already has content. Import into an empty store, or use force to merge over it.');
     }
     const { items } = await run(true);
-    for (const [name, row] of items)
-      await storage.put(`slugs/${name}/${s.sha256(row.slug)}.json`, JSON.stringify({ id: row.id }), { type: 'application/json' });
+    // Slugs point at their items again (a translation's slug is claimed in its language).
+    for (const [name, row, lang] of items)
+      await storage.put(`slugs/${name}/${s.sha256(lang ? `${lang}\n${row.slug}` : row.slug)}.json`, JSON.stringify({ id: row.id }), {
+        type: 'application/json',
+      });
     await ctx.reindexAll();
     ctx.forgetSettings();
     ctx.forgetCode();
