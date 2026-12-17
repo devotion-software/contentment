@@ -1,0 +1,366 @@
+// Dialogs for choosing a picture (and its focal point), editing sections and links, and picking a time.
+import { api } from './api.js';
+import { richTools } from './rich.js';
+import { button, el, field, modal } from './ui.js';
+import { upload } from './upload.js';
+
+/**
+ * Chooses a picture. With { focus: true }, also its focal point: the part kept in view when the page crops the
+ * picture to fit. It is set by clicking the preview, or with the arrow keys.
+ */
+export function pickImage(current, { focus: withFocus = false } = {}) {
+  return modal('Image', (done) => {
+    const src = el('input', { value: current.src || '' });
+    let focus = current.focus ?? null;
+    const preview = el('img', { alt: '' });
+    const dot = el('span', { className: 'focus-dot' });
+    const spot = el('div', { className: 'focus-spot', tabIndex: 0, role: 'button' }, preview, dot);
+    const say = el('p', { className: 'muted focus-say' });
+    let focusBox = null; // shown once there is a picture
+    const drawFocus = () => {
+      preview.src = src.value;
+      if (focusBox) focusBox.hidden = !src.value;
+      dot.hidden = !focus;
+      if (focus) Object.assign(dot.style, { left: `${focus.x}%`, top: `${focus.y}%` });
+      const where = focus ? `${Math.round(focus.x)}% across, ${Math.round(focus.y)}% down` : 'not set (the middle)';
+      spot.ariaLabel = `Focal point: ${where}. Click the picture or use the arrow keys to move it.`;
+      say.textContent = `Focal point: ${where}. Click the part of the picture to keep in view when it is cropped.`;
+    };
+    spot.addEventListener('click', (e) => {
+      const r = preview.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      const pct = (v) => Math.round(Math.min(100, Math.max(0, v)) * 10) / 10;
+      focus = { x: pct(((e.clientX - r.left) / r.width) * 100), y: pct(((e.clientY - r.top) / r.height) * 100) };
+      drawFocus();
+    });
+    spot.addEventListener('keydown', (e) => {
+      const step = { ArrowLeft: [-5, 0], ArrowRight: [5, 0], ArrowUp: [0, -5], ArrowDown: [0, 5] }[e.key];
+      if (!step) return;
+      e.preventDefault();
+      const at = focus ?? { x: 50, y: 50 };
+      focus = { x: Math.min(100, Math.max(0, at.x + step[0])), y: Math.min(100, Math.max(0, at.y + step[1])) };
+      drawFocus();
+    });
+    const clearFocus = button('Use the middle', () => {
+      focus = null;
+      drawFocus();
+    });
+    src.addEventListener('input', () => {
+      focus = null; // a new picture has its own subject
+      drawFocus();
+    });
+    const alt = el('input', { value: current.alt || '', placeholder: 'Describe the image' });
+    const grid = el('div', { className: 'grid' });
+    const msg = el('div', { className: 'msg error' });
+    const show = async () => {
+      const items = (await api('/media')).filter((m) => m.mime.startsWith('image/'));
+      grid.replaceChildren(
+        ...items.map((m) => {
+          const b = button('', () => {
+            if (src.value !== m.url) focus = null;
+            src.value = m.url;
+            if (withFocus) drawFocus();
+          });
+          // The name beside it names the button, so the thumbnail itself is decorative.
+          b.append(el('img', { src: m.url, alt: '' }), m.name);
+          return b;
+        }),
+      );
+    };
+    const file = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp' });
+    file.onchange = async () => {
+      try {
+        msg.textContent = '';
+        src.value = (await upload(file.files[0])).url;
+        focus = null;
+        if (withFocus) drawFocus();
+        await show();
+      } catch (e) {
+        msg.textContent = e.message;
+      }
+    };
+    show().catch((e) => {
+      msg.textContent = e.message;
+    });
+    if (withFocus) drawFocus();
+    return [
+      field('Upload new', file),
+      msg,
+      grid,
+      field('Image address', src),
+      field('Alt text', alt),
+      ...(withFocus
+        ? [
+            (focusBox = el(
+              'div',
+              { className: 'focus-box', hidden: !src.value },
+              spot,
+              el('div', { className: 'row start' }, say, clearFocus),
+            )),
+          ]
+        : []),
+      el(
+        'div',
+        { className: 'row' },
+        button('Cancel', () => done(null)),
+        button('Use image', () => done({ src: src.value, alt: alt.value, ...(withFocus && focus && src.value && { focus }) }), 'primary'),
+      ),
+    ];
+  });
+}
+
+/** Add, change, reorder and remove the sections of one area. Resolves to the new list, or null if cancelled. */
+// Declared before editSections: the dashboard calls it from a copy of this script that stops before the page code.
+export const SECTION_LABELS = {
+  text: 'Text',
+  image: 'Picture',
+  columns: 'Columns',
+  button: 'Button',
+  quote: 'Quote',
+  divider: 'Divider',
+  html: 'HTML',
+  form: 'Form',
+};
+export function editSections(start, { embeds = false, ok = 'Save draft' } = {}) {
+  const blocks = structuredClone(start);
+  let lastBox = null;
+  const tools = richTools(() => lastBox, { embeds });
+  return modal('Sections', (done) => {
+    const list = el('div', { className: 'sections' });
+    const richBox = (get, set, label) => {
+      const box = el('div', { className: 'sec-rich', contentEditable: 'true', role: 'textbox', ariaLabel: label });
+      box.innerHTML = get(); // sanitised by the server, or typed here
+      box.addEventListener('focus', () => (lastBox = box));
+      box.addEventListener('input', () => set(box.innerHTML));
+      return box;
+    };
+    const input = (value, placeholder, set, label) => {
+      const i = el('input', { value: value ?? '', placeholder, ariaLabel: label });
+      i.addEventListener('input', () => set(i.value));
+      return i;
+    };
+    const move = (i, by) => () => {
+      const [b] = blocks.splice(i, 1);
+      blocks.splice(i + by, 0, b);
+      draw();
+    };
+    const body = (b) => {
+      switch (b.type) {
+        case 'text':
+          return [
+            richBox(
+              () => b.html,
+              (v) => (b.html = v),
+              'Text',
+            ),
+          ];
+        case 'columns': {
+          const count = el('select', { ariaLabel: 'Number of columns' });
+          count.append(...[2, 3, 4].map((n) => el('option', { value: n, textContent: `${n} columns`, selected: n === b.columns.length })));
+          count.onchange = () => {
+            const n = Number(count.value);
+            b.columns = Array.from({ length: n }, (_, i) => b.columns[i] ?? '<p></p>');
+            draw();
+          };
+          const cols = el(
+            'div',
+            { className: 'sec-cols' },
+            ...b.columns.map((_, i) =>
+              richBox(
+                () => b.columns[i],
+                (v) => (b.columns[i] = v),
+                `Column ${i + 1}`,
+              ),
+            ),
+          );
+          cols.style.gridTemplateColumns = `repeat(${b.columns.length}, minmax(0, 1fr))`;
+          return [count, cols];
+        }
+        case 'image': {
+          const shown = b.src
+            ? el('img', { src: b.src, alt: b.alt, className: 'sec-img' })
+            : el('p', { className: 'muted', textContent: 'No picture yet' });
+          return [
+            el(
+              'div',
+              { className: 'row start' },
+              shown,
+              button(b.src ? 'Change picture' : 'Choose picture', async () => {
+                const picked = await pickImage({ src: b.src, alt: b.alt, focus: b.focus }, { focus: true });
+                if (picked) {
+                  delete b.focus;
+                  Object.assign(b, picked);
+                }
+                draw();
+              }),
+            ),
+            input(b.caption, 'Caption (optional)', (v) => (b.caption = v), 'Caption'),
+          ];
+        }
+        case 'button':
+          return [
+            input(b.text, 'Button text', (v) => (b.text = v), 'Button text'),
+            input(b.href, 'https://… or /page', (v) => (b.href = v), 'Button address'),
+          ];
+        case 'quote': {
+          const t = el('textarea', { value: b.text ?? '', placeholder: 'Quote', ariaLabel: 'Quote', rows: 3 });
+          t.addEventListener('input', () => (b.text = t.value));
+          return [t, input(b.cite, 'Who said it (optional)', (v) => (b.cite = v), 'Who said it')];
+        }
+        case 'html': {
+          // Shown as code here; the page shows it after the server has cleaned it (no scripts, forms or positioning).
+          const t = el('textarea', {
+            value: b.html ?? '',
+            placeholder: '<div class="note">…</div>',
+            ariaLabel: 'HTML',
+            rows: 8,
+            spellcheck: false,
+            className: 'sec-code',
+          });
+          t.addEventListener('input', () => (b.html = t.value));
+          return [
+            t,
+            el('p', {
+              className: 'muted',
+              textContent:
+                'Layout, classes, styles and embeds (YouTube, Vimeo, Google Maps, Spotify, Google Forms). Scripts, forms and anything that could run code are removed when it is saved.',
+            }),
+          ];
+        }
+        case 'form': {
+          // The forms built on the dashboard's Forms screen.
+          const pick = el('select', { ariaLabel: 'Form' });
+          pick.append(el('option', { value: '', textContent: 'Loading forms…' }));
+          api('/forms')
+            .then((forms) => {
+              pick.replaceChildren(
+                el('option', {
+                  value: '',
+                  textContent: forms.length ? 'Choose a form…' : 'No forms yet: build one on the dashboard’s Forms screen',
+                }),
+                ...forms.map((f) => el('option', { value: f.slug, textContent: f.name, selected: f.slug === b.form })),
+              );
+            })
+            .catch(() => pick.replaceChildren(el('option', { value: '', textContent: 'Forms could not be loaded' })));
+          pick.onchange = () => (b.form = pick.value);
+          return [pick, el('p', { className: 'muted', textContent: 'Change its questions on the dashboard’s Forms screen.' })];
+        }
+        default:
+          return [el('p', { className: 'muted', textContent: 'A line between sections.' })];
+      }
+    };
+    const draw = () => {
+      list.replaceChildren(
+        ...blocks.map((b, i) => {
+          const up = button('↑', move(i, -1));
+          const down = button('↓', move(i, 1));
+          const remove = button('Remove', () => {
+            blocks.splice(i, 1);
+            draw();
+          });
+          up.disabled = i === 0;
+          down.disabled = i === blocks.length - 1;
+          up.ariaLabel = `Move ${SECTION_LABELS[b.type]} up`;
+          down.ariaLabel = `Move ${SECTION_LABELS[b.type]} down`;
+          // Which screen sizes the block shows on (all of them unless some are unticked).
+          const showOn = el(
+            'span',
+            { className: 'sec-show', role: 'group', ariaLabel: 'Show on' },
+            'Show on',
+            ...['phone', 'tablet', 'desktop'].map((size) => {
+              const box = el('input', { type: 'checkbox', checked: !b.show || b.show.includes(size) });
+              box.onchange = () => {
+                const next = ['phone', 'tablet', 'desktop'].filter((x) => (x === size ? box.checked : !b.show || b.show.includes(x)));
+                if (!next.length) {
+                  box.checked = true; // shown nowhere would be the same as removing it
+                  return;
+                }
+                if (next.length === 3) delete b.show;
+                else b.show = next;
+              };
+              return el('label', {}, box, size[0].toUpperCase() + size.slice(1));
+            }),
+          );
+          return el(
+            'section',
+            { className: 'sec' },
+            el(
+              'div',
+              { className: 'sec-head' },
+              el('span', { textContent: `${i + 1}. ${SECTION_LABELS[b.type]}` }),
+              showOn,
+              el('span', { className: 'row' }, up, down, remove),
+            ),
+            ...body(b),
+          );
+        }),
+      );
+      if (!blocks.length) list.append(el('p', { className: 'muted', textContent: 'No sections yet. Add one below.' }));
+    };
+    const add = (label, make) =>
+      button(label, () => {
+        blocks.push(make());
+        draw();
+        list.lastElementChild?.scrollIntoView({ block: 'nearest' });
+      });
+    draw();
+    const dialogBox = list;
+    queueMicrotask(() => dialogBox.closest('dialog')?.classList.add('wide'));
+    return [
+      tools,
+      list,
+      el(
+        'div',
+        { className: 'sec-add' },
+        el('strong', { textContent: 'Add:' }),
+        add('Text', () => ({ type: 'text', html: '<p></p>' })),
+        add('Picture', () => ({ type: 'image', src: '', alt: '', caption: '' })),
+        add('2 columns', () => ({ type: 'columns', columns: ['<p></p>', '<p></p>'] })),
+        add('3 columns', () => ({ type: 'columns', columns: ['<p></p>', '<p></p>', '<p></p>'] })),
+        add('Button', () => ({ type: 'button', text: '', href: '' })),
+        add('Quote', () => ({ type: 'quote', text: '', cite: '' })),
+        add('Divider', () => ({ type: 'divider' })),
+        add('HTML', () => ({ type: 'html', html: '' })),
+        add('Form', () => ({ type: 'form', form: '' })),
+      ),
+      el(
+        'div',
+        { className: 'row' },
+        button('Cancel', () => done(null)),
+        button(ok, () => done(blocks), 'primary'),
+      ),
+    ];
+  });
+}
+
+export function editLink(current) {
+  return modal('Link', (done) => {
+    const text = el('input', { value: current.text || '' });
+    const href = el('input', { value: current.href || '', placeholder: 'https://… or /page' });
+    return [
+      field('Label', text),
+      field('Address', href),
+      el(
+        'div',
+        { className: 'row' },
+        button('Cancel', () => done(null)),
+        button('Save', () => done({ text: text.value, href: href.value }), 'primary'),
+      ),
+    ];
+  });
+}
+
+export function askTime() {
+  return modal('Schedule publishing', (done) => {
+    const when = el('input', { type: 'datetime-local' });
+    return [
+      field('Publish at (your local time)', when),
+      el(
+        'div',
+        { className: 'row' },
+        button('Cancel', () => done(null)),
+        button('Schedule', () => when.value && done(new Date(when.value).getTime()), 'primary'),
+      ),
+    ];
+  });
+}

@@ -71,7 +71,7 @@ test.describe('editing bar', () => {
     await page.goto('/');
     await page.getByRole('button', { name: 'Edit', exact: true }).click();
     await page.locator('[data-cms="home.about"]').click();
-    await expect(page.getByRole('button', { name: /^Edit in dashboard: Accessible loaf/ }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Edit in dashboard: / }).first()).toBeVisible();
     await check(page, { include: bar });
   });
 

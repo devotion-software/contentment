@@ -18,7 +18,7 @@ test('breakpoints: defaults, checks, and the rules each page gets', async (t) =>
 
   const { cms } = await setup(t, { breakpoints: { phone: 700, tablet: 1100 } });
   assert.deepEqual(cms.breakpoints, { phone: 700, tablet: 1100 });
-  const script = await (await cms.handle(new Request(`${ORIGIN}/cms/client.js`))).text();
+  const script = await (await cms.handle(new Request(`${ORIGIN}/cms/client/config.js`))).text();
   assert.match(script, /const BREAKPOINTS = \{"phone":700,"tablet":1100\};/);
   assert.match((await cms.renderPage(PAGE)).html, /<style data-contentment-sizes>[\s\S]*max-width: 699.98px/);
 });

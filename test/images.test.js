@@ -92,7 +92,7 @@ test('pages get srcset for our own pictures', async (t) => {
   assert.equal(put.status, 200);
   const { html } = await cms.renderPage('<img data-cms="hero" src="/x.png">', { url: '/' });
   assert.match(html, /srcset="[^"]*\.png\?w=320 320w, [^"]*\?w=640 640w/);
-  const script = await (await cms.handle(new Request(`${ORIGIN}/cms/client.js`))).text();
+  const script = await (await cms.handle(new Request(`${ORIGIN}/cms/client/config.js`))).text();
   assert.match(script, /const WIDTHS = \[320,640,960,1280,1920\];/);
 });
 
@@ -102,5 +102,5 @@ test('images can be turned off', async (t) => {
   const pic = (await upload(await picture(1200, 800))).data;
   assert.equal(pic.width, undefined);
   assert.equal((await get(`${pic.url}?w=640`)).headers.get('content-type'), 'image/png');
-  assert.match(await (await cms.handle(new Request(`${ORIGIN}/cms/client.js`))).text(), /const WIDTHS = \[\];/);
+  assert.match(await (await cms.handle(new Request(`${ORIGIN}/cms/client/config.js`))).text(), /const WIDTHS = \[\];/);
 });

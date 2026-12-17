@@ -54,7 +54,7 @@ function defineSignIn(option, { mail, origin }) {
   return new Set(methods);
 }
 
-/** The dashboard's own screens, as their addresses name them (admin.js SLUGS). */
+/** The dashboard's own screens, as their addresses name them (admin/app.js SLUGS). */
 const SCREENS = new Set([
   'home',
   'code',
@@ -77,10 +77,51 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 // Spelled out one by one so bundlers can find and include these files.
 const STATIC = {
   '/client.js': [join(HERE, 'client/cms.js'), 'text/javascript'],
-  '/admin.js': [join(HERE, 'client/admin.js'), 'text/javascript'],
   '/admin.css': [join(HERE, 'client/admin.css'), 'text/css'],
   '/sections.css': [join(HERE, 'client/sections.css'), 'text/css'],
   '/oauth.js': [join(HERE, 'client/oauth.js'), 'text/javascript'],
+  // The modules client.js and the dashboard load (served as they are; there is no build step).
+  '/client/config.js': [join(HERE, 'client/config.js'), 'text/javascript'],
+  '/client/admin/access.js': [join(HERE, 'client/admin/access.js'), 'text/javascript'],
+  '/client/admin/app.js': [join(HERE, 'client/admin/app.js'), 'text/javascript'],
+  '/client/admin/base.js': [join(HERE, 'client/admin/base.js'), 'text/javascript'],
+  '/client/admin/code.js': [join(HERE, 'client/admin/code.js'), 'text/javascript'],
+  '/client/admin/content-views.js': [join(HERE, 'client/admin/content-views.js'), 'text/javascript'],
+  '/client/admin/data.js': [join(HERE, 'client/admin/data.js'), 'text/javascript'],
+  '/client/admin/drafts.js': [join(HERE, 'client/admin/drafts.js'), 'text/javascript'],
+  '/client/admin/entries.js': [join(HERE, 'client/admin/entries.js'), 'text/javascript'],
+  '/client/admin/fields.js': [join(HERE, 'client/admin/fields.js'), 'text/javascript'],
+  '/client/admin/forms.js': [join(HERE, 'client/admin/forms.js'), 'text/javascript'],
+  '/client/admin/home.js': [join(HERE, 'client/admin/home.js'), 'text/javascript'],
+  '/client/admin/item-editor.js': [join(HERE, 'client/admin/item-editor.js'), 'text/javascript'],
+  '/client/admin/items.js': [join(HERE, 'client/admin/items.js'), 'text/javascript'],
+  '/client/admin/links-map.js': [join(HERE, 'client/admin/links-map.js'), 'text/javascript'],
+  '/client/admin/main.js': [join(HERE, 'client/admin/main.js'), 'text/javascript'],
+  '/client/admin/media.js': [join(HERE, 'client/admin/media.js'), 'text/javascript'],
+  '/client/admin/page-detail.js': [join(HERE, 'client/admin/page-detail.js'), 'text/javascript'],
+  '/client/admin/page-list.js': [join(HERE, 'client/admin/page-list.js'), 'text/javascript'],
+  '/client/admin/pages.js': [join(HERE, 'client/admin/pages.js'), 'text/javascript'],
+  '/client/admin/passkeys.js': [join(HERE, 'client/admin/passkeys.js'), 'text/javascript'],
+  '/client/admin/people.js': [join(HERE, 'client/admin/people.js'), 'text/javascript'],
+  '/client/admin/review-views.js': [join(HERE, 'client/admin/review-views.js'), 'text/javascript'],
+  '/client/admin/session.js': [join(HERE, 'client/admin/session.js'), 'text/javascript'],
+  '/client/admin/settings.js': [join(HERE, 'client/admin/settings.js'), 'text/javascript'],
+  '/client/admin/signin.js': [join(HERE, 'client/admin/signin.js'), 'text/javascript'],
+  '/client/admin/viewer.js': [join(HERE, 'client/admin/viewer.js'), 'text/javascript'],
+  '/client/admin/views.js': [join(HERE, 'client/admin/views.js'), 'text/javascript'],
+  '/client/page/collections.js': [join(HERE, 'client/page/collections.js'), 'text/javascript'],
+  '/client/page/content.js': [join(HERE, 'client/page/content.js'), 'text/javascript'],
+  '/client/page/editor.js': [join(HERE, 'client/page/editor.js'), 'text/javascript'],
+  '/client/page/forms.js': [join(HERE, 'client/page/forms.js'), 'text/javascript'],
+  '/client/page/main.js': [join(HERE, 'client/page/main.js'), 'text/javascript'],
+  '/client/shared/api.js': [join(HERE, 'client/shared/api.js'), 'text/javascript'],
+  '/client/shared/env.js': [join(HERE, 'client/shared/env.js'), 'text/javascript'],
+  '/client/shared/history.js': [join(HERE, 'client/shared/history.js'), 'text/javascript'],
+  '/client/shared/pickers.js': [join(HERE, 'client/shared/pickers.js'), 'text/javascript'],
+  '/client/shared/rich.js': [join(HERE, 'client/shared/rich.js'), 'text/javascript'],
+  '/client/shared/seo.js': [join(HERE, 'client/shared/seo.js'), 'text/javascript'],
+  '/client/shared/ui.js': [join(HERE, 'client/shared/ui.js'), 'text/javascript'],
+  '/client/shared/upload.js': [join(HERE, 'client/shared/upload.js'), 'text/javascript'],
 };
 const ADMIN_HTML = join(HERE, 'client/admin.html');
 
@@ -265,14 +306,14 @@ export function createCMS({
       const [file, type] = STATIC[path];
       const headers = { ...BASE_HEADERS, 'content-type': `${type}; charset=utf-8` };
       let body = await readFile(file, 'utf8');
-      // Built-in logins set a hint cookie; with host logins the browser has to ask.
-      if (path === '/client.js' && auth) body = body.replace('const ALWAYS_CHECK = false;', 'const ALWAYS_CHECK = true;');
-      if (path === '/client.js' && languages)
+      // The browser code's settings. Built-in logins set a hint cookie; with host logins the browser has to ask.
+      if (path === '/client/config.js' && auth) body = body.replace('const ALWAYS_CHECK = false;', 'const ALWAYS_CHECK = true;');
+      if (path === '/client/config.js' && languages)
         body = body.replace(
           'const LANGUAGES = null;',
           `const LANGUAGES = ${JSON.stringify({ default: languages.default, all: languages.all })};`,
         );
-      if (path === '/client.js')
+      if (path === '/client/config.js')
         body = body
           .replace('const WIDTHS = [];', `const WIDTHS = ${JSON.stringify((await imagesReady)?.widths ?? [])};`)
           .replace('const BREAKPOINTS = { phone: 640, tablet: 1024 };', `const BREAKPOINTS = ${JSON.stringify(ctx.breakpoints)};`);

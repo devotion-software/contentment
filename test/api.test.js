@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -258,7 +258,7 @@ test('host-provided logins', async (t) => {
     const res = await cms.handle(new Request(ORIGIN + '/cms' + path, { method, headers, body: body && JSON.stringify(body) }));
     return { status: res.status, data: await res.json() };
   };
-  const script = await (await cms.handle(new Request(ORIGIN + '/cms/client.js'))).text();
+  const script = await (await cms.handle(new Request(ORIGIN + '/cms/client/config.js'))).text();
   assert.match(script, /const ALWAYS_CHECK = true;/);
   const me = (await call('/api/me', 'a')).data;
   assert.equal(me.user.role, 'publisher');
@@ -546,3 +546,28 @@ test(
     assert.deepEqual(readdirSync(join(dir, 'sso')), ['fresh.json']);
   },
 );
+
+test('the browser code: client.js loads its modules, and every module file is served', async (t) => {
+  const { cms, done } = await setup();
+  t.after(done);
+  const loader = await cms.handle(new Request(ORIGIN + '/cms/client.js'));
+  assert.match(await loader.text(), /import\(`\$\{BASE\}\/client\/page\/main\.js`\)/);
+  const dir = new URL('../src/client/', import.meta.url).pathname;
+  const files = readdirSync(dir, { recursive: true }).filter((f) => f.endsWith('.js') && f.includes('/'));
+  assert.ok(files.length > 30);
+  for (const f of [...files, 'config.js']) {
+    const res = await cms.handle(new Request(`${ORIGIN}/cms/client/${f}`));
+    assert.equal(res?.status, 200, `${f} is not served: add it to STATIC in src/core.js`);
+    assert.match(res.headers.get('content-type'), /^text\/javascript/);
+  }
+  // Every import names a file that exists (a typo would only show in the browser).
+  for (const f of files) {
+    const text = readFileSync(join(dir, f), 'utf8');
+    for (const [, path] of text.matchAll(/from '(\.[^']+)'/g)) {
+      const target = join(dir, f, '..', path).slice(dir.length);
+      assert.ok(files.includes(target) || target === 'config.js', `${f} imports ${path}, which does not exist`);
+    }
+  }
+  assert.equal((await cms.handle(new Request(`${ORIGIN}/cms/client/../package.json`))).status, 404);
+  assert.equal((await cms.handle(new Request(`${ORIGIN}/cms/admin.js`)))?.status ?? 404, 404, 'the old single file is gone');
+});

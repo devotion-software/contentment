@@ -1,0 +1,8 @@
+// Every built-in screen of the dashboard, in menu order; collections are added to it in app.js.
+import { contentViews } from './content-views.js';
+import { mediaViews } from './media.js';
+import { reviewViews } from './review-views.js';
+import { settingsViews } from './settings.js';
+import { peopleViews } from './people.js';
+
+export const views = { ...contentViews, ...mediaViews, ...reviewViews, ...settingsViews, ...peopleViews };

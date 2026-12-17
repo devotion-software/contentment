@@ -21,8 +21,11 @@ export default [
       'no-empty': ['error', { allowEmptyCatch: true }],
     },
   },
-  // Browser scripts: plain scripts, not modules.
-  { files: ['src/client/**/*.js'], languageOptions: { sourceType: 'script', globals: { ...globals.browser } } },
+  // Browser code: modules, loaded as they are (no build step)...
+  { files: ['src/client/**/*.js'], languageOptions: { sourceType: 'module', globals: { ...globals.browser } } },
+  // ...except the two plain scripts: /cms/client.js, which sites include with a <script> tag and which loads the
+  // modules, and the sign-in consent page's script.
+  { files: ['src/client/cms.js', 'src/client/oauth.js'], languageOptions: { sourceType: 'script' } },
   // Browser tests: Node modules, with code passed to page.evaluate() running in the page.
   { files: ['e2e/**/*.js'], languageOptions: { globals: { ...globals.node, ...globals.browser } } },
 ];
