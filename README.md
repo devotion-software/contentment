@@ -541,8 +541,18 @@ drafts, previews or noindex pages, and data is escaped so it cannot end the scri
 **Languages.** `languages: ['en', 'fr']` (the first is the default). Editors open `/fr/…` (or a page with `<html lang="fr">`)
 and edit as usual; translations are saved next to the original (`headline` and `headline@fr`). Anything not yet translated shows the
 default language. Page SEO settings, canonical addresses, `hreflang` links and the sitemap are all per language. Your site must serve
-the pages under the `/fr/` prefix (see `example/server.js`). Items in collections are **not** translated: they show the same text in every
-language (use a field per language, or a collection per language, if you need that).
+the pages under the `/fr/` prefix (see `example/server.js`).
+
+Collection items are translated too. Text, rich text, sections, links and pictures (and lists holding them) are translated by
+default; numbers, dates, choices, relations and the rest are the same in every language. Set `translate: false` on a field to share it,
+or `translate: true` on one to translate it. In the dashboard an item has a language switch: the French view shows only the
+translated fields, with the English text under each, and anything left empty shows English. Each translation is published, scheduled,
+reviewed and unpublished on its own, and can have its own address (`/fr/blog/pain-de-seigle`); the default language's slug
+finds the item in every language. Lists, items and `data-cms-href` links on a `/fr/` page use French, and so do the sitemap,
+canonical and `hreflang` links. Pages made on the Pages screen are translated by opening them under `/fr/` and editing as usual.
+On the server, pass `lang` to `cms.find()` and `cms.findBySlug()` (`/cms/api/public/<collection>?lang=fr` for the public API);
+with a database, each language has its own search index. The MCP tools take `lang` for an item's translation.
+`lang` is a reserved field name.
 
 **Redirects.** The dashboard's Redirects tab (publishers) sends an old address to a new path or `https` address (301, 302, 307 or 308).
 `cms.renderPage()` returns `{ redirect: { to, status } }`; for addresses that have no page at all, call `cms.redirect(url)` where you
@@ -918,7 +928,7 @@ penetration test. Have one done before storing anything sensitive or exposing th
 - Collections and fields are defined in code; there is no screen or MCP tool to change them.
 - Searching the dashboard (not the public site on a database) reads every item of a collection. Public search on a database uses SQL.
 - Limits cover page keys and collections, not individual pages or items, and not uploads. Reviews have one requester and any publisher approves.
-- SEO: one sitemap of up to 50,000 addresses; item SEO comes from fields; collection items are not translated; redirects are exact paths;
+- SEO: one sitemap of up to 50,000 addresses; item SEO comes from fields; redirects are exact paths;
   structured data covers site, organisation and articles only.
 - The activity log is not tamper-proof (anyone who can write to storage can change it) and is pruned by age.
 - Webhooks: events for scheduled publications can be up to about 30 seconds late (on serverless hosts, until `cms.sendDue()` is next called).

@@ -11,12 +11,13 @@ import { createCMS, toNode } from '../src/index.js';
 const PASS = 'correct horse battery';
 import { PNG } from './fixtures.js';
 
-async function boot(t) {
+async function boot(t, more = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'cms-mcp-'));
   const cms = createCMS({
     storage: { type: 'file', dir: join(dir, 'data') },
     secureCookies: false,
     collections: { posts: { fields: { title: { type: 'text', required: true }, body: 'rich', views: 'number' } } },
+    ...more,
   });
   await cms.createUser('pub@x.test', PASS, 'publisher');
   const server = createServer(toNode(cms));
@@ -196,4 +197,50 @@ test('odd JSON-RPC messages get errors instead of crashing; numbers are checked;
   for (let i = 0; i < 50 && !out.includes('"id":7'); i++) await new Promise((r) => setTimeout(r, 50));
   assert.match(out, /"id":7,"result":\{\}/);
   assert.equal(child.exitCode, null);
+});
+
+test('translations of items through the tools: lang reads, changes, publishes and unpublishes one language', async (t) => {
+  const { token, connect, cms } = await boot(t, { languages: ['en', 'fr'] });
+  const drafter = await connect(await token('editor'));
+  const full = await connect(await token('publisher'));
+  assert.match(full.client.getInstructions(), /giving lang/);
+  assert.deepEqual((await full.call('site_info')).data.languages, { default: 'en', all: ['en', 'fr'] });
+
+  const made = (await full.call('create_item', { collection: 'posts', value: { title: 'Rye', body: '<p>Dark</p>', views: 3 } })).data;
+  await full.call('publish_item', { collection: 'posts', id: made.id });
+  const empty = (await drafter.call('get_item', { collection: 'posts', id: made.id, lang: 'fr' })).data;
+  assert.deepEqual([empty.lang, empty.rev, empty.slug], ['fr', 0, null]);
+  assert.match(
+    (await drafter.call('update_item', { collection: 'posts', id: made.id, value: {}, slug: 'x' })).data,
+    /only for a new translation/,
+  );
+  const fr = (
+    await drafter.call('update_item', {
+      collection: 'posts',
+      id: made.id,
+      lang: 'fr',
+      value: { title: 'Seigle', views: 9 },
+      slug: 'pain-noir',
+    })
+  ).data;
+  assert.deepEqual([fr.value.title, fr.value.views, fr.slug, fr.status], ['Seigle', undefined, 'pain-noir', 'unpublished']);
+  const again = (await drafter.call('update_item', { collection: 'posts', id: made.id, lang: 'fr', value: { body: '<p>Sombre</p>' } }))
+    .data;
+  assert.deepEqual([again.value.title, again.value.body], ['Seigle', '<p>Sombre</p>'], 'only the fields given change');
+  assert.equal((await drafter.call('publish_item', { collection: 'posts', id: made.id, lang: 'fr' })).error, true);
+  assert.deepEqual((await drafter.call('list_items', { collection: 'posts' })).data.items[0].translations, { fr: 'unpublished' });
+  assert.equal(await cms.findBySlug('posts', 'pain-noir', { lang: 'fr' }), null, 'a draft is not on the site');
+
+  // Both tokens act for the same person, so the publisher's token sees that draft as its own.
+  const mine = (await full.call('update_item', { collection: 'posts', id: made.id, lang: 'fr', value: { title: 'Pain de seigle' } })).data;
+  assert.deepEqual([mine.yourDraft, mine.value.body], [true, '<p>Sombre</p>']);
+  assert.equal((await full.call('publish_item', { collection: 'posts', id: made.id, lang: 'fr' })).data.status, 'published');
+  const live = await cms.findBySlug('posts', 'pain-noir', { lang: 'fr' });
+  assert.deepEqual([live.title, live.views], ['Pain de seigle', 3]);
+  assert.equal((await cms.findBySlug('posts', made.slug)).title, 'Rye', 'the default language is unchanged');
+  assert.equal((await full.call('list_versions', { collection: 'posts', id: made.id, lang: 'fr' })).data[0].state, 'live');
+
+  assert.equal((await full.call('unpublish_item', { collection: 'posts', id: made.id, lang: 'fr' })).data.status, 'unpublished');
+  assert.equal((await cms.findBySlug('posts', made.slug, { lang: 'fr' })).title, 'Rye');
+  assert.equal((await full.call('get_item', { collection: 'posts', id: made.id, lang: 'de' })).error, true);
 });

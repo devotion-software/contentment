@@ -19,7 +19,8 @@ const INSTRUCTIONS = `Edits the content of a website through Contentment.
 - Call site_info first to see your access level and the collections and fields that exist.
 - Rich text is HTML limited to p, br, strong, em, u, s, a, ul, ol, li, h2-h4, blockquote, code, pre, img. Anything else is stripped.
 - Deleting media, changing a person's access and restoring versions are changes to take only when the user asked for them; check ids before acting.
-- Never invent image addresses: upload with upload_media or reuse one from list_media.`;
+- Never invent image addresses: upload with upload_media or reuse one from list_media.
+- Sites with several languages list them in site_info. Page content in another language is the key with "@<lang>" (home.title@fr). A collection item's translation is reached by giving lang to get_item, update_item, publish_item and the others, and is published on its own.`;
 
 export class SiteClient {
   constructor({ url, token, fetch: fetcher }) {
@@ -93,6 +94,8 @@ const itemOut = (i, full) => ({
   scheduled: i.scheduled.map((x) => new Date(x.at).toISOString()),
   updatedBy: i.updatedBy,
   rev: i.rev,
+  ...(i.lang && { lang: i.lang }),
+  ...(i.translations && { translations: i.translations }),
   value: full ? i.value : short(i.value),
   yourDraft: i.mine,
   ...(i.shared?.length && {
@@ -109,6 +112,14 @@ const itemsPath = (c) => `/collections/${encodeURIComponent(c)}/items`;
 const S = { string: { type: 'string' }, key: { type: 'string', description: 'Content key, e.g. home.title' } };
 const COLLECTION = { type: 'string', description: 'Collection name from site_info' };
 const ID = { type: 'string', description: 'Item id from list_items' };
+const LANG = {
+  type: 'string',
+  description:
+    'Optional: a language from site_info (not the default) to work on that translation of the item. Only fields with translate: true are translated; empty ones show the default language.',
+};
+/** An item, or its translation into a language. */
+const itemPath = (c, id, lang) =>
+  `${itemsPath(c)}/${encodeURIComponent(id)}${lang ? `/translations/${encodeURIComponent(String(lang).toLowerCase())}` : ''}`;
 const VALUE_HELP =
   'text: a string. rich: an HTML string. image: {"src","alt"}. link: {"href","text"}. sections: a list of blocks, each one of ' +
   '{"type":"text","html"}, {"type":"image","src","alt","caption"}, {"type":"columns","columns":["<p>html</p>", ...2 to 4]}, ' +
@@ -116,7 +127,7 @@ const VALUE_HELP =
 
 export function createTools(site, { uploadDir } = {}) {
   const entry = async (key) => (await site.call('GET', `/entries?keys=${encodeURIComponent(key)}`))[0];
-  const item = (c, id) => site.call('GET', `${itemsPath(c)}/${encodeURIComponent(id)}`);
+  const item = (c, id, lang) => site.call('GET', itemPath(c, id, lang));
   const tools = [];
   const tool = (level, name, description, properties, required, fn, readOnly = level === 'read') =>
     tools.push({
@@ -143,7 +154,14 @@ export function createTools(site, { uploadDir } = {}) {
     [],
     async () => {
       const [me, collections] = await Promise.all([site.call('GET', '/me'), site.call('GET', '/collections')]);
-      return { actingAs: me.user?.email, role: me.user?.role, access: me.cap, collections };
+      return {
+        actingAs: me.user?.email,
+        role: me.user?.role,
+        access: me.cap,
+        // With languages: give lang to the item tools to read, change and publish one language's translation.
+        ...(me.languages && { languages: me.languages }),
+        collections,
+      };
     },
   );
 
@@ -181,19 +199,19 @@ export function createTools(site, { uploadDir } = {}) {
   tool(
     'read',
     'get_item',
-    'Gets one collection item in full: your draft (or what is live) and drafts shared with you.',
-    { collection: COLLECTION, id: ID },
+    'Gets one collection item in full: your draft (or what is live) and drafts shared with you. With lang, its translation into that language.',
+    { collection: COLLECTION, id: ID, lang: LANG },
     ['collection', 'id'],
-    async ({ collection, id }) => itemOut(await item(collection, id), true),
+    async ({ collection, id, lang }) => itemOut(await item(collection, id, lang), true),
   );
   tool(
     'read',
     'list_versions',
-    'Shows the publishing history of a content entry (give key) or collection item (give collection and id).',
-    { key: S.key, collection: COLLECTION, id: ID },
+    'Shows the publishing history of a content entry (give key) or collection item (give collection and id, and lang for a translation).',
+    { key: S.key, collection: COLLECTION, id: ID, lang: LANG },
     [],
-    async ({ key, collection, id }) => {
-      const path = key ? `/entries/${encodeURIComponent(key)}` : `${itemsPath(collection)}/${encodeURIComponent(id)}`;
+    async ({ key, collection, id, lang }) => {
+      const path = key ? `/entries/${encodeURIComponent(key)}` : itemPath(collection, id, lang);
       return (await site.call('GET', `${path}/versions`)).map((v) => ({
         state: v.state,
         at: new Date(v.at).toISOString(),
@@ -271,16 +289,24 @@ export function createTools(site, { uploadDir } = {}) {
   tool(
     'editor',
     'update_item',
-    'Changes a draft collection item. Only the fields you give are changed. Does not publish.',
-    { collection: COLLECTION, id: ID, value: { type: 'object' } },
+    "Changes a draft collection item. Only the fields you give are changed. Does not publish. With lang, changes your draft of its translation into that language (translated fields only); slug then sets the translation's web address the first time (defaults to the translated title).",
+    {
+      collection: COLLECTION,
+      id: ID,
+      value: { type: 'object' },
+      lang: LANG,
+      slug: { type: 'string', description: "Optional, with lang only: the translation's web address. Cannot be changed later." },
+    },
     ['collection', 'id', 'value'],
-    async ({ collection, id, value }) => {
-      const current = await item(collection, id);
+    async ({ collection, id, value, lang, slug }) => {
+      if (slug !== undefined && !lang) throw new Error("An item's slug cannot be changed; slug is only for a new translation (with lang)");
+      const current = await item(collection, id, lang);
       return itemOut(
-        await site.call('PUT', `${itemsPath(collection)}/${encodeURIComponent(id)}`, {
+        await site.call('PUT', itemPath(collection, id, lang), {
           // Starts from your own draft, or what is live, or else a draft shared with you.
           value: { ...(current.value ?? current.shared?.[0]?.value), ...value },
           rev: current.rev,
+          ...(lang && slug !== undefined && { slug }),
         }),
         true,
       );
@@ -333,13 +359,13 @@ export function createTools(site, { uploadDir } = {}) {
   tool(
     'editor',
     'restore_version',
-    'Puts an older version of a content entry (give key) or collection item (give collection and id) back as the DRAFT. Does not publish. Get version_id from list_versions.',
-    { key: S.key, collection: COLLECTION, id: ID, version_id: S.string },
+    'Puts an older version of a content entry (give key) or collection item (give collection and id, and lang for a translation) back as the DRAFT. Does not publish. Get version_id from list_versions.',
+    { key: S.key, collection: COLLECTION, id: ID, lang: LANG, version_id: S.string },
     ['version_id'],
-    async ({ key, collection, id, version_id }) => {
+    async ({ key, collection, id, lang, version_id }) => {
       if (!key && !(collection && id)) throw new Error('Give key, or collection and id');
-      const path = key ? `/entries/${encodeURIComponent(key)}` : `${itemsPath(collection)}/${encodeURIComponent(id)}`;
-      const current = key ? await entry(key) : await item(collection, id);
+      const path = key ? `/entries/${encodeURIComponent(key)}` : itemPath(collection, id, lang);
+      const current = key ? await entry(key) : await item(collection, id, lang);
       if (!current) throw new Error('Not found');
       return (key ? entryOut : itemOut)(await site.call('POST', `${path}/restore`, { rev: current.rev, versionId: version_id }), true);
     },
@@ -369,32 +395,33 @@ export function createTools(site, { uploadDir } = {}) {
   tool(
     'publisher',
     'publish_item',
-    'PUBLISHES your draft of a collection item (or, with from, a draft someone shared with you) so visitors see it, now or at a future time. Only when the user explicitly asked to publish.',
+    'PUBLISHES your draft of a collection item (or, with from, a draft someone shared with you) so visitors see it, now or at a future time. With lang, publishes only that translation. Only when the user explicitly asked to publish.',
     {
       collection: COLLECTION,
       id: ID,
+      lang: LANG,
       at: S.string,
       from: { type: 'string', description: 'Optional: the email of the person whose shared draft to publish' },
     },
     ['collection', 'id'],
-    async ({ collection, id, at, from }) => {
-      const current = await item(collection, id);
+    async ({ collection, id, lang, at, from }) => {
+      const current = await item(collection, id, lang);
       const theirs = from && current.shared?.find((d) => d.by === String(from).toLowerCase());
       if (from && !theirs) throw new Error(`${from} has not shared a draft of this item with you`);
       const body = { rev: theirs ? theirs.rev : current.rev, at: when(at), ...(theirs && { from: theirs.by }) };
-      return itemOut(await site.call('POST', `${itemsPath(collection)}/${encodeURIComponent(id)}/publish`, body), true);
+      return itemOut(await site.call('POST', `${itemPath(collection, id, lang)}/publish`, body), true);
     },
     false,
   );
   tool(
     'publisher',
     'unpublish_item',
-    'Takes a collection item off the website (the draft is kept). Only when the user asked.',
-    { collection: COLLECTION, id: ID },
+    'Takes a collection item off the website (the draft is kept). With lang, takes only that translation off: that language shows the default language again. Only when the user asked.',
+    { collection: COLLECTION, id: ID, lang: LANG },
     ['collection', 'id'],
-    async ({ collection, id }) => {
-      const current = await item(collection, id);
-      return itemOut(await site.call('POST', `${itemsPath(collection)}/${encodeURIComponent(id)}/unpublish`, { rev: current.rev }), true);
+    async ({ collection, id, lang }) => {
+      const current = await item(collection, id, lang);
+      return itemOut(await site.call('POST', `${itemPath(collection, id, lang)}/unpublish`, { rev: current.rev }), true);
     },
     false,
   );

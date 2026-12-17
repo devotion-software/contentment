@@ -146,4 +146,7 @@ Pages that are entirely client-rendered cannot be seen by search engines with th
 ## Several languages
 
 With `languages: ['en', 'fr']`, serve the same page at `/` and `/fr/` (or set `<html lang="fr">`). Strip the prefix when you pick the page
-(see `example/server.js`); the library works out the language from the address.
+(see `example/server.js`); the library works out the language from the address. Collection items you read yourself need the
+language: `cms.find('posts', { lang })` and `cms.findBySlug('posts', slug, { lang })` give the translated item (the default
+language where a field is not translated), and `cms.findPage('/fr/about')` the page in French. Link to items with the slug they return,
+which is that language's own.

@@ -69,7 +69,7 @@ Publishers can also hide the site's own pages (Pages → Hide from visitors): `c
 run before your routes. Do not hide or show pages unless asked.
 Admins change the site name, dashboard colour and logo, favicon, robots.txt and search-engine listing on the Settings screen
 (`GET/PUT /api/settings`, admin sessions only, never tokens): do not change them unless asked, and keep security settings in code.
-Reserved field names: `id slug createdAt publishedAt`. Names: collection `[a-z][a-z0-9_-]*`, field `[a-z]\w*`.
+Reserved field names: `id slug createdAt publishedAt modifiedAt lang`. Names: collection `[a-z][a-z0-9_-]*`, field `[a-z]\w*`.
 `nested: true` (or `{ maxDepth }`) lets items sit inside each other (menus): read with `cms.tree(name)`; publishers arrange them in the dashboard (Arrange). Do not arrange items unless asked.
 Changing fields later is safe: the index rebuilds itself. Removing a field does not delete stored data.
 Query on the server with `await cms.find(name, { where, search, sort, limit, offset })` and `cms.findBySlug(name, slug)`.
@@ -152,6 +152,9 @@ may overwrite filled content, so feed them from `cms.getContent()` / `/cms/api/c
 ## Languages, redirects, webhooks (0.11)
 
 - With `languages` set, a translation of key `x` is the key `x@fr`. Create it like any other entry; only configured languages are accepted.
+- Collection items have translations of their own (`.../items/<id>/translations/<lang>`, or `lang` on the MCP item tools), published
+  separately. Fields are translated by default for text, rich, sections, link and image (`translate: false` shares one). Read with
+  `cms.find(name, { lang })` / `cms.findBySlug(name, slug, { lang })`. Do not publish a translation unless asked.
 - Redirects live under `/cms/api/redirects` (publisher). Do not create redirects unless asked.
 - Webhook secrets and preview links are secrets: never print or commit them.
 
