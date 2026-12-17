@@ -11,7 +11,16 @@ export function seoKey(path) {
 }
 export const pathOfKey = (key) => `/${key.slice(4).replaceAll(':', '/')}`;
 
-export const SCHEMA_TYPES = ['Article', 'BlogPosting', 'NewsArticle', 'WebPage'];
+export const SCHEMA_TYPES = ['Article', 'BlogPosting', 'NewsArticle', 'WebPage', 'Product', 'Event'];
+
+/** schema.org availability values a select option may name (case, spaces and dashes ignored). */
+export const AVAILABILITY = ['InStock', 'OutOfStock', 'PreOrder', 'BackOrder', 'Discontinued', 'LimitedAvailability', 'SoldOut'];
+
+/** Which field types each structured-data setting may point at, per schema type. */
+const SCHEMA_FIELDS = {
+  Product: { price: ['number'], availability: ['boolean', 'select'], sku: ['text'], brand: ['text', 'relation'] },
+  Event: { startDate: ['date'], endDate: ['date'], location: ['text', 'relation'] },
+};
 
 /** languages: ['en', 'fr'] (the first is the default) or { default: 'en', others: ['fr'] }. */
 export function defineLanguages(option) {
@@ -62,6 +71,7 @@ export function defineSeo(config, collections) {
     if (c.seo?.schemaType !== undefined && !SCHEMA_TYPES.includes(c.seo.schemaType))
       throw new TypeError(`Collection "${c.name}": seo.schemaType must be one of ${SCHEMA_TYPES.join(', ')}`);
     if (c.seo?.author && !c.fields.has(c.seo.author)) throw new TypeError(`Collection "${c.name}": seo.author is not one of its fields`);
+    if (c.seo) checkSchemaFields(c);
   }
   if (!config) return null;
   const site = new URL(config.siteUrl ?? 'missing:');
@@ -74,6 +84,48 @@ export function defineSeo(config, collections) {
     for (const u of [org.logo, ...(org.sameAs ?? [])]) if (u !== undefined) safeUrl(u);
   }
   return { ...config, siteUrl: site.origin, pages: config.pages ?? ['/'], locale: config.locale ?? 'en-GB' };
+}
+
+/** Checks a collection's Product, Event and FAQ settings against its fields. */
+function checkSchemaFields(c) {
+  const bad = (m) => {
+    throw new TypeError(`Collection "${c.name}": ${m}`);
+  };
+  const type = c.seo.schemaType;
+  for (const [schema, parts] of Object.entries(SCHEMA_FIELDS)) {
+    for (const [part, types] of Object.entries(parts)) {
+      const name = c.seo[part];
+      if (name === undefined) continue;
+      if (type !== schema) bad(`seo.${part} needs seo.schemaType '${schema}'`);
+      const f = c.fields.get(name);
+      if (!f || !types.includes(f.type) || f.many) bad(`seo.${part} must name a ${types.join(' or ')} field`);
+    }
+  }
+  if (type === 'Event' && !c.seo.startDate) bad("seo.schemaType 'Event' needs seo.startDate, a date field");
+  if (c.seo.currency !== undefined) {
+    if (type !== 'Product') bad("seo.currency needs seo.schemaType 'Product'");
+    if (!/^[A-Z]{3}$/.test(c.seo.currency)) bad('seo.currency must be a three-letter code such as GBP');
+  }
+  if (c.seo.price && !c.seo.currency) bad('seo.price needs seo.currency, e.g. "GBP"');
+  const faq = c.seo.faq;
+  if (faq !== undefined) {
+    const { field, question = 'question', answer = 'answer' } = typeof faq === 'string' ? { field: faq } : (faq ?? {});
+    const list = c.fields.get(field);
+    if (list?.type !== 'list') bad('seo.faq must name a list field (or { field, question, answer })');
+    if (list.fields.get(question)?.type !== 'text') bad(`seo.faq: the list needs a text field "${question}"`);
+    if (!['text', 'rich'].includes(list.fields.get(answer)?.type)) bad(`seo.faq: the list needs a text or rich text field "${answer}"`);
+    c.seo = { ...c.seo, faq: { field, question, answer } };
+  }
+}
+
+/** A select option or yes/no as a schema.org availability address, or undefined. */
+export function availabilityOf(value) {
+  if (typeof value === 'boolean') return `https://schema.org/${value ? 'InStock' : 'OutOfStock'}`;
+  const plain = String(value ?? '')
+    .replace(/[\s_-]+/g, '')
+    .toLowerCase();
+  const found = AVAILABILITY.find((a) => a.toLowerCase() === plain);
+  return found && `https://schema.org/${found}`;
 }
 
 /** A request path or URL, reduced to a path and query. The host is never taken from it. */

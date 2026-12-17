@@ -14,6 +14,7 @@ import {
   escapeHtml,
   metaTags,
   sitemapXml,
+  availabilityOf,
 } from '../seo.js';
 import { renderHtml, pageDefaults, contentKeys } from '../render.js';
 import { insertCode } from './code.js';
@@ -53,7 +54,7 @@ export function setupSeo(ctx) {
       (await ctx.findBySlug(
         match.collection.name,
         match.slug,
-        { expand: match.collection.seo.author && collectionAuthorExpand(match.collection), lang: lang ?? undefined },
+        { expand: relationsToName(match.collection), lang: lang ?? undefined },
         { draft },
       ));
     const site = publishedSeo(content, 'seo-default');
@@ -101,8 +102,9 @@ export function setupSeo(ctx) {
     return meta;
   }
 
-  /** The related item to show an author's name from, when seo.author points at a relation. */
-  const collectionAuthorExpand = (c) => (c.fields.get(c.seo.author)?.type === 'relation' ? c.seo.author : undefined);
+  /** Related items whose titles structured data shows (an author, a brand, an event's place). */
+  const relationsToName = (c) =>
+    [c.seo.author, c.seo.brand, c.seo.location].filter((f) => f && c.fields.get(f)?.type === 'relation').join(',') || undefined;
 
   /** Schema.org data for search engines: the site on the home page, an article for item pages. */
   function structuredData({ item, match, meta, at, lang }) {
@@ -118,29 +120,87 @@ export function setupSeo(ctx) {
       });
     if (item) {
       const { collection: c } = match;
-      const a = c.seo.author && item[c.seo.author];
-      const name =
-        typeof a === 'string'
-          ? a
-          : a && typeof a === 'object'
-            ? a[c.fields.get(c.seo.author)?.type === 'relation' ? collections.get(c.fields.get(c.seo.author).collection)?.titleField : '']
-            : undefined;
-      return [
-        clean({
-          '@context': context,
-          '@type': c.seo.schemaType ?? 'Article',
+      // A relation shows the related item's title; anything else is used as text.
+      const named = (field) => {
+        const v = field && item[field];
+        if (v && typeof v === 'object') {
+          const f = c.fields.get(field);
+          return f?.type === 'relation' ? v[collections.get(f.collection)?.titleField] : undefined;
+        }
+        return v;
+      };
+      const text = (v) => (v === undefined || v === null || v === '' ? undefined : String(v));
+      const name = text(named(c.seo.author));
+      const type = c.seo.schemaType ?? 'Article';
+      const common = {
+        '@context': context,
+        '@type': type,
+        description: meta.description,
+        image: meta.image,
+        url: meta.canonical,
+        inLanguage: lang ?? undefined,
+      };
+      let main;
+      if (type === 'Product') {
+        const price = c.seo.price && item[c.seo.price];
+        main = clean({
+          ...common,
+          name: meta.title,
+          sku: text(item[c.seo.sku]),
+          brand: text(named(c.seo.brand)) && { '@type': 'Brand', name: text(named(c.seo.brand)) },
+          offers:
+            typeof price === 'number'
+              ? clean({
+                  '@type': 'Offer',
+                  price: String(price),
+                  priceCurrency: c.seo.currency,
+                  availability: c.seo.availability ? availabilityOf(item[c.seo.availability]) : undefined,
+                  url: meta.canonical,
+                })
+              : undefined,
+        });
+      } else if (type === 'Event') {
+        // An event without a start is not described: search engines refuse it anyway.
+        const start = item[c.seo.startDate];
+        const place = text(named(c.seo.location));
+        main =
+          start &&
+          clean({
+            ...common,
+            name: meta.title,
+            startDate: start,
+            endDate: item[c.seo.endDate] || undefined,
+            location: place && { '@type': 'Place', name: place, address: place },
+            organizer: org && { ...org, '@context': undefined },
+          });
+      } else {
+        main = clean({
+          ...common,
           headline: meta.title,
-          description: meta.description,
-          image: meta.image,
-          url: meta.canonical,
           mainEntityOfPage: meta.canonical,
-          inLanguage: lang ?? undefined,
           datePublished: iso(item.publishedAt),
           dateModified: iso(item.modifiedAt),
-          author: name ? { '@type': 'Person', name: String(name) } : undefined,
+          author: name ? { '@type': 'Person', name } : undefined,
           publisher: org && { ...org, '@context': undefined },
-        }),
-      ];
+        });
+      }
+      // Questions and answers from a list field, as their own block. Rich answers are given as plain text.
+      const faq = c.seo.faq;
+      const asked = (Array.isArray(item[faq?.field]) ? item[faq.field] : [])
+        .map((row) => {
+          const answer =
+            c.fields.get(faq.field).fields.get(faq.answer).type === 'rich' ? plainText(row?.[faq.answer] ?? '') : row?.[faq.answer];
+          return [text(row?.[faq.question])?.trim(), text(answer)?.trim()];
+        })
+        .filter(([q, a]) => q && a);
+      return [
+        main,
+        asked.length && {
+          '@context': context,
+          '@type': 'FAQPage',
+          mainEntity: asked.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })),
+        },
+      ].filter(Boolean);
     }
     if (at.path !== '/') return [];
     return [

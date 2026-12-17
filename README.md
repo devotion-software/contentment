@@ -552,6 +552,28 @@ and `GET /api/forms/<id>/responses.csv`. Visitors send to `POST /api/form/<short
 `seo.author` to a text field, or a relation to a collection with a title field, to include an author. Nothing is emitted for
 drafts, previews or noindex pages, and data is escaped so it cannot end the script block.
 
+Products, events and questions are described too:
+
+```js
+products: {
+  fields: { name: 'text', price: 'number', stock: { type: 'select', options: ['InStock', 'OutOfStock', 'PreOrder'] }, sku: 'text' },
+  seo: { url: '/shop/{slug}', schemaType: 'Product', price: 'price', currency: 'GBP', availability: 'stock', sku: 'sku' },
+},
+events: {
+  fields: { title: 'text', starts: 'date', ends: 'date', venue: 'text' },
+  seo: { url: '/events/{slug}', schemaType: 'Event', startDate: 'starts', endDate: 'ends', location: 'venue' },
+},
+guides: {
+  fields: { title: 'text', faq: { type: 'list', fields: { question: 'text', answer: 'rich' } } },
+  seo: { url: '/help/{slug}', faq: 'faq' }, // or { field, question, answer } for other sub-field names
+},
+```
+
+A product's `availability` is a yes/no field (in stock or not) or a select whose options are schema.org names (`InStock`,
+`OutOfStock`, `PreOrder`, `BackOrder`, `Discontinued`, `LimitedAvailability`, `SoldOut`); `brand` is a text field or a relation.
+An event's `location` is a text field or a relation; an event without a start date is not described. `seo.faq` adds a `FAQPage`
+block beside the item's own data (rich answers as plain text), from any collection.
+
 **Languages.** `languages: ['en', 'fr']` (the first is the default). Editors open `/fr/…` (or a page with `<html lang="fr">`)
 and edit as usual; translations are saved next to the original (`headline` and `headline@fr`). Anything not yet translated shows the
 default language. Page SEO settings, canonical addresses, `hreflang` links and the sitemap are all per language. Your site must serve
@@ -966,7 +988,7 @@ penetration test. Have one done before storing anything sensitive or exposing th
 - Searching the dashboard reads every item of a collection on file and bucket storage; on a database it asks the database first.
 - Limits cover page keys and collections, not individual pages or items, and not uploads. Reviews have one requester and any publisher approves.
 - SEO: one sitemap of up to 50,000 addresses; item SEO comes from fields; redirects are exact paths or whole folders (`/old/*`), not patterns;
-  structured data covers site, organisation and articles only.
+  structured data covers the site, organisation, articles, products, events and questions, from collection items only.
 - The activity log is not tamper-proof (anyone who can write to storage can change it) and is pruned by age.
 - Webhooks: events for scheduled publications can be up to about 30 seconds late (on serverless hosts, until `cms.sendDue()` is next called).
 - The hosted MCP endpoint answers with plain JSON (no streaming), so very long-running tools are not supported; it needs built-in logins.

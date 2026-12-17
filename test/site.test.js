@@ -132,6 +132,110 @@ test('structured data: site and organisation on the home page, an article on ite
   );
 });
 
+test('structured data: products, events and questions', async (t) => {
+  const { api, cms } = await setup(t, {
+    seo: { siteUrl: 'https://example.com', organization: { name: 'Bakery Ltd' } },
+    collections: {
+      makers: { fields: { name: 'text' } },
+      products: {
+        fields: {
+          name: 'text',
+          price: 'number',
+          stock: { type: 'select', options: ['InStock', 'Out of stock', 'nonsense'] },
+          sku: 'text',
+          maker: { type: 'relation', collection: 'makers' },
+          faq: { type: 'list', fields: { q: 'text', a: 'rich' } },
+        },
+        seo: {
+          url: '/shop/{slug}',
+          schemaType: 'Product',
+          price: 'price',
+          currency: 'GBP',
+          availability: 'stock',
+          sku: 'sku',
+          brand: 'maker',
+          faq: { field: 'faq', question: 'q', answer: 'a' },
+        },
+      },
+      events: {
+        fields: { title: 'text', starts: 'date', ends: 'date', venue: 'text' },
+        seo: { url: '/events/{slug}', schemaType: 'Event', startDate: 'starts', endDate: 'ends', location: 'venue' },
+      },
+    },
+  });
+  const add = async (c, value) => {
+    const made = (await api('POST', `/collections/${c}/items`, { value })).data;
+    assert.ok(made.id, JSON.stringify(made));
+    await api('POST', `/collections/${c}/items/${made.id}/publish`, { rev: made.rev });
+    return made;
+  };
+  const at = async (url) => ld((await cms.renderPage('<html><head></head><body></body></html>', { url })).html);
+  const maker = await add('makers', { name: 'Flour & Co' });
+  const loaf = await add('products', {
+    name: 'Sourdough',
+    price: 0,
+    stock: 'Out of stock',
+    sku: 'SD-1',
+    maker: maker.id,
+    faq: [
+      { q: 'Vegan?', a: '<p>Yes, <b>always</b>.</p>' },
+      { q: '', a: '<p>No question, left out</p>' },
+    ],
+  });
+  const [product, faq] = await at(`/shop/${loaf.slug}`);
+  assert.deepEqual(
+    [product['@type'], product.name, product.sku, product.brand, product.offers],
+    [
+      'Product',
+      'Sourdough',
+      'SD-1',
+      { '@type': 'Brand', name: 'Flour & Co' },
+      {
+        '@type': 'Offer',
+        price: '0',
+        priceCurrency: 'GBP',
+        availability: 'https://schema.org/OutOfStock',
+        url: `https://example.com/shop/${loaf.slug}`,
+      },
+    ],
+  );
+  assert.deepEqual(faq, {
+    '@context': 'https://schema.org',
+    '@type': 'FAQPage',
+    mainEntity: [{ '@type': 'Question', name: 'Vegan?', acceptedAnswer: { '@type': 'Answer', text: 'Yes, always.' } }],
+  });
+  // An option that is not a schema.org availability is left out; no price, no offer.
+  const odd = await add('products', { name: 'Odd', stock: 'nonsense' });
+  const [oddLd, ...rest] = await at(`/shop/${odd.slug}`);
+  assert.deepEqual([oddLd.offers, rest.length], [undefined, 0]);
+
+  const fair = await add('events', { title: 'Bread fair', starts: '2027-05-01', ends: '2027-05-02', venue: 'Town hall' });
+  const [event] = await at(`/events/${fair.slug}`);
+  assert.deepEqual(
+    [event['@type'], event.name, event.startDate, event.endDate, event.location, event.organizer.name],
+    ['Event', 'Bread fair', '2027-05-01', '2027-05-02', { '@type': 'Place', name: 'Town hall', address: 'Town hall' }, 'Bakery Ltd'],
+  );
+  const undated = await add('events', { title: 'Some day' });
+  assert.deepEqual(await at(`/events/${undated.slug}`), [], 'no start date, no event');
+
+  const bad = (seo, fields = { t: 'text', p: 'number', d: 'date', l: { type: 'list', fields: { x: 'text' } } }) =>
+    assert.throws(() =>
+      createCMS({
+        storage: { type: 'file', dir: tmpdir() },
+        seo: { siteUrl: 'https://a.test' },
+        collections: { p: { fields, seo: { url: '/p/{slug}', ...seo } } },
+      }),
+    );
+  bad({ schemaType: 'Product', price: 'p' }); // no currency
+  bad({ schemaType: 'Product', price: 't', currency: 'GBP' }); // not a number field
+  bad({ schemaType: 'Product', price: 'p', currency: 'pounds' });
+  bad({ schemaType: 'Article', price: 'p', currency: 'GBP' }); // price only for products
+  bad({ schemaType: 'Event' }); // no start date
+  bad({ schemaType: 'Event', startDate: 't' });
+  bad({ faq: 't' });
+  bad({ faq: 'l' }); // no question and answer sub-fields
+});
+
 test('redirects: managed by publishers, loop-free, applied when rendering', async (t) => {
   const { api, cms } = await setup(t);
   const add = (from, to, status) => api('POST', '/redirects', { from, to, status });

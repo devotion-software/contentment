@@ -166,7 +166,22 @@ export interface CollectionConfig {
     description?: string;
     image?: string;
     author?: string;
-    schemaType?: 'Article' | 'BlogPosting' | 'NewsArticle' | 'WebPage';
+    schemaType?: 'Article' | 'BlogPosting' | 'NewsArticle' | 'WebPage' | 'Product' | 'Event';
+    /** Product: a number field holding the price, with `currency` (e.g. 'GBP'). */
+    price?: string;
+    currency?: string;
+    /** Product: a yes/no field (in stock) or a select whose options are schema.org names such as 'InStock', 'PreOrder'. */
+    availability?: string;
+    sku?: string;
+    /** Product: a text field, or a relation to a collection with a title field. */
+    brand?: string;
+    /** Event: date fields (startDate is required for events). */
+    startDate?: string;
+    endDate?: string;
+    /** Event: a text field, or a relation to a collection with a title field. */
+    location?: string;
+    /** Questions and answers from a list field (sub-fields `question` and `answer` unless named), as FAQPage data. */
+    faq?: string | { field: string; question?: string; answer?: string };
   };
 }
 
