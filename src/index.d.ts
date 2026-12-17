@@ -502,6 +502,12 @@ export interface CMS {
   imagesEnabled(): Promise<boolean>;
   /** Waits for webhook deliveries in flight (useful before a serverless function returns). */
   settleWebhooks(): Promise<void>;
+  /**
+   * Sends what is due: `published` events for scheduled publications that have gone live, and webhook retries.
+   * Servers do this every 30 seconds by themselves; serverless hosts call it from a scheduled job.
+   * Resolves to how many scheduled publications were announced.
+   */
+  sendDue(): Promise<number>;
   /** The configured languages, or null. */
   languages: { default: string; all: string[]; others: string[] } | null;
   /** Where phone, tablet and desktop begin, in pixels (the breakpoints option). */

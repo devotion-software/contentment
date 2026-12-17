@@ -136,7 +136,6 @@ export function createCMS({
   const sso = ssoConfig && createSsoClient(ssoConfig);
   const languages = defineLanguages(languageOption);
   const richOpts = { embeds: !!richText?.embeds };
-  const hooks = createHooks({ webhooks: defineWebhooks(webhookConfig), onPublish });
   // Optional: the host site signs people in and we only ask who they are.
   if (auth) {
     if (typeof auth.getUser !== 'function') throw new TypeError('auth.getUser must be a function');
@@ -147,6 +146,7 @@ export function createCMS({
   const signIn = auth ? new Set() : defineSignIn(signInOption, { mail, origin });
   const storage = createStorage(storageConfig);
   const records = createRecords(storage, cache);
+  const hooks = createHooks({ webhooks: defineWebhooks(webhookConfig), onPublish, store: records });
   const imagesReady = createImages(imageOption);
   const limits = sharedLimiter(records, s.rateLimiter());
   // How stale visitors' content may be. Editors always read the latest.
@@ -338,6 +338,7 @@ export function createCMS({
   let warnedIp = false;
   async function handle(req, { ip, context } = {}) {
     const url = new URL(req.url);
+    hooks.nudge();
     ip = s.clientAddress(req.headers, ip, trustProxy);
     if (ip === 'unknown' && !warnedIp && req.method === 'POST' && /\/(api\/(login|password|sso)|oauth\/)/.test(url.pathname)) {
       warnedIp = true;
@@ -390,7 +391,13 @@ export function createCMS({
     await storage.list('users/');
   };
   // Releases database connections, for scripts and graceful shutdown.
+  // Scheduled publications and kept webhook retries are checked every 30 seconds while the process runs (the timer
+  // does not keep it alive), on requests, and whenever the host calls sendDue() (for serverless hosts, from a cron job).
+  const ticker = hooks.active ? setInterval(() => hooks.nudge(), 30_000) : null;
+  ticker?.unref?.();
   const close = async () => {
+    if (ticker) clearInterval(ticker);
+    hooks.stop();
     await hooks.settle();
     await storage.close?.();
   };
@@ -425,6 +432,8 @@ export function createCMS({
     /** Where phone, tablet and desktop begin, in pixels (the breakpoints option). */
     breakpoints: ctx.breakpoints,
     settleWebhooks: () => hooks.settle(),
+    /** Sends what is due now: events for scheduled publications that have gone live, and webhook retries. Resolves to how many publications were announced. */
+    sendDue: () => hooks.sendDue(),
     previewOk: ctx.previewOk,
     imagesEnabled: async () => !!(await imagesReady),
     setPassword: ctx.setPassword,

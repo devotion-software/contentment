@@ -60,5 +60,6 @@ export async function setup(t, options = {}, who = 'publisher') {
     const me = await (await cms.handle(new Request(`${ORIGIN}/cms/api/me`, { headers: h }))).json();
     return (method, path, body) => api(method, path, body, { ...h, 'x-csrf-token': me.csrf });
   };
-  return { cms, api, page, as };
+  // storage: for a second CMS on the same store (another server of the same site).
+  return { cms, api, page, as, storage };
 }

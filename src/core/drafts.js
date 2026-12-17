@@ -79,14 +79,13 @@ export function describeFor(row, user) {
   const me = ownerOf(user);
   const mine = drafts[me];
   const live = liveOf(row);
-  const scheduled = row.releases
-    .filter((v) => v.publishAt > Date.now())
-    .sort((a, b) => a.publishAt - b.publishAt)
-    .map((v) => ({ id: v.id, at: v.publishAt }));
+  const coming = row.releases.filter((v) => v.publishAt > Date.now()).sort((a, b) => a.publishAt - b.publishAt);
+  const scheduled = coming.map((v) => ({ id: v.id, at: v.publishAt }));
   const others = Object.entries(drafts).filter(([owner]) => owner !== me);
   return {
     ...(row.id ? { id: row.id, slug: row.slug, createdAt: row.createdAt } : { key: row.key, type: row.type }),
-    value: mine ? mine.value : (live?.value ?? null),
+    // Nothing live yet and no draft of your own: what is scheduled to go live first.
+    value: mine ? mine.value : (live?.value ?? coming[0]?.value ?? null),
     // With a draft of your own, what visitors see now (null before the first publish), to compare the two.
     ...(mine && { live: live?.value ?? null }),
     rev: mine ? mine.rev : row.rev,
@@ -106,9 +105,10 @@ export function describeFor(row, user) {
   };
 }
 
-/** Whether `user` can see anything of the row: what is live, their own draft or one shared with them. */
+/** Whether `user` can see anything of the row: what is live or scheduled, their own draft or one shared with them. */
 export function visibleTo(row, user) {
-  if (liveOf(row)) return true;
+  // Live or scheduled: visitors see it now or will, so everyone who edits can see it too (and cancel the schedule).
+  if (row.releases?.length) return true;
   return Object.entries(draftsOf(row)).some(([owner, d]) => canSee(d, owner, user));
 }
 

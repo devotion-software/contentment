@@ -71,7 +71,9 @@ export default async function Page() {
 
 * The file storage needs a writable disk. On Vercel and similar, use S3/R2 or a database.
 * If you see trouble with bundling, add `serverExternalPackages: ['contentment']` to `next.config`.
-* `onPublish` runs where the publish happened. Scheduled publications go live by the clock and send **no** event.
+* `onPublish` runs where the publish happened. For a scheduled publication it runs on whichever server sends the event
+  when it goes live. On Vercel and similar, add a cron job (every minute, say) to a route that calls `await cms.sendDue()`,
+  so that event and any webhook retries are sent even when nobody visits.
 
 ## SvelteKit  (run, SvelteKit 3)
 

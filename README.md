@@ -559,8 +559,14 @@ createCMS({
 
 Each event is a JSON `POST` `{ event, kind: 'page'|'item', key | collection, id, slug, url, by, at }`. Check it with the headers
 `x-contentment-timestamp` and `x-contentment-signature: sha256=` + HMAC-SHA256(secret, `${timestamp}.${body}`) (reject old timestamps).
-The first attempt is waited for (up to 5 seconds); a failure is retried twice in the background. Addresses must be https (http only for
-localhost). **Scheduled** publications go live by the clock and send no event; if you need one, publish at once or poll the site.
+The first attempt is waited for (up to 5 seconds). A failed delivery is kept in storage and tried again after 1 second, 10 seconds,
+1 minute, 10 minutes and 1 hour, by whichever server checks first, so a restart or deploy does not lose it. Addresses must be https
+(http only for localhost).
+
+**Scheduled** publications send `published` (with `scheduled: true`) once they go live, unless they were cancelled first. Each server
+checks every 30 seconds and when it answers a request, and only one sends each event, so an event can arrive up to about 30 seconds
+late. Serverless hosts, which only run while answering, should also call `await cms.sendDue()` from a scheduled job (every minute,
+say) so that events are sent on quiet sites. Events are only noted for schedules made while webhooks or `onPublish` are set.
 
 ## Frameworks
 
@@ -915,7 +921,7 @@ penetration test. Have one done before storing anything sensitive or exposing th
 - SEO: one sitemap of up to 50,000 addresses; item SEO comes from fields; collection items are not translated; redirects are exact paths;
   structured data covers site, organisation and articles only.
 - The activity log is not tamper-proof (anyone who can write to storage can change it) and is pruned by age.
-- Webhooks: no event for scheduled publications; retries are not kept if the process stops.
+- Webhooks: events for scheduled publications can be up to about 30 seconds late (on serverless hosts, until `cms.sendDue()` is next called).
 - The hosted MCP endpoint answers with plain JSON (no streaming), so very long-running tools are not supported; it needs built-in logins.
 - Direct uploads: the signed address cannot limit size, so an editor could briefly leave an oversized object in the bucket (removed
   when finishing, or after an hour if abandoned).

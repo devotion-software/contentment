@@ -176,6 +176,7 @@ export function setupDocuments(ctx) {
 
     on('POST', '/publish', 'publisher', async ({ req, user }, doc) => {
       const { rev, at, from } = await readJson(req);
+      let release;
       let published;
       const row = await change(doc, async (old) => {
         mustExist(old);
@@ -195,8 +196,9 @@ export function setupDocuments(ctx) {
         row.firstPublished ??= at ?? now;
         if (at === undefined && !doc.personal) delete row.review; // approved by publishing
         row.seq = (row.seq ?? 0) + 1;
+        release = versionId(at ?? now);
         row.releases.push({
-          id: versionId(at ?? now),
+          id: release,
           seq: row.seq,
           value,
           publishAt: at ?? now,
@@ -212,6 +214,10 @@ export function setupDocuments(ctx) {
       await prune(doc);
       await doc.changed?.();
       if (at === undefined) await hooks.emit({ event: 'published', ...doc.identify(row), by: user.email });
+      else {
+        const { kind, key, collection, id } = doc.identify(row);
+        await hooks.schedule({ at, release, target: { kind, key, collection, id }, by: user.email });
+      }
       return json(out(doc, row, user));
     });
 
@@ -386,7 +392,7 @@ export function setupDocuments(ctx) {
     for (const old of past.slice(MAX_VERSIONS - 1)) await records.remove(old);
   }
 
-  documentRoutes('/entries/([^/]+)', 1, PAGE_SCOPE, (key) => ({
+  const pageDoc = (key) => ({
     path: entryPath(s.checkKey(key)),
     history: historyPrefix(key),
     discardRemoves: true,
@@ -394,8 +400,25 @@ export function setupDocuments(ctx) {
     identify: () => ({ kind: 'page', key }),
     // Old versions are cleaned again on the way back, as the rules may have changed (or the file was imported).
     restore: (value, row) => s.cleanValue(row.type, value, richOpts),
-  }));
+  });
+  documentRoutes('/entries/([^/]+)', 1, PAGE_SCOPE, pageDoc);
   documentRoutes(`${ITEMS}/([\\w-]+)`, 2, COLLECTION_SCOPE, (name, id) => ctx.itemDoc(name, id));
+
+  // A scheduled publication whose time has come is announced only if it is still there: cancelling it, unpublishing
+  // or deleting the item removes it from the document (once replaced by a later one it is in the history).
+  hooks.setScheduledEvent(async ({ release, target }) => {
+    let doc;
+    try {
+      doc = target.kind === 'page' ? pageDoc(target.key) : ctx.itemDoc(target.collection, target.id);
+    } catch {
+      return null; // the collection or key is no longer accepted
+    }
+    const row = await records.read(doc.path);
+    if (!row || row.deleted) return null;
+    const live = row.releases.some((v) => v.id === release && v.publishAt <= Date.now());
+    if (!live && !(await records.read(`${doc.history}${release}.json`))) return null;
+    return doc.identify(row);
+  });
 
   /** Every content entry with everyone's drafts and its status, for tools and scripts. */
   const entries = async () =>
