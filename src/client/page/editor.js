@@ -16,8 +16,6 @@ import {
   painted,
   putContent,
   read,
-  sectionNodes,
-  sectionsStyle,
   setChosenSize,
   shownSize,
   sizeQueries,
@@ -35,6 +33,7 @@ import { history, preview, signOutButton } from '../shared/history.js';
 import { editLink, editSections, pickImage } from '../shared/pickers.js';
 import { richTools } from '../shared/rich.js';
 import { editSeo, seoKey } from '../shared/seo.js';
+import { itemEditing } from './items.js';
 import { button, confirmBox, dock, el, field, modal, root, toast } from '../shared/ui.js';
 
 export async function startEditor(me) {
@@ -63,9 +62,9 @@ export async function startEditor(me) {
       .contentment-editing [data-cms] { outline: 2px dashed #2456d6 !important; outline-offset: 2px; cursor: pointer; }
       .contentment-editing [data-cms][contenteditable] { outline-style: solid !important; cursor: text; }
       .contentment-editing [data-cms-id][data-cms-of], .contentment-editing [data-cms-id][data-cms-item]:not([data-cms-item="site-pages"]) { outline: 2px dashed #0f766e !important; outline-offset: 3px; }
-      .contentment-editing [data-cms-item="site-pages"] [data-field="title"], .contentment-editing [data-cms-item="site-pages"] [data-field="body"] { outline: 2px dashed #2456d6 !important; outline-offset: 2px; cursor: pointer; }
-      .contentment-editing [data-cms-item="site-pages"] [data-field][contenteditable] { outline-style: solid !important; cursor: text; }
-      [data-cms][data-contentment-unsaved] { outline: 2px solid #c62828 !important; outline-offset: 2px; }
+      .contentment-editing [data-contentment-field] { outline: 2px dashed #2456d6 !important; outline-offset: 2px; cursor: pointer; }
+      .contentment-editing [data-contentment-field][contenteditable] { outline-style: solid !important; cursor: text; }
+      [data-cms][data-contentment-unsaved], [data-contentment-field][data-contentment-unsaved] { outline: 2px solid #c62828 !important; outline-offset: 2px; }
       .contentment-editing [data-cms][data-cms-sized] { outline-color: #9333ea !important; }`,
     }),
   );
@@ -130,7 +129,7 @@ export async function startEditor(me) {
 
   // Leaving the page with unsaved or still-saving text asks first.
   const pendingEdits = () => {
-    if (unsaved.size || saving) return true;
+    if (unsaved.size || saving || items.pending()) return true;
     if (!current?.isContentEditable) return false;
     const stored = entries.get(fieldKey(current.dataset.cms));
     // Text never saved before is compared with what the page showed when editing started.
@@ -178,106 +177,29 @@ export async function startEditor(me) {
   };
   await loadSeo();
 
-  // A page made on the dashboard's Pages screen (the site-pages collection): its title and sections are edited here
-  // too, as the person's own draft of that page, and published with the rest of the page.
-  const pageNode = document.querySelector('[data-cms-item="site-pages"][data-cms-id]');
-  const baseApi = pageNode && /^[\w-]+$/.test(pageNode.dataset.cmsId) ? `/collections/site-pages/items/${pageNode.dataset.cmsId}` : null;
-  // On a page in another language, edits go to that language's translation of the page.
-  const itemApi = baseApi && here.lang ? `${baseApi}/translations/${here.lang}` : baseApi;
-  let baseValue = {}; // in another language: the page as it reads in the default one, to start translating from
-  let pageItem = null; // as the API describes it for this person: their draft, or what is live
-  const ITEM_FIELDS = '[data-cms-item="site-pages"] [data-field="title"], [data-cms-item="site-pages"] [data-field="body"]';
-  const itemFields = () => (pageItem ? [...pageNode.querySelectorAll('[data-field="title"], [data-field="body"]')] : []);
-  const showItem = () => {
-    if (!pageItem?.mine) return; // the page already shows what is live
-    for (const n of itemFields()) {
-      // A translation shows the default language where it has nothing of its own, as visitors see it.
-      const own = pageItem.value?.[n.dataset.field];
-      const empty = own === undefined || own === null || own === '' || (Array.isArray(own) && !own.length);
-      const v = empty ? baseValue[n.dataset.field] : own;
-      if (n.dataset.field === 'body') {
-        // Sections were sanitised by the server when saved.
-        if (Array.isArray(v)) {
-          sectionsStyle();
-          n.replaceChildren(...sectionNodes(v));
-        }
-      } else n.textContent = v ?? '';
-    }
-  };
-  const loadItem = async () => {
-    if (!itemApi) return;
-    try {
-      pageItem = await api(itemApi);
-      if (itemApi !== baseApi) {
-        const base = await api(baseApi);
-        baseValue = base.value ?? base.shared?.[0]?.value ?? {};
-      }
-    } catch {
-      pageItem = null; // not theirs to edit (limited access): the page stays as it is
-    }
-    showItem();
-  };
-  await loadItem();
-  /** The page's own change, as one line in the publish and review lists. */
-  const itemChange = () => ({
-    item: true,
-    key: 'site-page',
-    type: 'page',
-    value: pageItem.value ?? {},
-    live: pageItem.live ?? null,
-    status: pageItem.status,
-    rev: pageItem.rev,
-    scheduled: pageItem.scheduled,
-  });
-  function saveItem(field, value) {
-    saving++;
-    const done = queue
-      .then(async () => {
-        if (JSON.stringify(pageItem.value?.[field]) === JSON.stringify(value)) return true;
-        say('Saving…');
-        try {
-          pageItem = await api(itemApi, { method: 'PUT', body: { value: { ...pageItem.value, [field]: value }, rev: pageItem.rev } });
-          showItem();
-          say('Draft saved');
-          return true;
-        } catch (e) {
-          failed = true;
-          say(e.status === 409 ? 'Someone changed this page meanwhile: reload to see it.' : e.message, true);
-          return false;
-        }
-      })
-      .finally(() => {
-        saving--;
-        syncPublish();
-      });
-    queue = done.then(() => {});
-    return done;
-  }
+  // Collection items on the page (lists, cards, item pages and pages made on the Pages screen): their fields are edited
+  // here too, as the person's own draft of each item, and published with the rest of the page.
+  const items = await itemEditing({ say, changed: () => syncPublish(), embeds: !!me.embeds });
+  await items.scan();
+  let rescan = 0;
+  // Lists drawn after load (by the page or by the site's own code) are picked up as they appear.
+  new MutationObserver(() => {
+    rescan ||= setTimeout(() => {
+      rescan = 0;
+      guard(async () => {
+        await items.scan();
+        if (editing) focusable(true);
+      })();
+    }, 50);
+  }).observe(document.body, { childList: true, subtree: true });
+  /** Starts editing an item's field (any data-cms field being edited is let go first). */
   async function activateItemField(n) {
+    if (current) await finish(current);
     current = null;
     syncField();
-    if (n.dataset.field === 'body') {
-      // A translation not yet made starts from the default language's sections.
-      const value = await editSections(pageItem.value?.body ?? baseValue.body ?? [], { embeds: !!me.embeds });
-      if (value) await saveItem('body', value);
-      return;
-    }
-    if (n.isContentEditable) return;
-    itemBefore.set(n, n.textContent);
-    n.setAttribute('contenteditable', 'plaintext-only');
-    n.focus();
+    rich.hidden = items.field(n).def.type !== 'rich';
+    await items.activate(n);
     syncPublish();
-  }
-  const itemBefore = new WeakMap();
-  async function finishItemField(n) {
-    if (!n.isContentEditable) return;
-    n.removeAttribute('contenteditable');
-    const text = n.textContent.replace(/\s+/g, ' ').trim();
-    if (!text) {
-      n.textContent = itemBefore.get(n) ?? '';
-      return say('A page needs a title', true);
-    }
-    await saveItem('title', text);
   }
   // Every stored key of this page's fields (each size's version) and its SEO settings.
   const pageKeys = () => [
@@ -318,7 +240,7 @@ export async function startEditor(me) {
   /** Finishes the edit under way and waits for every save, so what is listed is what was typed. */
   async function settle() {
     if (current) await finish(current);
-    for (const n of itemFields()) if (n.isContentEditable) await finishItemField(n);
+    await items.settle();
     await queue;
     if (failed) {
       failed = false;
@@ -330,32 +252,51 @@ export async function startEditor(me) {
     const list = pageKeys()
       .map((k) => entries.get(k))
       .filter((e) => e?.mine); // your own drafts; drafts shared with you are handled from the field
-    if (pageItem?.mine) list.unshift(itemChange());
+    list.unshift(...items.ownChanges());
     return list;
   };
 
   const KINDS = { text: 'Text', rich: 'Formatted text', image: 'Picture', link: 'Link', seo: 'Search and sharing', sections: 'Sections' };
   const changes = (n) => (n === 1 ? '1 change' : `${n} changes`);
   const labelOf = (e) =>
-    e.item ? 'This page’s title and content' : e.type === 'seo' ? 'Search and sharing' : e.key.replace(/(@[\w-]+)+$/, '');
+    e.item
+      ? e.doc.name === 'site-pages'
+        ? 'This page’s title and content'
+        : `${e.doc.coll.label}: ${items.titleOf(e)}`
+      : e.type === 'seo'
+        ? 'Search and sharing'
+        : e.key.replace(/(@[\w-]+)+$/, '');
   const aboutOf = (e) => {
     const lang = e.key?.match(/@([a-z]{2,3})(@(phone|tablet))?$/)?.[1];
     const size = e.key?.match(/@(phone|tablet)$/)?.[1];
     return [
       e.item ? null : (KINDS[e.type] ?? e.type),
-      lang && `language: ${lang}`,
+      (lang || (e.item && here.lang)) && `language: ${lang || here.lang}`,
       size && `${size} version`,
       e.status === 'unpublished' ? 'new' : null,
     ]
       .filter(Boolean)
       .join(' · ');
   };
+  /** A field's value in a few words of text (never as HTML). */
+  const fieldText = (f, v) => {
+    if (v === undefined || v === null || v === '') return '(empty)';
+    if (['text', 'rich', 'sections', 'image', 'link'].includes(f.type)) return preview(f.type, v) || '(empty)';
+    if (f.type === 'boolean') return v ? 'yes' : 'no';
+    if (Array.isArray(v)) return `${v.length} ${v.length === 1 ? 'entry' : 'entries'}`;
+    return String(typeof v === 'object' ? JSON.stringify(v) : v).slice(0, 120);
+  };
   /** One side of a change, as visitors would see it (always as text or a picture, never as HTML). */
   const sideOf = (e, v) => {
     if (v === null || v === undefined) return el('em', { className: 'muted', textContent: 'Not published yet' });
     if (e.item) {
-      const body = Array.isArray(v.body) ? preview('sections', v.body) : '';
-      return el('span', {}, el('strong', { textContent: v.title || '(no title)' }), body ? el('br') : null, body ? body : null);
+      // The fields that differ between what is live and the change, each shown briefly as text.
+      const other = v === e.value ? e.live : e.value;
+      const lines = e.doc.coll.fields
+        .filter((f) => f.name !== e.doc.coll.titleField && JSON.stringify(v[f.name] ?? null) !== JSON.stringify(other?.[f.name] ?? null))
+        .map((f) => el('small', { textContent: `${f.label}: ${fieldText(f, v[f.name])}` }));
+      const title = v[e.doc.coll.titleField];
+      return el('span', {}, el('strong', { textContent: title || '(no title)' }), ...lines.flatMap((l) => [el('br'), l]));
     }
     if (e.type === 'image')
       return v.src
@@ -482,9 +423,7 @@ export async function startEditor(me) {
 
   async function undoChange(e) {
     if (e.item) {
-      const r = await api(`${itemApi}/discard`, { method: 'POST', body: { rev: e.rev }, busy: 'Undoing…' });
-      if (r?.removed) return location.reload();
-      await loadItem();
+      await items.act(e, 'discard', { rev: e.rev }, 'Undoing…');
       // The page shows your draft: back to what is live.
       location.reload();
       return;
@@ -498,12 +437,12 @@ export async function startEditor(me) {
 
   async function sendForReview(todo, note) {
     for (const e of todo)
-      if (e.item) await api(`${itemApi}/review`, { method: 'POST', body: { rev: e.rev, note }, busy: 'Sending…' });
+      if (e.item) await items.act(e, 'review', { rev: e.rev, note }, 'Sending…');
       else
         refresh(
           await api(`/entries/${encodeURIComponent(e.key)}/review`, { method: 'POST', body: { rev: e.rev, note }, busy: 'Sending…' }),
         );
-    await loadItem();
+    await items.reload();
     syncPublish();
     say('');
     toast(`Sent ${changes(todo.length)} for review`);
@@ -511,7 +450,7 @@ export async function startEditor(me) {
 
   async function publishChanges(todo, at) {
     for (const e of todo)
-      if (e.item) await api(`${itemApi}/publish`, { method: 'POST', body: { rev: e.rev, at }, busy: at ? 'Scheduling…' : 'Publishing…' });
+      if (e.item) await items.act(e, 'publish', { rev: e.rev, at }, at ? 'Scheduling…' : 'Publishing…');
       else
         refresh(
           await api(`/entries/${encodeURIComponent(e.key)}/publish`, {
@@ -520,7 +459,7 @@ export async function startEditor(me) {
             busy: at ? 'Scheduling…' : 'Publishing…',
           }),
         );
-    await loadItem();
+    await items.reload();
     syncPublish();
     say('');
     // Done: back to viewing the page as visitors will.
@@ -528,7 +467,12 @@ export async function startEditor(me) {
     toast(at ? `Scheduled ${changes(todo.length)} for ${new Date(at).toLocaleString()}` : `Published ${changes(todo.length)}`);
   }
 
-  const rich = richTools(() => (current?.isContentEditable ? current : null), { embeds: !!me.embeds, say });
+  // The formatting bar works on the field being edited: page content, or an item's rich text field.
+  const editedRich = () =>
+    current?.isContentEditable
+      ? current
+      : (items.fieldNodes().find((n) => n.isContentEditable && items.field(n).def.type === 'rich') ?? null);
+  const rich = richTools(editedRich, { embeds: !!me.embeds, say });
   rich.hidden = true;
 
   async function activate(n) {
@@ -560,8 +504,8 @@ export async function startEditor(me) {
     'click',
     (e) => {
       if (!editing) return;
-      const f = pageItem && e.target.closest?.(ITEM_FIELDS);
-      if (f) {
+      const f = e.target.closest?.('[data-contentment-field]');
+      if (f && items.field(f)) {
         if (f.isContentEditable) return;
         e.preventDefault();
         e.stopPropagation();
@@ -591,16 +535,16 @@ export async function startEditor(me) {
     'keydown',
     (e) => {
       if (!editing) return;
-      const f = pageItem && e.target.closest?.(ITEM_FIELDS);
-      if (f) {
+      const f = e.target.closest?.('[data-contentment-field]');
+      if (f && items.field(f)) {
         if (!f.isContentEditable && (e.key === 'Enter' || e.key === ' ')) {
           e.preventDefault();
           guard(() => activateItemField(f))();
         } else if (f.isContentEditable && e.key === 'Escape') {
           e.preventDefault();
-          f.textContent = itemBefore.get(f) ?? f.textContent;
+          items.revert(f);
           f.blur();
-        } else if (f.isContentEditable && e.key === 'Enter') {
+        } else if (f.isContentEditable && e.key === 'Enter' && items.field(f).def.type === 'text') {
           e.preventDefault();
           f.blur();
         }
@@ -627,7 +571,7 @@ export async function startEditor(me) {
     true,
   );
   const focusable = (on) => {
-    for (const n of [...nodes(), ...itemFields()]) {
+    for (const n of [...nodes(), ...items.fieldNodes()]) {
       if (on && !n.hasAttribute('tabindex')) {
         n.tabIndex = 0;
         n.dataset.contentmentTab = '';
@@ -639,8 +583,13 @@ export async function startEditor(me) {
     }
   };
   addEventListener('focusout', (e) => {
-    const f = e.target.closest?.('[data-cms-item="site-pages"] [data-field][contenteditable]');
-    if (f) guard(() => finishItemField(f))();
+    const f = e.target.closest?.('[data-contentment-field][contenteditable]');
+    // Focus moving into the formatting bar or a dialog is still the same edit.
+    if (f && !f.contains(e.relatedTarget) && e.relatedTarget?.id !== 'contentment-root')
+      guard(async () => {
+        await items.finish(f);
+        if (!current?.isContentEditable) rich.hidden = true;
+      })();
     const n = e.target.closest?.('[data-cms][contenteditable]');
     // Focus moving into the toolbar or a dialog is still the same edit.
     if (n && !n.contains(e.relatedTarget) && e.relatedTarget?.id !== 'contentment-root') guard(() => finish(n))();
@@ -893,7 +842,7 @@ export async function startEditor(me) {
     if (on === editing) return;
     if (!on) {
       if (current) await finish(current);
-      for (const n of itemFields()) if (n.isContentEditable) await finishItemField(n);
+      await items.finishAll();
       current = null;
     }
     editing = on;
@@ -930,7 +879,7 @@ export async function startEditor(me) {
     asked.clear();
     await loadEntries();
     await loadSeo();
-    await loadItem();
+    await items.reload();
     [...entries.values()].forEach(refresh);
   };
   const canPublish = user.role !== 'editor';
@@ -942,12 +891,13 @@ export async function startEditor(me) {
   state.setAttribute('aria-haspopup', 'dialog');
   state.onclick = guard(openChanges);
   syncPublish = () => {
-    const pending = current?.isContentEditable || itemFields().some((n) => n.isContentEditable) || saving > 0 || unsaved.size > 0;
+    const pending = current?.isContentEditable || items.pending() || saving > 0 || unsaved.size > 0;
+    const notSaved = unsaved.size + items.unsavedCount();
     const docs = [
       ...pageKeys()
         .map((k) => entries.get(k))
         .filter(Boolean),
-      ...(pageItem ? [pageItem] : []),
+      ...items.described(),
     ];
     const waiting = docs.filter((e) => e.mine);
     const sharedHere = docs.filter((e) => e.shared?.length).length;
@@ -957,14 +907,14 @@ export async function startEditor(me) {
     const times = docs.flatMap((e) => e.scheduled ?? []).map((v) => v.at);
     const reviews = docs.filter((e) => e.review?.state === 'requested').length;
     const parts = [
-      unsaved.size ? `${unsaved.size} not saved` : null,
+      notSaved ? `${notSaved} not saved` : null,
       waiting.length ? `${waiting.length === 1 ? '1 unpublished change' : `${waiting.length} unpublished changes`}` : null,
       times.length ? `scheduled ${new Date(Math.min(...times)).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}` : null,
       reviews ? `${reviews} awaiting review` : null,
       sharedHere ? `${sharedHere} shared with you` : null,
     ].filter(Boolean);
     state.textContent = parts.length ? parts.join(' · ') : 'All published';
-    state.className = `state ${unsaved.size ? 'bad' : waiting.length || times.length ? 'draft' : 'live'}`;
+    state.className = `state ${notSaved ? 'bad' : waiting.length || times.length ? 'draft' : 'live'}`;
     state.title = waiting.length
       ? 'Your drafts are saved, and only you see them until you share or publish them. Click to see them.'
       : sharedHere
@@ -1226,7 +1176,7 @@ export async function startEditor(me) {
     frame = 0;
     const nodes = editing
       ? [...document.querySelectorAll('[data-cms-id][data-cms-of], [data-cms-id][data-cms-item]')].filter(
-          (n) => /^[\w-]+$/.test(n.dataset.cmsId) && !(n === pageNode && pageItem), // edited right here instead
+          (n) => /^[\w-]+$/.test(n.dataset.cmsId) && !items.edits(n), // pages made on the Pages screen: edited right here
         )
       : [];
     if (nodes.length !== placed.length || nodes.some((n, i) => placed[i].node !== n)) {
@@ -1276,7 +1226,7 @@ export async function startEditor(me) {
     addEventListener('message', async (e) => {
       if (e.source !== window.parent || e.origin !== location.origin || e.data?.contentment !== 'finish') return;
       if (current?.isContentEditable) await finish(current);
-      for (const n of itemFields()) if (n.isContentEditable) await finishItemField(n);
+      await items.finishAll();
       await queue.catch(() => {});
       e.source.postMessage({ contentment: 'finished', pending: pendingEdits(), editing }, location.origin);
     });

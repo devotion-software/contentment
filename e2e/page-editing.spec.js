@@ -104,6 +104,59 @@ test.describe('as a publisher', () => {
     await expect(site.locator('h1')).not.toHaveText(heading);
     await guest.close();
   });
+
+  test('a collection item is edited where it is shown, as a draft, and published from the page', async ({ page, browser }) => {
+    const stamp = Date.now();
+    const slug = `crusty-${stamp}`;
+    const title = `Crusty loaves ${stamp}`;
+    await page.goto('/');
+    await page.evaluate(
+      async ({ slug }) => {
+        const { csrf } = await (await fetch('/cms/api/me')).json();
+        const send = (url, body) =>
+          fetch(url, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'x-csrf-token': csrf },
+            body: JSON.stringify(body),
+          }).then((r) => r.json());
+        const made = await send('/cms/api/collections/posts/items', {
+          slug,
+          value: { title: 'Plain loaves', date: '2026-01-02', body: '<p>Baked at dawn.</p>' },
+        });
+        await send(`/cms/api/collections/posts/items/${made.id}/publish`, { rev: made.rev });
+      },
+      { slug },
+    );
+
+    await page.goto(`/post?slug=${slug}`);
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    const h1 = page.locator('article h1[data-field="title"]');
+    await expect(h1).toHaveText('Plain loaves');
+    await h1.click();
+    await page.keyboard.press('ControlOrMeta+A');
+    await page.keyboard.type(title);
+    await h1.blur();
+    await expect(page.getByText('Draft saved')).toBeVisible();
+    await expect(page.getByRole('button', { name: '1 unpublished change' })).toBeVisible();
+
+    // Visitors still see what is live.
+    const guest = await browser.newContext({ ...visitor, javaScriptEnabled: false });
+    const site = await guest.newPage();
+    await site.goto(`/post?slug=${slug}`);
+    await expect(site.locator('h1')).toHaveText('Plain loaves');
+
+    // The draft shows on the page after a reload, and in the publish list as the item's change.
+    await page.reload();
+    await expect(h1).toHaveText(title);
+    await page.getByRole('button', { name: 'Publish…' }).click();
+    const dialog = changes(page);
+    await expect(dialog.getByText(`Blog posts: ${title}`)).toBeVisible();
+    await dialog.getByRole('button', { name: 'Publish 1 change' }).click();
+    await expect(page.getByRole('button', { name: 'All published' })).toBeVisible();
+    await site.goto(`/post?slug=${slug}`);
+    await expect(site.locator('h1')).toHaveText(title);
+    await guest.close();
+  });
 });
 
 test.describe('as an editor', () => {

@@ -48,7 +48,7 @@ app.use(toNode(cms));          // Express/Connect/node:http: mount BEFORE any bo
 | `data-field="title"` (+ `data-field-type="rich\|date"`) | fills from the item |
 | `data-cms-href="/blog/{slug}"` | link built from item values |
 | `<form data-cms-form="contact"></form>` | a form built on the dashboard's Forms screen (frameworks: `await cms.formHtml('contact')`) |
-| `data-cms-of="posts" data-cms-id={item.id}` | on items your own code renders: "Edit in dashboard" button in editing mode |
+| `data-cms-of="posts" data-cms-id={item.id}` | on items your own code renders: their `data-field` elements become click-to-edit, plus an "Edit in dashboard" button |
 
 Rules that cause most mistakes:
 - Keys: letters, digits, `. _ : -`, max 128, **must not start with `seo`**. A key keeps the type it was first saved with. The same key on several pages shares one value.
@@ -133,9 +133,8 @@ responses unless asked, and never weaken the spam checks (`cms_hp`, `cms_t`) or 
 
 ## Known gaps (do not promise these to users)
 
-collection items are
-edited in the dashboard, not click-to-edit (pages made on the Pages screen are the exception: their `data-field="title"` and
-`data-field="body"` are edited on the page); frameworks that re-render the DOM (React/Vue)
+collection items are click-to-edit through their own `data-field` elements (as drafts of the item), but related
+fields (`author.name`) and `list` fields are edited in the dashboard only; frameworks that re-render the DOM (React/Vue)
 may overwrite filled content, so feed them from `cms.getContent()` / `/cms/api/content` as state.
 
 ## Verify before saying "done"

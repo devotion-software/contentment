@@ -254,9 +254,13 @@ The page for one item reads `?slug=` from the address (or `data-cms-slug`):
 
 A missing item gets the attribute `data-cms-missing`. See `example/`.
 
-Collection items are edited in the dashboard, not on the page. When an editor switches the bar to **Edit**, every item on the page
-gets an **Edit in dashboard** button that opens it there. Contentment marks the items it fills itself; when your own code
-or framework renders items, add `data-cms-of="<collection>"` and `data-cms-id="<item id>"` to each item's outer element:
+Collection items are edited on the page too. When an editor switches the bar to **Edit**, the item's own `data-field`
+elements (text, rich text, numbers, dates, choices, yes/no, pictures, links and sections) are outlined: text is typed in
+place, the rest opens a small dialog. Each change is the person's own draft of that item, and it is published, scheduled or
+sent for review from the bar's **Publish…** list with the rest of the page. On a page in another language the change goes to
+that language's translation. Fields of related items (`author.name`) and repeatable lists stay in the dashboard: every item
+also gets an **Edit in dashboard** button that opens it there. Contentment marks the items it fills itself; when your own
+code or framework renders items, add `data-cms-of="<collection>"` and `data-cms-id="<item id>"` to each item's outer element:
 
 ```html
 <a class="card" href="/adopt/{slug}" data-cms-of="animals" data-cms-id="{id}">...</a>
@@ -1031,7 +1035,7 @@ penetration test. Have one done before storing anything sensitive or exposing th
 **Not built:**
 - Forms: no file uploads, no fields that show or hide depending on other answers, no payments, no multi-page forms; responses
   cannot be edited, and new-response emails need the `mail` option.
-- No free-form page builder: a page's layout is its own HTML. Areas marked `sections` let editors add and reorder text, pictures, columns, buttons, quotes and dividers; collection items are edited in the dashboard.
+- No free-form page builder: a page's layout is its own HTML. Areas marked `sections` let editors add and reorder text, pictures, columns, buttons, quotes and dividers. On the page, items' related fields and repeatable lists are edited in the dashboard.
 - Pictures: cropping and resizing need `sharp` (a native module); focal points steer CSS cropping only, not the smaller copies.
 - Collections and fields are defined in code; there is no screen or MCP tool to change them.
 - Searching the dashboard reads every item of a collection on file and bucket storage; on a database it asks the database first.

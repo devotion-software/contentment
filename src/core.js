@@ -114,6 +114,7 @@ const STATIC = {
   '/client/page/content.js': [join(HERE, 'client/page/content.js'), 'text/javascript'],
   '/client/page/editor.js': [join(HERE, 'client/page/editor.js'), 'text/javascript'],
   '/client/page/forms.js': [join(HERE, 'client/page/forms.js'), 'text/javascript'],
+  '/client/page/items.js': [join(HERE, 'client/page/items.js'), 'text/javascript'],
   '/client/page/main.js': [join(HERE, 'client/page/main.js'), 'text/javascript'],
   '/client/shared/api.js': [join(HERE, 'client/shared/api.js'), 'text/javascript'],
   '/client/shared/env.js': [join(HERE, 'client/shared/env.js'), 'text/javascript'],

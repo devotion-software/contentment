@@ -1,0 +1,299 @@
+// Click-to-edit for collection items: the fields (data-field) of the items a page shows, in lists, cards or item
+// pages, are edited where they are, as the person's own draft of each item, and published or sent for review with
+// the rest of the page. Related items (author.name) and repeatable blocks stay in the dashboard.
+import { fill } from './collections.js';
+import { here, sectionNodes, sectionsStyle } from './content.js';
+import { api } from '../shared/api.js';
+import { editLink, editSections, pickImage } from '../shared/pickers.js';
+import { button, el, field, modal } from '../shared/ui.js';
+
+/** Field types edited on the page. */
+const EDITABLE = new Set(['text', 'rich', 'number', 'date', 'select', 'boolean', 'image', 'link', 'sections']);
+/** An item on the page: lists mark each copy with data-cms-of, item pages with data-cms-item; both carry data-cms-id. */
+export const ITEM_NODE = '[data-cms-id][data-cms-of], [data-cms-id][data-cms-item]';
+const ID = /^[\w-]{1,64}$/;
+const empty = (v) => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
+
+/**
+ * say(text, error): the bar's message. changed(): something to show in the bar changed. embeds: rich text may embed videos.
+ * Returns what the editor needs: the editable field elements, starting and finishing edits, and each item's change.
+ */
+export async function itemEditing({ say, changed, embeds }) {
+  // The collections this person may work in, with their fields (others are not edited here).
+  const collections = new Map((await api('/collections').catch(() => [])).map((c) => [c.name, c]));
+  const docs = new Map(); // "name/id" -> { name, id, coll, base, path, item, baseValue, ready }
+  const fieldOf = new WeakMap(); // field element -> { doc, def }
+  const before = new WeakMap(); // field element -> what it held when its edit began
+  const unsaved = new Set(); // field elements whose text did not save: kept as typed
+  let queue = Promise.resolve(); // saves run one at a time, so revisions stay in step
+  let saving = 0;
+  let failed = false;
+
+  const valueOf = (doc) => doc.item?.value ?? {};
+  /** What a field shows: in another language, the default language's value until the translation has its own. */
+  const shownValue = (doc, name) => {
+    const own = valueOf(doc)[name];
+    return empty(own) && doc.path !== doc.base ? doc.baseValue[name] : own;
+  };
+
+  async function load(doc) {
+    try {
+      doc.item = await api(doc.path);
+      if (doc.path !== doc.base) {
+        const base = await api(doc.base);
+        doc.baseValue = base.value ?? base.shared?.[0]?.value ?? {};
+      }
+      // Never published and no draft of their own (only someone else's, shared with them): edited in the dashboard.
+      if (doc.item.value === null && doc.path === doc.base) doc.item = null;
+    } catch {
+      doc.item = null; // not theirs to edit (limited access, or gone): the page stays as it is
+    }
+  }
+  function docFor(node) {
+    const name = node.dataset.cmsOf || node.dataset.cmsItem;
+    const id = node.dataset.cmsId;
+    const coll = collections.get(name);
+    if (!coll || !ID.test(id)) return null;
+    const key = `${name}/${id}`;
+    if (!docs.has(key)) {
+      const base = `/collections/${encodeURIComponent(name)}/items/${encodeURIComponent(id)}`;
+      // On a page in another language, edits go to that language's translation of the item.
+      const doc = { key, name, id, coll, base, path: here.lang ? `${base}/translations/${here.lang}` : base, item: null, baseValue: {} };
+      doc.ready = load(doc);
+      docs.set(key, doc);
+    }
+    return docs.get(key);
+  }
+  /** The item's own fields under an item element: not a related item's (author.name), a block's, or a nested item's. */
+  function fieldsUnder(node, doc) {
+    const out = [];
+    for (const n of node.querySelectorAll('[data-field]')) {
+      if (n.closest(ITEM_NODE) !== node || n.parentElement.closest('[data-field]')?.closest(ITEM_NODE) === node) continue;
+      if (n.closest('template')) continue;
+      const def = doc.coll.fields.find((f) => f.name === n.dataset.field);
+      // In another language only translated fields belong to the translation; the rest are edited in the default one.
+      if (!def || !EDITABLE.has(def.type) || (doc.path !== doc.base && def.translate === false)) continue;
+      out.push([n, def]);
+    }
+    return out;
+  }
+  const fieldNodes = () => [...document.querySelectorAll('[data-contentment-field]')].filter((n) => fieldOf.has(n));
+
+  /** Draws a field's value the way the page itself does (only rich text and sections as HTML, cleaned by the server). */
+  function paintField(n, def, value) {
+    if (unsaved.has(n)) return; // keep what they typed
+    if (def.type === 'sections') {
+      if (!Array.isArray(value)) return;
+      sectionsStyle();
+      n.replaceChildren(...sectionNodes(value));
+      return;
+    }
+    fill(n, { [def.name]: value }, new Set(def.type === 'rich' ? [def.name] : []));
+  }
+  /** Shows the person's own draft of an item wherever it appears (the page already shows what is live). */
+  function show(doc) {
+    if (!doc.item?.mine && doc.path === doc.base) return;
+    for (const n of fieldNodes()) {
+      const f = fieldOf.get(n);
+      if (f.doc === doc && !n.isContentEditable) paintField(n, f.def, shownValue(doc, f.def.name));
+    }
+  }
+
+  /** Finds the items on the page and marks the fields that can be edited. Runs again as the page changes. */
+  async function scan() {
+    const found = [];
+    for (const node of document.querySelectorAll(ITEM_NODE)) {
+      const doc = docFor(node);
+      if (doc) found.push([node, doc]);
+    }
+    await Promise.all(found.map(([, doc]) => doc.ready));
+    const fresh = new Set();
+    for (const [node, doc] of found) {
+      if (!doc.item) continue;
+      for (const [n, def] of fieldsUnder(node, doc)) {
+        if (fieldOf.has(n)) continue;
+        fieldOf.set(n, { doc, def });
+        n.setAttribute('data-contentment-field', def.type);
+        fresh.add(doc);
+      }
+    }
+    for (const doc of fresh) show(doc);
+    if (fresh.size) changed();
+  }
+
+  function save(doc, name, value) {
+    saving++;
+    const done = queue
+      .then(async () => {
+        if (JSON.stringify(valueOf(doc)[name]) === JSON.stringify(value)) return true;
+        say('Saving…');
+        try {
+          doc.item = await api(doc.path, { method: 'PUT', body: { value: { ...valueOf(doc), [name]: value }, rev: doc.item.rev } });
+          show(doc);
+          say('Draft saved');
+          return true;
+        } catch (e) {
+          failed = true;
+          say(
+            e.status === 409
+              ? 'Someone else changed this item meanwhile. Your text is kept on the page: copy it, then reload.'
+              : `${e.message}. Your text is kept on the page: click it to try again.`,
+            true,
+          );
+          return false;
+        }
+      })
+      .finally(() => {
+        saving--;
+        changed();
+      });
+    queue = done.then(() => {});
+    return done;
+  }
+
+  /** Asks for a number, date, choice or yes/no in a small dialog. Resolves to { value } or null. */
+  const ask = (def, current) =>
+    modal(def.label, (done) => {
+      let input;
+      if (def.type === 'select') {
+        input = el('select');
+        input.append(
+          el('option', { value: '', textContent: '(none)' }),
+          ...def.options.map((o) => el('option', { value: o, textContent: o })),
+        );
+        input.value = current ?? '';
+      } else if (def.type === 'boolean') input = el('input', { type: 'checkbox', checked: !!current });
+      else input = el('input', { type: def.type === 'number' ? 'number' : 'date', step: 'any', value: current ?? '' });
+      const read = () =>
+        def.type === 'boolean'
+          ? input.checked
+          : def.type === 'number'
+            ? input.value === ''
+              ? null
+              : Number(input.value)
+            : input.value || null;
+      return [
+        field(def.label, input),
+        el(
+          'div',
+          { className: 'row' },
+          button('Cancel', () => done(null)),
+          button('Save draft', () => done({ value: read() }), 'primary'),
+        ),
+      ];
+    });
+
+  /** Starts editing a field: text in place, everything else in a dialog. */
+  async function activate(n) {
+    const { doc, def } = fieldOf.get(n);
+    const current = shownValue(doc, def.name);
+    if (def.type === 'text' || def.type === 'rich') {
+      if (n.isContentEditable) return;
+      before.set(n, def.type === 'rich' ? n.innerHTML : n.textContent);
+      n.setAttribute('contenteditable', def.type === 'rich' ? 'true' : 'plaintext-only');
+      n.focus();
+      changed();
+      return;
+    }
+    let value;
+    if (def.type === 'image') value = await pickImage(current, { focus: true });
+    else if (def.type === 'link') value = await editLink(current);
+    else if (def.type === 'sections') value = await editSections(current ?? [], { embeds });
+    else value = (await ask(def, current))?.value;
+    if (value === undefined || (value === null && ['image', 'link', 'sections'].includes(def.type))) return;
+    if (def.required && empty(value)) return say(`${def.label} is required`, true);
+    await save(doc, def.name, value);
+  }
+  /** Ends a text edit and saves it. */
+  async function finish(n) {
+    if (!n.isContentEditable) return;
+    const { doc, def } = fieldOf.get(n);
+    n.removeAttribute('contenteditable');
+    const value = def.type === 'rich' ? n.innerHTML : n.textContent.replace(/\s+/g, ' ').trim();
+    const was = before.get(n);
+    if (!unsaved.has(n) && (def.type === 'rich' ? value === was : value === was?.replace(/\s+/g, ' ').trim())) return changed();
+    if (def.required && !value.replace(/<[^>]*>/g, '').trim()) {
+      if (def.type === 'rich') n.innerHTML = was ?? '';
+      else n.textContent = was ?? '';
+      return say(`${def.label} is required`, true);
+    }
+    unsaved.delete(n);
+    if (await save(doc, def.name, value)) n.removeAttribute('data-contentment-unsaved');
+    else {
+      unsaved.add(n);
+      n.setAttribute('data-contentment-unsaved', '');
+    }
+  }
+  /** Escape: back to what it held before. */
+  function revert(n) {
+    if (!before.has(n)) return;
+    if (fieldOf.get(n).def.type === 'rich') n.innerHTML = before.get(n);
+    else n.textContent = before.get(n);
+  }
+
+  /** Each item with a draft of the person's own, as one line in the publish and review lists. */
+  const ownChanges = () =>
+    [...docs.values()]
+      .filter((d) => d.item?.mine)
+      .map((doc) => ({
+        item: true,
+        doc,
+        key: doc.key,
+        value: doc.item.value ?? {},
+        live: doc.item.live ?? null,
+        status: doc.item.status,
+        rev: doc.item.rev,
+        scheduled: doc.item.scheduled,
+      }));
+  /** The items on the page as the API describes them (for the page status). */
+  const described = () => [...docs.values()].map((d) => d.item).filter(Boolean);
+  /** A change's title: the item's title field, as it is in the change or else live. */
+  const titleOf = (e) => {
+    const t = e.doc.coll.titleField;
+    return String(e.value?.[t] || e.live?.[t] || e.doc.item?.slug || 'item');
+  };
+
+  async function act(e, what, body, busy) {
+    return api(`${e.doc.path}/${what}`, { method: 'POST', body, busy });
+  }
+  /** Loads every item again (after publishing, undoing or sending for review). */
+  async function reload() {
+    await Promise.all([...docs.values()].map(async (d) => (await load(d), show(d))));
+    changed();
+  }
+  /** Waits for every save; throws if one failed. */
+  async function settle() {
+    for (const n of fieldNodes()) if (n.isContentEditable) await finish(n);
+    await queue;
+    if (failed) {
+      failed = false;
+      throw new Error('A change did not save. Reload and check before going on.');
+    }
+  }
+
+  return {
+    collections,
+    scan,
+    fieldNodes,
+    field: (n) => fieldOf.get(n) ?? null,
+    activate,
+    finish,
+    revert,
+    ownChanges,
+    described,
+    titleOf,
+    act,
+    reload,
+    settle,
+    finishAll: async () => {
+      for (const n of fieldNodes()) if (n.isContentEditable) await finish(n);
+    },
+    pending: () => saving > 0 || unsaved.size > 0 || fieldNodes().some((n) => n.isContentEditable),
+    unsavedCount: () => unsaved.size,
+    /** Whether an item element is edited right here (so it needs no "Edit in dashboard" button over it). */
+    edits: (node) => {
+      const doc = docs.get(`${node.dataset.cmsOf || node.dataset.cmsItem}/${node.dataset.cmsId}`);
+      return !!doc?.item && doc.name === 'site-pages';
+    },
+  };
+}
