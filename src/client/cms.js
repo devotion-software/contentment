@@ -1663,6 +1663,13 @@
       rich.hidden = true;
       const value = read(n);
       painted.delete(n);
+      // Left as it was (or put back with Escape): nothing to save. Without this, a field that was never saved would
+      // save the page's own text as a draft. A field whose last save failed is saved again.
+      if (!unsaved.has(n) && started.get(n) === JSON.stringify(value)) {
+        paint(n);
+        syncPublish();
+        return;
+      }
       if (await save(fieldKey(n.dataset.cms), typeOf(n), value)) {
         unsaved.delete(n);
         n.removeAttribute('data-contentment-unsaved');
@@ -1909,6 +1916,7 @@
       }
       if (n.isContentEditable) return;
       before.set(n, n.innerHTML);
+      started.set(n, JSON.stringify(read(n)));
       n.setAttribute('contenteditable', type === 'text' ? 'plaintext-only' : 'true');
       rich.hidden = type !== 'rich';
       n.focus();
@@ -1945,6 +1953,7 @@
     // Keyboard: Tab reaches each editable part, Enter or Space starts editing it. While editing, Escape puts the
     // text back as it was and Enter ends a one-line text (Shift+Enter is a new line in formatted text).
     const before = new WeakMap();
+    const started = new WeakMap(); // what a field held when its edit began
     addEventListener(
       'keydown',
       (e) => {

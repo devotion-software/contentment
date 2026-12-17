@@ -54,7 +54,10 @@ test.describe('as a publisher', () => {
     await page.keyboard.press('Tab');
     expect((await focused(page)).key).toBe('home.photo');
 
-    // Escape leaves the text as it was and saves nothing.
+    // Escape leaves the text as it was and saves nothing (not even the page's own text as a first draft).
+    const saves = [];
+    const onRequest = (r) => r.method() === 'PUT' && saves.push(r.url());
+    page.on('request', onRequest);
     await h1.focus();
     await page.keyboard.press('Enter');
     await expect(h1).toHaveAttribute('contenteditable', /true|plaintext-only/);
@@ -62,6 +65,13 @@ test.describe('as a publisher', () => {
     await page.keyboard.type('Thrown away');
     await page.keyboard.press('Escape');
     await expect(h1).toHaveText(original);
+    // Leaving a field without changing it saves nothing either.
+    await h1.click();
+    await page.locator('[data-cms="home.about"]').click();
+    await page.keyboard.press('Escape');
+    await page.waitForLoadState('networkidle');
+    page.off('request', onRequest);
+    expect(saves).toEqual([]);
     await expect(page.getByRole('button', { name: 'All published' })).toBeVisible();
 
     // Enter ends a one-line text and keeps the change as a draft.
