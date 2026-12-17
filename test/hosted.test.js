@@ -272,6 +272,62 @@ test('hosted MCP: a reused refresh token or code ends the whole connection', asy
   assert.equal((await bearer(got.access_token)).status, 401);
 });
 
+test('hosted MCP: answers as a stream when the client takes one, with progress', async (t) => {
+  const h = await boot(t, { mcp: { heartbeatMs: 20 } });
+  const a = await connectApp(h, 'editor');
+  const { access_token } = await (
+    await a.token({ grant_type: 'authorization_code', code: a.code, redirect_uri: REDIRECT, code_verifier: a.verifier })
+  ).json();
+  const post = (accept, body) =>
+    fetch(`${h.url}/mcp`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${access_token}`, 'content-type': 'application/json', accept },
+      body: JSON.stringify(body),
+    });
+  const upload = {
+    jsonrpc: '2.0',
+    id: 3,
+    method: 'tools/call',
+    params: {
+      name: 'upload_media',
+      arguments: { filename: 'note.txt', data_base64: Buffer.from('hello').toString('base64') },
+      _meta: { progressToken: 'up-1' },
+    },
+  };
+  const streamed = await post('application/json, text/event-stream', upload);
+  assert.equal(streamed.status, 200);
+  assert.match(streamed.headers.get('content-type'), /^text\/event-stream/);
+  const events = (await streamed.text())
+    .split('\n\n')
+    .filter((e) => e.startsWith('event: message'))
+    .map((e) => JSON.parse(e.split('\ndata: ')[1]));
+  assert.equal(events[0].method, 'notifications/progress');
+  assert.equal(events[0].params.progressToken, 'up-1');
+  const answer = events.at(-1);
+  assert.equal(answer.id, 3);
+  assert.match(JSON.parse(answer.result.content[0].text).url, /\/cms\/media\//);
+  // Without text/event-stream in Accept, plain JSON as before; notifications alone get 202.
+  const plain = await post('application/json', { ...upload, id: 4, params: { ...upload.params, _meta: undefined } });
+  assert.match(plain.headers.get('content-type'), /^application\/json/);
+  assert.equal((await plain.json()).id, 4);
+  assert.equal((await post('application/json, text/event-stream', { jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
+
+  // The official client hears the progress too.
+  const client = new Client({ name: 'test', version: '1' });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(`${h.url}/mcp`), { requestInit: { headers: { authorization: `Bearer ${access_token}` } } }),
+  );
+  t.after(() => client.close());
+  const heard = [];
+  const r = await client.callTool(
+    { name: 'upload_media', arguments: { filename: 'b.txt', data_base64: Buffer.from('hi').toString('base64') } },
+    undefined,
+    { onprogress: (p) => heard.push(p) },
+  );
+  assert.ok(!r.isError, JSON.stringify(r));
+  assert.ok(heard.length >= 1 && heard[0].message === 'Uploading and checking the file');
+});
+
 test('hosted MCP: access is limited by role and by what the person chose', async (t) => {
   const h = await boot(t);
   const reg = await (

@@ -199,6 +199,52 @@ test('odd JSON-RPC messages get errors instead of crashing; numbers are checked;
   assert.equal(child.exitCode, null);
 });
 
+test('a slow tool call sends progress while it runs, when the client asks for it', async () => {
+  const { createServer: mcpServer } = await import('../src/mcp.js');
+  const site = {
+    call: async (method, path) => {
+      if (path === '/me') return { user: { email: 'a@x.test', role: 'publisher' }, cap: 'publisher' };
+      if (path === '/collections') return [{ name: 'posts', fields: [] }];
+      await new Promise((r) => setTimeout(r, 150)); // a slow site
+      return { total: 0, items: [] };
+    },
+  };
+  const handle = mcpServer(site, { heartbeatMs: 20 });
+  const call = (meta) => ({
+    jsonrpc: '2.0',
+    id: 7,
+    method: 'tools/call',
+    params: { name: 'list_items', arguments: { collection: 'posts' }, ...(meta && { _meta: meta }) },
+  });
+  const sent = [];
+  const notify = (m) => sent.push(m);
+  const r = await handle(call({ progressToken: 'p1' }), { notify });
+  assert.ok(!r.result.isError, JSON.stringify(r));
+  assert.ok(sent.length >= 3, `progress sent ${sent.length} times`);
+  assert.ok(sent.every((m) => m.method === 'notifications/progress' && m.params.progressToken === 'p1' && !('id' in m)));
+  const steps = sent.map((m) => m.params.progress);
+  assert.deepEqual(
+    steps,
+    steps.map((_, i) => i + 1),
+    'progress only goes up',
+  );
+  // Nothing after the answer: the heartbeat stops with the call.
+  const after = sent.length;
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(sent.length, after);
+  // No token, an odd token or no way to send: no progress, same answer.
+  for (const [meta, opts] of [
+    [undefined, { notify }],
+    [{ progressToken: { x: 1 } }, { notify }],
+    [{ progressToken: 'x'.repeat(201) }, { notify }],
+    [{ progressToken: 'p2' }, {}],
+  ]) {
+    sent.length = 0;
+    assert.ok((await handle(call(meta), opts)).result);
+    assert.equal(sent.length, 0);
+  }
+});
+
 test('translations of items through the tools: lang reads, changes, publishes and unpublishes one language', async (t) => {
   const { token, connect, cms } = await boot(t, { languages: ['en', 'fr'] });
   const drafter = await connect(await token('editor'));

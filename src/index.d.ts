@@ -375,6 +375,8 @@ export interface McpOption {
   redirectHosts?: string[];
   /** Extra browser origins allowed to call the MCP endpoint. */
   allowedOrigins?: string[];
+  /** How often a streamed answer reports progress while a tool runs, in milliseconds (default 10000). */
+  heartbeatMs?: number;
 }
 
 export interface CMSOptions {

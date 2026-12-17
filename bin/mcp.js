@@ -36,7 +36,7 @@ createInterface({ input: process.stdin })
     } catch {
       return send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
     }
-    const job = handle(msg)
+    const job = handle(msg, { notify: send })
       .then((r) => r && send(r))
       .catch((e) => send({ jsonrpc: '2.0', id: msg?.id ?? null, error: { code: -32603, message: e.message } }))
       .finally(() => pending.delete(job));

@@ -775,6 +775,11 @@ the person signs in, sees which app is asking, chooses **Read only / Edit / Edit
 - Some apps look for sign-in details at `/.well-known/oauth-protected-resource/cms/mcp`. If yours does, route
   `/.well-known/oauth-*` to `cms.handle` too (it answers them). Most apps follow the address in the `401` reply and need nothing.
 - The hosted endpoint cannot read files from a folder, so `upload_media` takes file data only.
+- Apps that accept a stream (Streamable HTTP, `Accept: text/event-stream`) get the answer as server-sent events.
+  While a tool runs they get `notifications/progress` for the call's `progressToken` (every 10 seconds at least,
+  `mcp: { heartbeatMs }` to change it), so long tools are not given up on, and a comment keeps quiet connections
+  open through proxies. Other clients get plain JSON as before. There is no separate GET stream: the server never
+  starts a conversation itself.
 
 ## For AI agents and scripts
 
@@ -1035,7 +1040,7 @@ penetration test. Have one done before storing anything sensitive or exposing th
   structured data covers the site, organisation, articles, products, events and questions, from collection items only.
 - The activity log is tamper-evident, not tamper-proof: changes are detected, not prevented, and without `audit.key` someone who rebuilds the whole chain goes unnoticed. It is pruned by age.
 - Webhooks: events for scheduled publications can be up to about 30 seconds late (on serverless hosts, until `cms.sendDue()` is next called).
-- The hosted MCP endpoint answers with plain JSON (no streaming), so very long-running tools are not supported; it needs built-in logins.
+- The hosted MCP endpoint streams answers and progress per request, but keeps no session: a request cannot be resumed after a dropped connection, and the server never sends anything unasked. It needs built-in logins.
 - Direct uploads: the signed address cannot limit size, so an editor could briefly leave an oversized object in the bucket (removed
   when finishing, or after an hour if abandoned).
 - A login-limit flood of made-up emails writes short-lived records to storage (unless `rateLimits.store` keeps them elsewhere).

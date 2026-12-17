@@ -9,6 +9,9 @@ export function setupHosted(ctx) {
   const { route, storage, records, limits, auth, origin, base, mcpOption } = ctx;
 
   const mcpOn = !!mcpOption;
+  // How often a streamed answer shows signs of life while a tool runs (mcp: { heartbeatMs }, 10 ms to 60 s).
+  const beat = mcpOption?.heartbeatMs;
+  const mcpHeartbeatMs = Number.isInteger(beat) && beat >= 10 && beat <= 60_000 ? beat : 10_000;
   if (mcpOn && auth)
     throw new TypeError(
       'The hosted MCP endpoint needs the built-in accounts (it signs AI apps in as one of them), so it cannot be used together with the auth option',
@@ -349,20 +352,52 @@ export function setupHosted(ctx) {
       token: header.slice(7),
       fetch: async (target, init) => (await ctx.handle(new Request(target, init), { ip })) ?? new Response('{}', { status: 404 }),
     });
-    const run = createMcpServer(site, { uploadDir: undefined });
+    const run = createMcpServer(site, { uploadDir: undefined, heartbeatMs: mcpHeartbeatMs });
+    const messages = Array.isArray(msg) ? msg.slice(0, 20) : [msg];
+    const answer = async (m, notify) => {
+      if (!m || m.jsonrpc !== '2.0' || typeof m.method !== 'string')
+        return { jsonrpc: '2.0', id: m?.id ?? null, error: { code: -32600, message: 'Invalid request' } };
+      return run(m, { notify });
+    };
+    const headers = { ...BASE_HEADERS, 'cache-control': 'no-store' };
+    const asks = messages.some((m) => m && typeof m === 'object' && 'id' in m);
+    // A client that takes a stream (Streamable HTTP) gets one: progress while tools run, then the answers, as events.
+    // Plain JSON otherwise, as before.
+    if (asks && /\btext\/event-stream\b/i.test(req.headers.get('accept') ?? '')) {
+      const encoder = new TextEncoder();
+      let closed = false;
+      const stream = new ReadableStream({
+        async start(controller) {
+          const send = (m) => !closed && controller.enqueue(encoder.encode(`event: message\ndata: ${JSON.stringify(m)}\n\n`));
+          // A comment now and then keeps proxies from closing a quiet connection while a tool works.
+          const keep = setInterval(() => !closed && controller.enqueue(encoder.encode(': still working\n\n')), mcpHeartbeatMs);
+          keep.unref?.();
+          try {
+            for (const m of messages) {
+              const r = await answer(m, send);
+              if (r) send(r);
+            }
+          } finally {
+            clearInterval(keep);
+            if (!closed) {
+              closed = true;
+              controller.close();
+            }
+          }
+        },
+        cancel() {
+          closed = true; // the client left; whatever is running finishes, and nothing more is sent
+        },
+      });
+      return new Response(stream, { headers: { ...headers, 'content-type': 'text/event-stream', 'x-accel-buffering': 'no' } });
+    }
     const out = [];
-    for (const m of Array.isArray(msg) ? msg.slice(0, 20) : [msg]) {
-      if (!m || m.jsonrpc !== '2.0' || typeof m.method !== 'string') {
-        out.push({ jsonrpc: '2.0', id: m?.id ?? null, error: { code: -32600, message: 'Invalid request' } });
-        continue;
-      }
-      const r = await run(m);
+    for (const m of messages) {
+      const r = await answer(m);
       if (r) out.push(r);
     }
-    if (!out.length) return new Response(null, { status: 202, headers: { ...BASE_HEADERS, 'cache-control': 'no-store' } });
-    return new Response(JSON.stringify(Array.isArray(msg) ? out : out[0]), {
-      headers: { ...BASE_HEADERS, 'content-type': 'application/json', 'cache-control': 'no-store' },
-    });
+    if (!out.length) return new Response(null, { status: 202, headers });
+    return new Response(JSON.stringify(Array.isArray(msg) ? out : out[0]), { headers: { ...headers, 'content-type': 'application/json' } });
   }
 
   /** <base>/mcp and <base>/oauth/...: the response, or null for other addresses (and when the endpoint is off). */

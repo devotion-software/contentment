@@ -331,7 +331,7 @@ export function createTools(site, { uploadDir } = {}) {
     'Uploads an image (PNG, JPEG, GIF, WebP), PDF, text file (.txt, .csv, .md: give name with that ending) or video (MP4, WebM), as the site allows. Give data_base64, or a path to a file inside the allowed upload folder (if one is configured). Returns the address to use.',
     { filename: S.string, data_base64: S.string, path: S.string, alt: { type: 'string', description: 'Alt text for images' } },
     [],
-    async ({ filename, data_base64, path, alt = '' }) => {
+    async ({ filename, data_base64, path, alt = '' }, { progress } = {}) => {
       let bytes;
       if (path) {
         if (!uploadDir)
@@ -348,6 +348,7 @@ export function createTools(site, { uploadDir } = {}) {
         if (data_base64.length > MAX_UPLOAD * 1.4) throw new Error('File is larger than 10 MB');
         bytes = Buffer.from(data_base64, 'base64');
       } else throw new Error('Give data_base64 or path');
+      progress?.('Uploading and checking the file');
       const m = await site.call('POST', `/media?name=${encodeURIComponent(filename ?? 'upload')}&alt=${encodeURIComponent(alt)}`, bytes, {
         raw: true,
       });
@@ -476,9 +477,15 @@ function whole(value, name, min, max) {
   return n;
 }
 
-/** Handles one JSON-RPC message; returns the response object, or null for notifications. */
+/**
+ * Handles one JSON-RPC message; returns the response object, or null for notifications. With notify (a function
+ * sending a message to the client before the response), a tool call that names a progressToken is told about with
+ * notifications/progress: by the tool itself, and every heartbeatMs (default 10 s) while it runs, so the client knows
+ * it is still working and does not give up on it.
+ */
 export function createServer(site, options = {}) {
   const tools = createTools(site, options);
+  const heartbeatMs = options.heartbeatMs ?? 10_000;
   // Tools follow the owner's role as it is now (never above the token's level), checked again every minute.
   let allowed,
     checkedAt = 0;
@@ -498,7 +505,7 @@ export function createServer(site, options = {}) {
     }));
   };
 
-  return async function handle(msg) {
+  return async function handle(msg, { notify } = {}) {
     if (msg === null || typeof msg !== 'object' || Array.isArray(msg))
       return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid request: send a JSON object' } };
     const { id = null, method } = msg;
@@ -525,7 +532,7 @@ export function createServer(site, options = {}) {
           try {
             const args =
               params.arguments !== null && typeof params.arguments === 'object' && !Array.isArray(params.arguments) ? params.arguments : {};
-            const text = JSON.stringify(await tool.fn(args), null, 2) ?? 'null';
+            const text = JSON.stringify(await withProgress(params, notify, (progress) => tool.fn(args, { progress })), null, 2) ?? 'null';
             return ok({
               content: [
                 {
@@ -548,4 +555,32 @@ export function createServer(site, options = {}) {
       return err(-32603, e.message);
     }
   };
+
+  /** Runs fn(progress), sending progress notifications for the request's progressToken, if it gave one. */
+  async function withProgress(params, notify, fn) {
+    const token = params._meta?.progressToken;
+    const usable =
+      notify && ((typeof token === 'string' && token.length > 0 && token.length <= 200) || (Number.isSafeInteger(token) && token >= 0));
+    if (!usable) return fn(() => {});
+    // Progress must only ever go up, whoever reports it.
+    let done = 0;
+    const progress = (message, total) => {
+      done += 1;
+      const p = { progressToken: token, progress: done };
+      if (Number.isFinite(total)) p.total = total;
+      if (message) p.message = String(message).slice(0, 200);
+      try {
+        notify({ jsonrpc: '2.0', method: 'notifications/progress', params: p });
+      } catch {
+        // the client went away; the call still finishes
+      }
+    };
+    const beat = setInterval(() => progress('Still working'), heartbeatMs);
+    beat.unref?.();
+    try {
+      return await fn(progress);
+    } finally {
+      clearInterval(beat);
+    }
+  }
 }
