@@ -198,8 +198,11 @@ export interface Item {
 export type WhereValue = string | number | boolean;
 
 export interface FindOptions {
-  /** Exact matches on text, number, boolean, date or select fields. */
-  where?: Record<string, WhereValue>;
+  /**
+   * Exact matches on text, number, boolean, date, select or relation fields. A list matches any of its values; on a
+   * relation to several items (`many`), an item matches when it points to any of the ids given.
+   */
+  where?: Record<string, WhereValue | WhereValue[]>;
   /** Words to look for in the item's text. */
   search?: string;
   /** A field name, '-' in front for descending. */

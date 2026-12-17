@@ -17,7 +17,7 @@ import {
 } from '../seo.js';
 import { renderHtml, pageDefaults, contentKeys } from '../render.js';
 import { insertCode } from './code.js';
-import { plainText } from '../collections.js';
+import { plainText, whereFrom } from '../collections.js';
 import { HttpError, liveOf, exists, srcsetFor, json, readJson, forTokens } from './shared.js';
 
 export function setupSeo(ctx) {
@@ -210,7 +210,7 @@ export function setupSeo(ctx) {
         async listItems(node) {
           const a = node.attribs;
           if (!collections.has(a['data-cms-collection'])) return null;
-          const where = Object.fromEntries(new URLSearchParams(a['data-cms-where'] ?? ''));
+          const where = whereFrom(new URLSearchParams(a['data-cms-where'] ?? ''), '');
           const options = clean({ sort: a['data-cms-sort'], limit: a['data-cms-limit'], search: a['data-cms-search'] });
           try {
             return (

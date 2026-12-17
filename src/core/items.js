@@ -11,6 +11,7 @@ import {
   indexDoc,
   dashboardText,
   parseQuery,
+  whereFrom,
   queryInMemory,
   relationIds,
   fieldsOut,
@@ -105,9 +106,15 @@ export function setupItems(ctx) {
         (async () => {
           const path = `schema/${c.name}.json`;
           // Languages count too: each has its own rows, and a field's translate setting changes what they hold.
-          // "dashboard": rows hold the dashboard's search text (indexes built before that are rebuilt).
+          // "dashboard": rows hold the dashboard's search text, "links" the ids of relations to several items (indexes
+          // built before either are rebuilt).
           const hash = s.sha256(
-            JSON.stringify([[...c.fields.values()].map((f) => [f.name, f.type, f.translate]), languages?.all ?? [], 'dashboard']),
+            JSON.stringify([
+              [...c.fields.values()].map((f) => [f.name, f.type, f.translate, !!f.many]),
+              languages?.all ?? [],
+              'dashboard',
+              'links',
+            ]),
           );
           if ((await records.read(path))?.hash === hash) return;
           await storage.index.clear(c.name);
@@ -603,13 +610,9 @@ export function setupItems(ctx) {
 
   route('GET', '/public/([a-z][a-z0-9_-]*)', null, async ({ url, params: [name] }) => {
     const options = {};
-    const where = [];
-    for (const [k, v] of url.searchParams) {
-      if (['search', 'sort', 'limit', 'offset', 'expand', 'lang'].includes(k)) options[k] = v;
-      else if (k.startsWith('where.')) where.push([k.slice(6), v]);
-    }
-    // fromEntries keeps names like "__proto__" as ordinary keys, so they are rejected too.
-    options.where = Object.fromEntries(where);
+    for (const [k, v] of url.searchParams) if (['search', 'sort', 'limit', 'offset', 'expand', 'lang'].includes(k)) options[k] = v;
+    // A repeated where.<field> asks for any of its values.
+    options.where = whereFrom(url.searchParams);
     return withRich(json(await find(name, options, { draft: await ctx.previewOk(url.searchParams.get('preview')) })), name);
   });
   route('GET', '/public/([a-z][a-z0-9_-]*)/([a-z0-9-]+)', null, async ({ url, params: [name, slug] }) => {

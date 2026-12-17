@@ -183,6 +183,8 @@ export function databaseStorage(config, check, checkPrefix) {
   // also has rows for each other language under its translation's key (translations/<lang>/<collection>/<id>.json).
   const items = `${table}_items`;
   const fields = `${table}_fields`;
+  // One row per related item for relations to several items, so a filter can ask for any of them.
+  const links = `${table}_links`;
   let indexReady;
   const indexed = () =>
     (indexReady ??= (async () => {
@@ -204,6 +206,12 @@ export function databaseStorage(config, check, checkPrefix) {
         `CREATE INDEX ${fields}_s ON ${fields} (coll, field, s)`,
         `CREATE INDEX ${fields}_n ON ${fields} (coll, field, n)`,
       );
+      // Made after the others: an index built without it is rebuilt (see items.js), which fills it.
+      await ensure(
+        links,
+        `CREATE TABLE IF NOT EXISTS ${links} (k ${db.key} NOT NULL, coll VARCHAR(40) NOT NULL, field VARCHAR(40) NOT NULL, s VARCHAR(191) ${db.text} NOT NULL, PRIMARY KEY (k, field, s))`,
+        `CREATE INDEX ${links}_s ON ${links} (coll, field, s)`,
+      );
       return db;
     })().catch((e) => {
       indexReady = undefined;
@@ -221,6 +229,7 @@ export function databaseStorage(config, check, checkPrefix) {
           return await db.transaction(async (query) => {
             const tx = { query, isDuplicate: db.isDuplicate, isClash: db.isClash };
             await write(tx, `DELETE FROM ${fields} WHERE k = ?`, [k]);
+            await write(tx, `DELETE FROM ${links} WHERE k = ?`, [k]);
             await write(tx, `DELETE FROM ${items} WHERE k = ?`, [k]);
             if (!doc) return;
             await write(tx, `INSERT INTO ${items} (k, coll, visible, next_at, q, d) VALUES (?, ?, ?, ?, ?, ?)`, [
@@ -233,6 +242,10 @@ export function databaseStorage(config, check, checkPrefix) {
             ]);
             for (const [name, v] of Object.entries(doc.fields)) {
               await write(tx, `INSERT INTO ${fields} (k, coll, field, s, n) VALUES (?, ?, ?, ?, ?)`, [k, doc.collection, name, v.s, v.n]);
+            }
+            for (const [name, ids] of Object.entries(doc.links ?? {})) {
+              for (const id of ids)
+                await write(tx, `INSERT INTO ${links} (k, coll, field, s) VALUES (?, ?, ?, ?)`, [k, doc.collection, name, id]);
             }
           });
         } catch (e) {
@@ -249,6 +262,7 @@ export function databaseStorage(config, check, checkPrefix) {
     async clear(collection) {
       const db = await indexed();
       await db.query(`DELETE FROM ${fields} WHERE coll = ?`, [collection]);
+      await db.query(`DELETE FROM ${links} WHERE coll = ?`, [collection]);
       await db.query(`DELETE FROM ${items} WHERE coll = ?`, [collection]);
     },
     /** The dashboard's search: keys of a collection's items whose text (drafts too) may hold the term (lowercased). */
@@ -269,9 +283,12 @@ export function databaseStorage(config, check, checkPrefix) {
       // Everything from the prefix up to, but excluding, the same text ending in '0' ('0' follows '/').
       let where = 'i.coll = ? AND i.visible = 1 AND i.k >= ? AND i.k < ?';
       const params = [collection, prefix, `${prefix.slice(0, -1)}0`];
+      // Each filter matches any of its values (parseQuery gives at most 50, all of one kind: text or number).
       for (const w of q.where) {
-        where += ` AND EXISTS (SELECT 1 FROM ${fields} w WHERE w.k = i.k AND w.field = ? AND w.${w.n === null ? 's' : 'n'} = ?)`;
-        params.push(w.field, w.n === null ? w.s : w.n);
+        const col = w.many || w.values[0].n === null ? 's' : 'n';
+        const marks = w.values.map(() => '?').join(', ');
+        where += ` AND EXISTS (SELECT 1 FROM ${w.many ? links : fields} w WHERE w.k = i.k AND w.field = ? AND w.${col} IN (${marks}))`;
+        params.push(w.field, ...w.values.map((v) => v[col]));
       }
       if (q.search) {
         where += " AND i.q LIKE ? ESCAPE '!'";

@@ -124,7 +124,33 @@ test('relations: checked, expanded, filtered', async (t) => {
   assert.equal((await cms.findBySlug('posts', p1.slug, { expand: 'author' })).author.name, 'Ann');
   assert.equal((await call(`/public/posts/${p1.slug}?expand=author`)).data.author.name, 'Ann');
   assert.equal((await call('/public/posts?expand=title')).status, 400);
-  assert.equal((await call('/public/posts?where.tags=x')).status, 400); // many-relations cannot be filtered
+  // Several values: any of them. A relation to several items matches when it holds any of the ids.
+  const p4 = await add('posts', { title: 'Four', author: ann.id, tags: [t2.id] });
+  const titles = (r) => r.items.map((p) => p.title).sort();
+  assert.deepEqual(titles(await cms.find('posts', { where: { author: [ann.id, draftAuthor.id] } })), ['Four', 'One', 'Two']);
+  assert.deepEqual(titles(await cms.find('posts', { where: { tags: t1.id } })), ['One']);
+  assert.deepEqual(titles(await cms.find('posts', { where: { tags: [t1.id, t2.id] } })), ['Four', 'One']);
+  assert.deepEqual(titles(await cms.find('posts', { where: { tags: t2.id, title: ['Four', 'Three'] } })), ['Four']);
+  const byUrl = (await call(`/public/posts?where.tags=${t1.id}&where.tags=${t2.id}&sort=title`)).data;
+  assert.deepEqual([byUrl.total, byUrl.items.map((p) => p.title)], [2, ['Four', 'One']]);
+  assert.equal((await call('/public/posts?where.tags=nothing')).data.total, 0);
+  assert.equal((await call('/public/posts?sort=tags')).status, 400); // filtered by, never sorted by
+  assert.equal((await call(`/public/posts?${Array.from({ length: 51 }, (_, i) => `where.title=${i}`).join('&')}`)).status, 400);
+  // A change to the item's links is picked up by the index.
+  const changed = await call(`/collections/posts/items/${p4.id}`, 'PUT', { value: { title: 'Four', tags: [t1.id] }, rev: p4.rev });
+  await call(`/collections/posts/items/${p4.id}/publish`, 'POST', { rev: changed.data.rev });
+  assert.deepEqual(titles(await cms.find('posts', { where: { tags: t1.id } })), ['Four', 'One']);
+  // Rendered on the server as well as by the page script.
+  const html =
+    '<ul data-cms-collection="posts" data-cms-sort="title" data-cms-where="tags=' +
+    t1.id +
+    '&tags=' +
+    t2.id +
+    '"><template><li data-field="title"></li></template></ul>';
+  const out = (await cms.renderPage(`<html><head><title>x</title></head><body>${html}</body></html>`, { url: '/' })).html;
+  assert.match(out, />Four<\/li>/);
+  assert.match(out, />One<\/li>/);
+  assert.doesNotMatch(out, />Two<\/li>/);
 });
 
 test('richer text is kept; embeds only when switched on, and only from known players', async (t) => {

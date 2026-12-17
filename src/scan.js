@@ -206,14 +206,14 @@ export function scanHtml(files, collections = null) {
           report('error', file, html, n, `Unknown collection "${name}"`, `Declared: ${[...collections.keys()].join(', ') || 'none'}`);
         if (c) {
           for (const [k] of new URLSearchParams(attr(n, 'data-cms-where') ?? '')) {
-            if (!['text', 'number', 'boolean', 'date', 'select'].includes(c.fields.get(k)?.type))
+            if (!['text', 'number', 'boolean', 'date', 'select', 'relation'].includes(c.fields.get(k)?.type))
               report(
                 'error',
                 file,
                 html,
                 n,
                 `Cannot filter "${name}" by "${k}"`,
-                'Only text, number, boolean, date and select fields can be filtered',
+                'Only text, number, boolean, date, select and relation fields can be filtered',
               );
           }
           const sort = (attr(n, 'data-cms-sort') ?? '').replace(/^-/, '');

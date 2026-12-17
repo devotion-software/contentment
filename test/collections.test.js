@@ -174,7 +174,7 @@ test('a blank filter on a number field is refused instead of matching 0', async 
   const { defineCollections, parseQuery } = await import('../src/collections.js');
   const c = defineCollections({ products: { fields: { name: 'text', price: 'number' } } }).get('products');
   for (const blank of ['', '  ']) assert.throws(() => parseQuery(c, { where: { price: blank } }), /must be a number/);
-  assert.equal(parseQuery(c, { where: { price: '0' } }).where[0].n, 0);
+  assert.equal(parseQuery(c, { where: { price: '0' } }).where[0].values[0].n, 0);
 });
 
 test('nested collections: an arrangement publishers save, shown as a tree', async (t) => {

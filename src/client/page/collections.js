@@ -77,8 +77,8 @@ export async function renderCollections() {
         if (attr === 'cmsSearch') query.set('search', value);
         if (attr === 'cmsExpand') query.set('expand', value);
       }
-      // data-cms-where="category=news&featured=true"
-      for (const [k, v] of new URLSearchParams(n.dataset.cmsWhere || '')) query.set('where.' + k, v);
+      // data-cms-where="category=news&featured=true"; a repeated name (tag=a&tag=b) matches any of its values.
+      for (const [k, v] of new URLSearchParams(n.dataset.cmsWhere || '')) query.append('where.' + k, v);
       if (HERE.lang) query.set('lang', HERE.lang);
       if (PREVIEW) query.set('preview', PREVIEW);
       const {

@@ -395,7 +395,9 @@ collections: {
 </article>
 ```
 
-Single relations can be used in `data-cms-where`. `contentment scan` checks these paths.
+Relations can be used in `data-cms-where`. Repeat a name to match any of several values: `data-cms-where="author=<id>&author=<id>"`
+(or `where: { author: [id1, id2] }` with `cms.find`, `?where.author=<id>&where.author=<id>` on `/cms/api/public/<name>`). On a
+relation to several items (`many: true`) an item matches when it points to any of the ids given. `contentment scan` checks these paths.
 
 **Preview links.** In the dashboard, "Preview link" on an item makes an address (valid 1 to 7 days) that shows
 unpublished drafts to anyone holding it (for page content: the drafts of whoever made the link), with `noindex`. Revoke all links with `DELETE /cms/api/previews`.
@@ -939,7 +941,7 @@ penetration test. Have one done before storing anything sensitive or exposing th
 - Forms: no file uploads, no fields that show or hide depending on other answers, no payments, no multi-page forms; responses
   cannot be edited, and new-response emails need the `mail` option.
 - No free-form page builder: a page's layout is its own HTML. Areas marked `sections` let editors add and reorder text, pictures, columns, buttons, quotes and dividers; collection items are edited in the dashboard.
-- Pictures: cropping and resizing need `sharp` (a native module); focal points steer CSS cropping only, not the smaller copies. Relations cannot filter lists by several values.
+- Pictures: cropping and resizing need `sharp` (a native module); focal points steer CSS cropping only, not the smaller copies.
 - Collections and fields are defined in code; there is no screen or MCP tool to change them.
 - Searching the dashboard reads every item of a collection on file and bucket storage; on a database it asks the database first.
 - Limits cover page keys and collections, not individual pages or items, and not uploads. Reviews have one requester and any publisher approves.

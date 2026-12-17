@@ -317,6 +317,11 @@ export function indexDoc(collection, row, now = Date.now(), { draft = false, tra
   for (const f of collection.fields.values()) {
     const c = QUERYABLE.includes(f.type) && !f.many && column(f.type, live.value[f.name]);
     if (c) doc.fields[f.name] = c;
+    // A relation to several items: every id it holds, so a filter can ask for any of them.
+    if (f.type === 'relation' && f.many) {
+      const ids = [...new Set((Array.isArray(live.value[f.name]) ? live.value[f.name] : []).map(norm))].filter(Boolean);
+      if (ids.length) (doc.links ??= {})[f.name] = ids;
+    }
   }
   doc.fields.createdAt = { s: null, n: row.createdAt };
   doc.fields.publishedAt = { s: null, n: row.firstPublished ?? live.publishAt };
@@ -335,12 +340,34 @@ export function dashboardText(row) {
   return text.length > 1_000_000 ? '*' : text.toLowerCase();
 }
 
-/** Turns caller options into a checked query. */
+/**
+ * Filters from URL parameters: where.<field>=value, repeated for several values (?where.tag=a&where.tag=b).
+ * Each field's values come back as one array, or a single value when there is only one.
+ */
+export function whereFrom(params, prefix = 'where.') {
+  const out = new Map();
+  for (const [k, v] of params) {
+    if (!k.startsWith(prefix)) continue;
+    const name = k.slice(prefix.length);
+    out.set(name, out.has(name) ? [].concat(out.get(name), v) : v);
+  }
+  // fromEntries keeps names like "__proto__" as ordinary keys, so they are rejected like any unknown field.
+  return Object.fromEntries(out);
+}
+
+/** The most values one filter may list. */
+const MAX_VALUES = 50;
+
+/**
+ * Turns caller options into a checked query. A filter's value may be a list: the item matches when its field holds
+ * any of them. A relation to several items (many) matches when it holds any of the ids.
+ */
 export function parseQuery(collection, { where = {}, search = '', sort = collection.sort, limit = 20, offset = 0 } = {}) {
-  const typeOf = (name) => {
+  const typeOf = (name, filtering = false) => {
     if (name === 'createdAt' || name === 'publishedAt') return 'number';
     const f = collection.fields.get(name);
-    return f && QUERYABLE.includes(f.type) && !f.many ? f.type : fail(`Cannot filter or sort by "${name}"`);
+    // Several related items can be filtered by, not sorted by.
+    return f && QUERYABLE.includes(f.type) && (!f.many || filtering) ? f.type : fail(`Cannot filter or sort by "${name}"`);
   };
   const int = (v, min, max) =>
     Number.isSafeInteger(Number(v)) && Number(v) >= min && Number(v) <= max ? Number(v) : fail('Invalid limit or offset');
@@ -349,18 +376,26 @@ export function parseQuery(collection, { where = {}, search = '', sort = collect
   typeOf(field);
   return {
     where: Object.entries(where).map(([name, raw]) => {
-      const type = typeOf(name);
-      // Number('') and Number(' ') are 0: a blank value must not quietly match zero.
-      const v =
-        type === 'number'
-          ? typeof raw === 'string' && !raw.trim()
-            ? NaN
-            : Number(raw)
-          : type === 'boolean'
-            ? raw === true || raw === 'true'
-            : raw;
-      if (type === 'number' && !Number.isFinite(v)) fail(`${name} must be a number`);
-      return { field: name, ...(column(type, v) ?? fail(`Empty filter for "${name}"`)) };
+      const type = typeOf(name, true);
+      const list = Array.isArray(raw) ? raw : [raw];
+      if (!list.length) fail(`Empty filter for "${name}"`);
+      if (list.length > MAX_VALUES) fail(`At most ${MAX_VALUES} values can be given for "${name}"`);
+      const values = list.map((one) => {
+        if (one !== null && typeof one === 'object') fail(`Invalid filter for "${name}"`);
+        // Number('') and Number(' ') are 0: a blank value must not quietly match zero.
+        const v =
+          type === 'number'
+            ? typeof one === 'string' && !one.trim()
+              ? NaN
+              : Number(one)
+            : type === 'boolean'
+              ? one === true || one === 'true'
+              : one;
+        if (type === 'number' && !Number.isFinite(v)) fail(`${name} must be a number`);
+        return column(type, v) ?? fail(`Empty filter for "${name}"`);
+      });
+      const unique = [...new Map(values.map((v) => [`${v.s}|${v.n}`, v])).values()];
+      return { field: name, many: !!collection.fields.get(name)?.many, values: unique };
     }),
     search: String(search).trim().toLowerCase().slice(0, 100),
     sort: { field, desc },
@@ -371,16 +406,19 @@ export function parseQuery(collection, { where = {}, search = '', sort = collect
 
 const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
-/** The same rules the SQL index applies: exact filters, substring search, empty values last. */
+/** Whether an index doc passes one filter. */
+const matches = (doc, w) =>
+  w.many
+    ? w.values.some((v) => doc.links?.[w.field]?.includes(v.s))
+    : w.values.some((v) => {
+        const c = doc.fields[w.field];
+        return c && c.s === v.s && c.n === v.n;
+      });
+
+/** The same rules the SQL index applies: exact filters (any of their values), substring search, empty values last. */
 export function queryInMemory(docs, q) {
   const hits = docs.filter(
-    ({ doc }) =>
-      doc?.visible &&
-      q.where.every((w) => {
-        const c = doc.fields[w.field];
-        return c && c.s === w.s && c.n === w.n;
-      }) &&
-      (!q.search || doc.text.includes(q.search)),
+    ({ doc }) => doc?.visible && q.where.every((w) => matches(doc, w)) && (!q.search || doc.text.includes(q.search)),
   );
   hits.sort((a, b) => {
     const x = a.doc.fields[q.sort.field],

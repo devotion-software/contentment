@@ -281,7 +281,7 @@ test('database index: a failed sync keeps the old rows, and racing syncs and wri
   const doc = (title) => ({ collection: 'posts', visible: true, nextAt: null, text: title, fields: { title: { s: title, n: null } } });
   const q = (title) =>
     storage.index.query('posts', {
-      where: [{ field: 'title', s: title, n: null }],
+      where: [{ field: 'title', values: [{ s: title, n: null }] }],
       search: '',
       sort: { field: 'title', desc: false },
       limit: 10,
