@@ -53,18 +53,36 @@ export function setupItems(ctx) {
     return c;
   };
 
-  /** Brings the database index in line with the stored item, again if it changed meanwhile. */
+  /**
+   * Brings the database index in line with the stored item, again if it changed meanwhile: its own rows and, with
+   * languages, its rows in each other language (the item as it reads there), kept under its translation's key.
+   * key: the item's key, or one of its translations' (as due() may give).
+   */
   async function reindex(c, key) {
     if (!storage.index) return;
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const row = await records.read(key);
-      try {
-        await storage.index.sync(key, indexDoc(c, row));
-      } catch (e) {
-        if (!(e instanceof Conflict)) throw e;
-        continue;
+    const id = key
+      .split('/')
+      .pop()
+      .replace(/\.json$/, '');
+    const path = itemPath(c.name, id);
+    for (const lang of [null, ...(languages?.others ?? [])]) {
+      const at = lang ? translationPath(c.name, lang, id) : path;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const row = await records.read(path);
+        const tr = lang ? await records.read(at) : null;
+        const doc = indexDoc(c, row, Date.now(), { translation: translationValue(tr) ?? undefined });
+        // A scheduled translation changes the item in that language when it goes live.
+        const coming = exists(tr) ? tr.releases.filter((v) => v.publishAt > Date.now()).map((v) => v.publishAt) : [];
+        if (doc && coming.length) doc.nextAt = Math.min(doc.nextAt ?? Infinity, ...coming);
+        try {
+          await storage.index.sync(at, doc);
+        } catch (e) {
+          if (!(e instanceof Conflict)) throw e;
+          continue;
+        }
+        const same = async (k, before) => JSON.stringify(await records.read(k)) === JSON.stringify(before);
+        if ((await same(path, row)) && (!lang || (await same(at, tr)))) break;
       }
-      if (JSON.stringify(await records.read(key)) === JSON.stringify(row)) return;
     }
   }
 
@@ -76,7 +94,8 @@ export function setupItems(ctx) {
         c.name,
         (async () => {
           const path = `schema/${c.name}.json`;
-          const hash = s.sha256(JSON.stringify([...c.fields.values()].map((f) => [f.name, f.type])));
+          // Languages count too: each has its own rows, and a field's translate setting changes what they hold.
+          const hash = s.sha256(JSON.stringify([[...c.fields.values()].map((f) => [f.name, f.type, f.translate]), languages?.all ?? []]));
           if ((await records.read(path))?.hash === hash) return;
           await storage.index.clear(c.name);
           for (const { key } of await storage.list(`items/${c.name}/`)) await reindex(c, key);
@@ -181,7 +200,24 @@ export function setupItems(ctx) {
     const age = draft ? 0 : publicAge;
     const trs = lang ? await translationsOf(c, lang, age) : null;
     let found;
-    if (lang) {
+    if (lang && storage.index && !draft) {
+      // Each language has its own rows in the index, under its translations' keys.
+      await prepare(c);
+      for (const key of await storage.index.due(c.name, Date.now())) await reindex(c, key);
+      const hit = await storage.index.query(c.name, q, `translations/${lang}/${c.name}/`);
+      found = {
+        ...hit,
+        keys: hit.keys.map((k) =>
+          itemPath(
+            c.name,
+            k
+              .split('/')
+              .pop()
+              .replace(/\.json$/, ''),
+          ),
+        ),
+      };
+    } else if (lang) {
       // In another language, what is searched and sorted is the item as it reads in that language.
       const rows = await records.list(`items/${c.name}/`, age);
       const now = Date.now();

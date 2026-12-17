@@ -179,7 +179,8 @@ export function databaseStorage(config, check, checkPrefix) {
     }
   }
 
-  // Extra tables holding one column per searchable value, built from the published version.
+  // Extra tables holding one column per searchable value, built from the published version. With languages, an item
+  // also has rows for each other language under its translation's key (translations/<lang>/<collection>/<id>.json).
   const items = `${table}_items`;
   const fields = `${table}_fields`;
   let indexReady;
@@ -247,10 +248,12 @@ export function databaseStorage(config, check, checkPrefix) {
       await db.query(`DELETE FROM ${fields} WHERE coll = ?`, [collection]);
       await db.query(`DELETE FROM ${items} WHERE coll = ?`, [collection]);
     },
-    async query(collection, q) {
+    /** prefix: whose rows to search, the items themselves (default) or one language's (translations/<lang>/<name>/). */
+    async query(collection, q, prefix = `items/${collection}/`) {
       const db = await indexed();
-      let where = 'i.coll = ? AND i.visible = 1';
-      const params = [collection];
+      // Everything from the prefix up to, but excluding, the same text ending in '0' ('0' follows '/').
+      let where = 'i.coll = ? AND i.visible = 1 AND i.k >= ? AND i.k < ?';
+      const params = [collection, prefix, `${prefix.slice(0, -1)}0`];
       for (const w of q.where) {
         where += ` AND EXISTS (SELECT 1 FROM ${fields} w WHERE w.k = i.k AND w.field = ? AND w.${w.n === null ? 's' : 'n'} = ?)`;
         params.push(w.field, w.n === null ? w.s : w.n);

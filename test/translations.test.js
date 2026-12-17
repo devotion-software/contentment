@@ -244,3 +244,50 @@ test('translations are exported and imported, with their slugs', async (t) => {
     /unknown language "fr"/,
   );
 });
+
+test('on a database, each language has its own rows in the search index', async (t) => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { DatabaseSync } = await import('node:sqlite');
+  const dir = mkdtempSync(join(tmpdir(), 'contentment-'));
+  const file = join(dir, 'cms.db');
+  t.after(() => rmSync(dir, { recursive: true }));
+  const { cms, api } = await setup(t, { ...opts, storage: { type: 'sqlite', file } });
+  const post = await published(api, { title: 'Fresh bread', price: 3 });
+  await published(api, { title: 'Rye', price: 5 });
+  const saved = await api('PUT', tr(post.id, 'fr'), { value: { title: 'Pain frais' }, rev: 0 });
+  await api('POST', `${tr(post.id, 'fr')}/publish`, { rev: saved.data.rev });
+
+  const db = new DatabaseSync(file);
+  t.after(() => db.close());
+  const rows = (prefix) =>
+    db
+      .prepare(`SELECT k, q FROM contentment_items WHERE k LIKE ? ORDER BY q`)
+      .all(`${prefix}%`)
+      .map((r) => String(r.q));
+  assert.deepEqual(rows('translations/fr/posts/'), ['pain frais\n', 'rye\n'], 'every item, as it reads in French');
+  assert.deepEqual(rows('translations/de/posts/'), ['fresh bread\n', 'rye\n']);
+  assert.deepEqual(rows('items/posts/'), ['fresh bread\n', 'rye\n']);
+
+  // Searches, filters and sorting in French come from those rows. (The first query checks the index is up to date.)
+  await cms.find('posts', { lang: 'fr' });
+  db.prepare(`UPDATE contentment_items SET q = 'only in the index' WHERE k LIKE 'translations/fr/posts/%' AND q LIKE 'rye%'`).run();
+  assert.deepEqual(
+    (await cms.find('posts', { lang: 'fr', search: 'only in the index' })).items.map((i) => i.title),
+    ['Rye'],
+  );
+  assert.deepEqual(
+    (await cms.find('posts', { lang: 'fr', sort: 'title' })).items.map((i) => i.title),
+    ['Pain frais', 'Rye'],
+  );
+  assert.deepEqual(
+    (await cms.find('posts', { lang: 'fr', where: { price: 3 } })).items.map((i) => i.title),
+    ['Pain frais'],
+  );
+  assert.equal((await cms.find('posts', { search: 'only in the index' })).total, 0, 'English has its own rows');
+
+  // Deleting the item takes its rows in every language.
+  const rev = (await api('GET', `/collections/posts/items/${post.id}`)).data.rev;
+  await api('DELETE', `/collections/posts/items/${post.id}`, { rev });
+  assert.equal(rows('translations/').length, 2);
+});
