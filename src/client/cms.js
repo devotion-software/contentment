@@ -36,6 +36,23 @@
   const BREAKPOINTS = { phone: 640, tablet: 1024 }; // below phone: a phone; below tablet: a tablet; filled in by the server
   const ALWAYS_CHECK = false; // the server flips this when the host site handles logins
 
+  // Which language this page is in: a /fr/ prefix, else the page's own lang attribute (null: the default language).
+  const HERE = (() => {
+    if (!LANGUAGES) return { lang: null, path: location.pathname };
+    const prefix = LANGUAGES.all.find(
+      (l) => l !== LANGUAGES.default && (location.pathname === `/${l}` || location.pathname.startsWith(`/${l}/`)),
+    );
+    if (prefix) return { lang: prefix, path: location.pathname.slice(prefix.length + 1) || '/' };
+    const own = (document.documentElement.lang || '').toLowerCase().split('-')[0];
+    return { lang: LANGUAGES.all.includes(own) && own !== LANGUAGES.default ? own : null, path: location.pathname };
+  })();
+  /** On a page in another language, a link to one of the site's own addresses stays in that language (as the server does). */
+  const inLanguage = (href) => {
+    const prefix = HERE.lang ? `/${HERE.lang}` : '';
+    if (!prefix || !/^\/(?!\/)/.test(href) || href === prefix || href.startsWith(`${prefix}/`)) return href;
+    return href === '/' ? prefix : prefix + href;
+  };
+
   /** Same as the server: a plain YYYY-MM-DD is that calendar day anywhere; an unreadable value is shown as stored. */
   function showDate(v) {
     const day = /^\d{4}-\d{2}-\d{2}$/.test(String(v));
@@ -1109,10 +1126,7 @@
     }
     // e.g. data-cms-href="/post.html?slug={slug}". Values are encoded, so they cannot change the scheme.
     for (const n of all('[data-cms-href]'))
-      n.setAttribute(
-        'href',
-        n.dataset.cmsHref.replace(/\{(\w+)\}/g, (m, k) => encodeURIComponent(item[k] ?? '')),
-      );
+      n.setAttribute('href', inLanguage(n.dataset.cmsHref.replace(/\{(\w+)\}/g, (m, k) => encodeURIComponent(item[k] ?? ''))));
   }
 
   const rendered = new WeakSet();
@@ -1133,6 +1147,7 @@
         }
         // data-cms-where="category=news&featured=true"
         for (const [k, v] of new URLSearchParams(n.dataset.cmsWhere || '')) query.set('where.' + k, v);
+        if (HERE.lang) query.set('lang', HERE.lang);
         if (PREVIEW) query.set('preview', PREVIEW);
         const {
           data: { items },
@@ -1156,6 +1171,7 @@
           if (!/^[a-z0-9-]+$/.test(slug || '')) throw Object.assign(new Error(), { status: 404 });
           const q = new URLSearchParams();
           if (n.dataset.cmsExpand) q.set('expand', n.dataset.cmsExpand);
+          if (HERE.lang) q.set('lang', HERE.lang);
           if (PREVIEW) q.set('preview', PREVIEW);
           const { data: item, headers } = await api(`/public/${encodeURIComponent(n.dataset.cmsItem)}/${slug}?${q}`, { withHeaders: true });
           fill(n, item, richOf(headers));
@@ -1196,16 +1212,8 @@
   if (isAdmin) return;
 
   // ---- Content on the page -------------------------------------------------
-  // Which language this page is in: a /fr/ prefix, else the page's own lang attribute. Translations are stored as "key@fr".
-  const here = (() => {
-    if (!LANGUAGES) return { lang: null, path: location.pathname };
-    const prefix = LANGUAGES.all.find(
-      (l) => l !== LANGUAGES.default && (location.pathname === `/${l}` || location.pathname.startsWith(`/${l}/`)),
-    );
-    if (prefix) return { lang: prefix, path: location.pathname.slice(prefix.length + 1) || '/' };
-    const own = (document.documentElement.lang || '').toLowerCase().split('-')[0];
-    return { lang: LANGUAGES.all.includes(own) && own !== LANGUAGES.default ? own : null, path: location.pathname };
-  })();
+  // Which language this page is in (see HERE). Translations of page text are stored as "key@fr".
+  const here = HERE;
   const storeKey = (key) => (here.lang ? `${key}@${here.lang}` : key);
   const baseKey = (key) => (here.lang && key.endsWith(`@${here.lang}`) ? key.slice(0, -(here.lang.length + 1)) : key);
   const translated = new Set(); // keys (with their size) that have a translation for this page
@@ -1559,14 +1567,20 @@
     // A page made on the dashboard's Pages screen (the site-pages collection): its title and sections are edited here
     // too, as the person's own draft of that page, and published with the rest of the page.
     const pageNode = document.querySelector('[data-cms-item="site-pages"][data-cms-id]');
-    const itemApi = pageNode && /^[\w-]+$/.test(pageNode.dataset.cmsId) ? `/collections/site-pages/items/${pageNode.dataset.cmsId}` : null;
+    const baseApi = pageNode && /^[\w-]+$/.test(pageNode.dataset.cmsId) ? `/collections/site-pages/items/${pageNode.dataset.cmsId}` : null;
+    // On a page in another language, edits go to that language's translation of the page.
+    const itemApi = baseApi && here.lang ? `${baseApi}/translations/${here.lang}` : baseApi;
+    let baseValue = {}; // in another language: the page as it reads in the default one, to start translating from
     let pageItem = null; // as the API describes it for this person: their draft, or what is live
     const ITEM_FIELDS = '[data-cms-item="site-pages"] [data-field="title"], [data-cms-item="site-pages"] [data-field="body"]';
     const itemFields = () => (pageItem ? [...pageNode.querySelectorAll('[data-field="title"], [data-field="body"]')] : []);
     const showItem = () => {
       if (!pageItem?.mine) return; // the page already shows what is live
       for (const n of itemFields()) {
-        const v = pageItem.value?.[n.dataset.field];
+        // A translation shows the default language where it has nothing of its own, as visitors see it.
+        const own = pageItem.value?.[n.dataset.field];
+        const empty = own === undefined || own === null || own === '' || (Array.isArray(own) && !own.length);
+        const v = empty ? baseValue[n.dataset.field] : own;
         if (n.dataset.field === 'body') {
           // Sections were sanitised by the server when saved.
           if (Array.isArray(v)) {
@@ -1580,6 +1594,10 @@
       if (!itemApi) return;
       try {
         pageItem = await api(itemApi);
+        if (itemApi !== baseApi) {
+          const base = await api(baseApi);
+          baseValue = base.value ?? base.shared?.[0]?.value ?? {};
+        }
       } catch {
         pageItem = null; // not theirs to edit (limited access): the page stays as it is
       }
@@ -1625,7 +1643,8 @@
       current = null;
       syncField();
       if (n.dataset.field === 'body') {
-        const value = await editSections(pageItem.value?.body ?? [], { embeds: !!me.embeds });
+        // A translation not yet made starts from the default language's sections.
+        const value = await editSections(pageItem.value?.body ?? baseValue.body ?? [], { embeds: !!me.embeds });
         if (value) await saveItem('body', value);
         return;
       }

@@ -9,9 +9,9 @@ const ORIGIN = 'https://site.test';
 const PASS = 'correct horse battery';
 const TEMPLATE = `<!doctype html><html><head><title>Site</title></head><body><nav>Menu</nav><main data-cms-page>old</main></body></html>`;
 
-async function setup(pages = { template: TEMPLATE }) {
+async function setup(pages = { template: TEMPLATE }, more = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'contentment-pages-'));
-  const cms = createCMS({ storage: { type: 'file', dir }, pages, seo: { siteUrl: ORIGIN, siteName: 'Rescue' } });
+  const cms = createCMS({ storage: { type: 'file', dir }, pages, seo: { siteUrl: ORIGIN, siteName: 'Rescue' }, ...more });
   for (const role of ['publisher', 'editor']) await cms.createUser(`${role}@x.test`, PASS, role);
   const call = async (path, { method = 'GET', body, as } = {}) => {
     const headers = {};
@@ -194,5 +194,29 @@ test('hidden pages: publishers hide the site’s own pages from visitors, editor
   assert.equal((await call(`/cms/api/hidden/${list.data[0].id}`, { method: 'DELETE', as: pub })).status, 200);
   assert.equal(await call('/about'), null, 'shown again');
   assert.equal(await cms.isHidden('/about'), false);
+  await done();
+});
+
+test('pages in other languages: served under the prefix in that language, English where not translated', async () => {
+  const { call, login, done } = await setup({ template: TEMPLATE }, { languages: ['en', 'fr'] });
+  const pub = await login('publisher');
+  const made = await call(ITEMS, { method: 'POST', as: pub, body: { value: { title: 'About us', path: '/about', body } } });
+  await call(`${ITEMS}/${made.data.id}/publish`, { method: 'POST', as: pub, body: { rev: made.data.rev } });
+  // Not translated yet: the French address shows the English page.
+  let fr = await call('/fr/about');
+  assert.equal(fr.status, 200);
+  assert.match(fr.text, /<h1[^>]*>About us<\/h1>/);
+
+  const tr = `${ITEMS}/${made.data.id}/translations/fr`;
+  const saved = await call(tr, { method: 'PUT', as: pub, body: { value: { title: 'À propos' }, rev: 0 } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  assert.match((await call('/fr/about')).text, /<h1[^>]*>About us<\/h1>/, 'a draft translation is not shown');
+  await call(`${tr}/publish`, { method: 'POST', as: pub, body: { rev: saved.data.rev } });
+  fr = await call('/fr/about');
+  assert.match(fr.text, /<h1[^>]*>À propos<\/h1>/);
+  assert.match(fr.text, /<title>À propos \| Rescue<\/title>/);
+  assert.match(fr.text, /<strong>volunteers<\/strong>/, 'the untranslated body is the English one');
+  assert.doesNotMatch(fr.text, /<script>alert/);
+  assert.match((await call('/about')).text, /<h1[^>]*>About us<\/h1>/, 'English is unchanged');
   await done();
 });

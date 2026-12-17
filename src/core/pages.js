@@ -111,14 +111,23 @@ export function setupPages(ctx) {
   async function lookup(pathname, draft) {
     const raw = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
     if (!PAGE_PATH.test(raw) || reserved(raw)) return null;
-    const { path } = splitLang(ctx.languages, raw);
+    const { path, lang } = splitLang(ctx.languages, raw);
+    let found = null;
     if (draft)
       for (const row of await rows(0)) {
         const value = draftsOf(row)[draft.by]?.value;
-        if (value?.path === path) return { row, value };
+        if (value?.path === path) found = { row, value };
       }
-    const live = (await livePages()).find((p) => p.path === path);
-    return live ? { row: live.row, value: live.value, at: live.at } : null;
+    if (!found) {
+      const live = (await livePages()).find((p) => p.path === path);
+      found = live ? { row: live.row, value: live.value, at: live.at } : null;
+    }
+    // Under a language's prefix, the page as it reads in that language (its address stays the same).
+    if (found && lang) {
+      const translated = await ctx.findBySlug(PAGES, found.row.slug, { lang }, { draft: !!draft });
+      if (translated) found.value = { ...found.value, title: translated.title, description: translated.description, body: translated.body };
+    }
+    return found;
   }
 
   /**

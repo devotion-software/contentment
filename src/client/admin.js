@@ -1194,6 +1194,7 @@
           el('code', { className: 'muted', textContent: valueOf(item).path || '(no address)' }),
           ' ',
           live ? statusBadge(item) : badge('Not on the site', 'muted'),
+          ...translationBadges(item).flatMap((b) => [' ', b]),
         ),
         button(
           'Edit',

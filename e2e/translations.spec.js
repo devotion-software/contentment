@@ -61,3 +61,54 @@ test('a post is translated in the dashboard and shows in French on the site', as
   await expect(site.getByRole('link', { name: english })).toBeVisible();
   await guest.close();
 });
+
+test('a page made on the Pages screen is translated by editing it under /fr/', async ({ page, browser }) => {
+  const path = `/bakery-${Date.now()}`;
+  const french = `Notre boulangerie ${Date.now()}`;
+  await page.goto('/');
+  // Make and publish the page through the dashboard's API, as the Pages screen does.
+  await page.evaluate(async (path) => {
+    const { csrf } = await (await fetch('/cms/api/me')).json();
+    const send = (url, body) =>
+      fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-csrf-token': csrf },
+        body: JSON.stringify(body),
+      }).then((r) => r.json());
+    const made = await send('/cms/api/collections/site-pages/items', {
+      value: { title: 'Our bakery', path, body: [{ type: 'text', html: '<p>Baked daily.</p>' }] },
+    });
+    await send(`/cms/api/collections/site-pages/items/${made.id}/publish`, { rev: made.rev });
+  }, path);
+
+  // Not translated: the French address shows the English page, and editing starts from it.
+  await page.goto(`/fr${path}`);
+  const h1 = page.locator('h1[data-field="title"]');
+  await expect(h1).toHaveText('Our bakery');
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await h1.click();
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.type(french);
+  await h1.blur();
+  await expect(page.getByText('Draft saved')).toBeVisible();
+  await page.getByRole('button', { name: 'Publish…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Changes on this page' });
+  await expect(dialog.getByText(french)).toBeVisible();
+  await dialog.getByRole('button', { name: /^Publish 1 change/ }).click();
+  await expect(page.getByRole('button', { name: 'All published' })).toBeVisible();
+
+  // Visitors, without JavaScript: French under /fr/, with the English body; English unchanged.
+  const guest = await browser.newContext({ storageState: { cookies: [], origins: [] }, javaScriptEnabled: false });
+  const site = await guest.newPage();
+  await site.goto(`/fr${path}`);
+  await expect(site.locator('h1')).toHaveText(french);
+  await expect(site).toHaveTitle(new RegExp(`^${french}`));
+  await expect(site.getByText('Baked daily.')).toBeVisible();
+  await site.goto(path);
+  await expect(site.locator('h1')).toHaveText('Our bakery');
+  await guest.close();
+
+  // The dashboard has it as the page's French translation.
+  await page.goto('/cms/admin/pages');
+  await expect(page.getByRole('listitem').filter({ hasText: path }).getByTitle('French: published')).toBeVisible();
+});
