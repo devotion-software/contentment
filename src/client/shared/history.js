@@ -1,6 +1,7 @@
 // A value's earlier versions, short previews of values, and the sign-out button.
 import { api } from './api.js';
 import { topWindow } from './env.js';
+import { diffView } from './diff.js';
 import { SECTION_LABELS } from './pickers.js';
 import { button, el, modal } from './ui.js';
 
@@ -29,14 +30,26 @@ export const preview = (type, v) =>
               : `${v.text} → ${v.href}`,
   );
 
-/** History and scheduled versions of one document. Resolves true if something changed. */
+/**
+ * History and scheduled versions of one document, with what changed between any two of them (and your draft).
+ * Resolves true if something changed. compare: { kind, fields } for items (kind 'item', fields [{ name, label, type }]);
+ * by default the entry's own type.
+ */
 export async function history(
   entry,
   path = '/entries/' + encodeURIComponent(entry.key),
   title = entry.key,
   describe = (v) => preview(entry.type, v),
+  compare = { kind: entry.type },
 ) {
   const versions = await api(path + '/versions');
+  // Newest first: your draft (if you have one), then each version kept.
+  const all = [
+    ...(entry.mine && entry.value ? [{ id: 'draft', state: 'your draft', at: entry.updatedAt, by: 'you', value: entry.value }] : []),
+    ...versions,
+  ];
+  const label = (v) =>
+    `${v.state === 'your draft' ? 'Your draft' : v.state[0].toUpperCase() + v.state.slice(1)} · ${new Date(v.at).toLocaleString()} · ${v.by}`;
   return modal(`History: ${title}`, (done) => {
     const msg = el('div', { className: 'msg error' });
     const act = (fn) => async () => {
@@ -47,24 +60,58 @@ export async function history(
         msg.textContent = e.message;
       }
     };
-    const items = versions.map((v) =>
+    // Compare: an older version on the left, a newer one on the right.
+    const pick = (aria) => {
+      const s = el('select', { ariaLabel: aria });
+      s.append(...all.map((v, i) => el('option', { value: String(i), textContent: label(v) })));
+      return s;
+    };
+    const from = pick('Compare from');
+    const to = pick('Compare with');
+    const changes = el('div', { className: 'diff', role: 'region', ariaLabel: 'What changed' });
+    changes.style.cssText =
+      'max-height:45vh;overflow:auto;border:1px solid rgba(0,0,0,.12);border-radius:8px;padding:10px 12px;margin:8px 0';
+    const show = () => {
+      const a = all[Number(from.value)];
+      const b = all[Number(to.value)];
+      changes.replaceChildren(diffView(compare.kind, a?.value, b?.value, compare.fields));
+    };
+    from.onchange = to.onchange = show;
+    const compareWith = (i) => {
+      from.value = String(Math.min(i + 1, all.length - 1));
+      to.value = String(i);
+      show();
+      changes.scrollIntoView?.({ block: 'nearest' });
+    };
+    const items = all.map((v, i) =>
       el(
         'div',
         { className: 'item' },
-        el('span', { textContent: `${v.state.toUpperCase()} · ${new Date(v.at).toLocaleString()} · ${v.by} · ${describe(v.value)}` }),
-        v.state === 'scheduled'
-          ? button(
-              'Cancel',
-              act(() => api(`${path}/scheduled/${v.id}`, { method: 'DELETE' })),
-            )
-          : button(
-              'Restore',
-              act(() => api(path + '/restore', { method: 'POST', body: { rev: entry.rev, versionId: v.id } })),
-            ),
+        el('span', { textContent: `${label(v)} · ${describe(v.value)}` }),
+        el(
+          'span',
+          { className: 'row start' },
+          i < all.length - 1 ? button('Changes', () => compareWith(i), 'small') : null,
+          v.id === 'draft'
+            ? null
+            : v.state === 'scheduled'
+              ? button(
+                  'Cancel',
+                  act(() => api(`${path}/scheduled/${v.id}`, { method: 'DELETE' })),
+                )
+              : button(
+                  'Restore',
+                  act(() => api(path + '/restore', { method: 'POST', body: { rev: entry.rev, versionId: v.id } })),
+                ),
+        ),
       ),
     );
+    if (all.length > 1) compareWith(0);
     return [
-      ...(items.length ? items : [el('p', { textContent: 'Nothing published yet.' })]),
+      ...(all.length > 1
+        ? [el('div', { className: 'row wrap' }, el('label', {}, 'From ', from), el('label', {}, 'to ', to)), changes]
+        : []),
+      ...(versions.length ? items : [el('p', { textContent: 'Nothing published yet.' }), ...items]),
       msg,
       el(
         'div',

@@ -159,7 +159,7 @@ export async function itemEditor(c, id, lang = null) {
     c.served && item?.status !== 'unpublished' ? act('View page', () => window.open(prefix + original.path, '_blank', 'noopener')) : null,
     doc && started
       ? act('History', async () => {
-          if (await history(doc, docPath, named, (v) => titleOf(c, v))) await redraw();
+          if (await history(doc, docPath, named, (v) => titleOf(c, v), { kind: 'item', fields: c.fields })) await redraw();
         })
       : null,
     // Throwing away your draft goes back to what is live (an item nobody else has drafts of is deleted instead).

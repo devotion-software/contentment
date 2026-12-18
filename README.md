@@ -233,6 +233,12 @@ publishing, scheduling and history like page content, plus **Unpublish** and **D
 `icon` picks the collection's icon in the dashboard menu: `collection` (the default), `article`, `calendar`, `heart`,
 `paw`, `tag`, `box`, `star`, `user`, `folder`, `image`, `megaphone`, `map` or `book`.
 
+**History** keeps the last 50 versions of every piece of content and every item. It is opened from the item (dashboard)
+or the selected field (page editor), and shows what changed between any two versions, or between a version and your
+draft: words taken out are struck through and words added are highlighted, items field by field (only the fields that
+changed), sections block by block, and SEO settings, pictures and links part by part. Everything there is shown as text.
+**Restore** puts an older version back as your draft.
+
 ### Show them with HTML only
 
 ```html
