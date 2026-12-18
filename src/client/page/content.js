@@ -98,6 +98,91 @@ export function sectionNodes(blocks, { inSynced = false } = {}) {
         n.dataset.cmsForm = b.form;
         return n;
       }
+      case 'gallery': {
+        const pics = b.images
+          .filter((i) => i.src)
+          .map((i) => {
+            const img = el('img', { src: i.src, alt: i.alt, loading: 'lazy' });
+            if (i.focus) img.style.objectPosition = `${Number(i.focus.x)}% ${Number(i.focus.y)}%`;
+            return el('figure', {}, img, i.caption ? el('figcaption', { textContent: i.caption }) : null);
+          });
+        if (!pics.length) return null;
+        if (b.layout !== 'slider')
+          return el('div', { className: `cms-block cms-gallery cms-gallery-grid cms-gallery-cols-${Number(b.columns)}` }, ...pics);
+        const n = el(
+          'div',
+          { className: 'cms-block cms-gallery cms-gallery-slider', role: 'group', ariaLabel: 'Pictures', tabIndex: 0 },
+          ...pics,
+        );
+        return n;
+      }
+      case 'table': {
+        const row = (r, tag) =>
+          el(
+            'tr',
+            {},
+            ...r.map((c) => {
+              const cell = el(tag, { textContent: c });
+              if (tag === 'th') cell.scope = 'col';
+              return cell;
+            }),
+          );
+        const [first, ...rest] = b.rows;
+        return el(
+          'div',
+          { className: 'cms-block cms-table' },
+          el(
+            'table',
+            {},
+            b.caption ? el('caption', { textContent: b.caption }) : null,
+            b.header ? el('thead', {}, row(first, 'th')) : null,
+            el('tbody', {}, ...(b.header ? rest : b.rows).map((r) => row(r, 'td'))),
+          ),
+        );
+      }
+      case 'accordion': {
+        const n = el(
+          'div',
+          { className: 'cms-block cms-accordion' },
+          ...b.items.map((x) => el('details', {}, el('summary', { textContent: x.question }), html('div', 'cms-answer', x.answer))),
+        );
+        if (b.faq) n.dataset.cmsFaq = '';
+        return n;
+      }
+      case 'file': {
+        const size =
+          typeof b.size === 'number'
+            ? b.size >= 1048576
+              ? `${(b.size / 1048576).toFixed(1)} MB`
+              : `${Math.max(1, Math.round(b.size / 1024))} KB`
+            : '';
+        const about = [b.kind, size].filter(Boolean).join(', ');
+        const a = el('a', { className: 'cms-file-link', href: b.href, textContent: b.label || b.href.split('/').pop() });
+        a.setAttribute('download', '');
+        return el(
+          'p',
+          { className: 'cms-block cms-file' },
+          a,
+          about ? el('span', { className: 'cms-file-about', textContent: ` (${about})` }) : null,
+        );
+      }
+      case 'embed': {
+        // src was worked out by the server from an allow-listed provider's address.
+        if (!b.src || !/^https:\/\//.test(b.src)) return null;
+        const frame = el('iframe', {
+          src: b.src,
+          title: b.title || 'Embedded content',
+          loading: 'lazy',
+          allowFullscreen: true,
+          referrerPolicy: 'strict-origin-when-cross-origin',
+        });
+        frame.setAttribute('allow', 'fullscreen; encrypted-media; picture-in-picture');
+        frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation allow-popups');
+        const n = el('div', { className: `cms-block cms-embed cms-embed-${String(b.provider).replace(/[^a-z]/g, '')}` }, frame);
+        if (b.height) n.style.height = `${Number(b.height)}px`;
+        else n.style.aspectRatio = b.ratio === '4 / 3' ? '4 / 3' : '16 / 9';
+        return n;
+      }
       case 'synced': {
         // Filled with the published block by fillSynced (synced blocks never hold others).
         if (inSynced) return null;

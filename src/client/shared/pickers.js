@@ -138,8 +138,15 @@ export const SECTION_LABELS = {
   divider: 'Divider',
   html: 'HTML',
   form: 'Form',
+  gallery: 'Gallery',
+  table: 'Table',
+  accordion: 'Questions and answers',
+  file: 'File download',
+  embed: 'Embed',
   synced: 'Synced block',
 };
+const EMBED_HELP =
+  'Paste the address of a YouTube or Vimeo video, a Spotify or SoundCloud page, a Loom video, or a Google Maps “Embed a map” link.';
 const SYNCED_NAME = /^[a-z0-9][a-z0-9-]{0,59}$/;
 /**
  * Saves sections as a new synced block (the page key block:<name>) and publishes it where this person may: it shows
@@ -306,6 +313,196 @@ export function editSections(start, { embeds = false, ok = 'Save draft' } = {}) 
           pick.onchange = () => (b.form = pick.value);
           return [pick, el('p', { className: 'muted', textContent: 'Change its questions on the dashboard’s Forms screen.' })];
         }
+        case 'gallery': {
+          const layout = el('select', { ariaLabel: 'Layout' });
+          layout.append(
+            el('option', { value: 'grid', textContent: 'Grid', selected: b.layout !== 'slider' }),
+            el('option', { value: 'slider', textContent: 'Slider (scrolls sideways)', selected: b.layout === 'slider' }),
+          );
+          layout.onchange = () => (b.layout = layout.value);
+          const cols = el('select', { ariaLabel: 'Columns' });
+          cols.append(...[2, 3, 4, 5].map((n) => el('option', { value: n, textContent: `${n} across`, selected: n === (b.columns ?? 3) })));
+          cols.onchange = () => (b.columns = Number(cols.value));
+          const pics = el(
+            'div',
+            { className: 'sec-gallery' },
+            ...b.images.map((img, j) =>
+              el(
+                'div',
+                { className: 'sec-gallery-item' },
+                img.src
+                  ? el('img', { src: img.src, alt: img.alt, className: 'sec-img' })
+                  : el('span', { className: 'muted', textContent: 'No picture' }),
+                input(img.caption, 'Caption (optional)', (v) => (img.caption = v), `Caption ${j + 1}`),
+                el(
+                  'span',
+                  { className: 'row start' },
+                  button('Change', async () => {
+                    const picked = await pickImage({ src: img.src, alt: img.alt, focus: img.focus }, { focus: true });
+                    if (picked) Object.assign(img, picked);
+                    draw();
+                  }),
+                  button('Remove', () => {
+                    b.images.splice(j, 1);
+                    draw();
+                  }),
+                ),
+              ),
+            ),
+          );
+          return [
+            el('div', { className: 'row start' }, layout, cols),
+            pics,
+            button('Add a picture', async () => {
+              const picked = await pickImage({ src: '', alt: '' }, { focus: true });
+              if (picked?.src) b.images.push({ caption: '', ...picked });
+              draw();
+            }),
+          ];
+        }
+        case 'table': {
+          const width = Math.max(1, ...b.rows.map((r) => r.length));
+          const grid = el('table', { className: 'sec-table' });
+          grid.append(
+            ...b.rows.map((r, y) =>
+              el(
+                'tr',
+                {},
+                ...Array.from({ length: width }, (_, x) => {
+                  const cell = input(r[x], y === 0 && b.header ? 'Heading' : '', (v) => (r[x] = v), `Row ${y + 1}, column ${x + 1}`);
+                  // Pasting rows from a spreadsheet (tabs between cells) fills the table from here.
+                  cell.addEventListener('paste', (e) => {
+                    const text = e.clipboardData?.getData('text/plain') ?? '';
+                    if (!/[\t\n]/.test(text.trim())) return;
+                    e.preventDefault();
+                    text
+                      .replace(/\r/g, '')
+                      .replace(/\n$/, '')
+                      .split('\n')
+                      .forEach((line, dy) => {
+                        const target = (b.rows[y + dy] ??= []);
+                        line.split('\t').forEach((v, dx) => (target[x + dx] = v));
+                      });
+                    draw();
+                  });
+                  return el('td', {}, cell);
+                }),
+              ),
+            ),
+          );
+          const header = el('input', {
+            type: 'checkbox',
+            checked: b.header !== false,
+            style: 'display:inline;width:auto;margin:0 6px 0 0',
+          });
+          header.onchange = () => {
+            b.header = header.checked;
+            draw();
+          };
+          return [
+            input(b.caption, 'Caption (optional)', (v) => (b.caption = v), 'Table caption'),
+            el('label', {}, header, 'The first row is headings'),
+            el('div', { className: 'sec-table-wrap' }, grid),
+            el(
+              'div',
+              { className: 'row start' },
+              button('Add row', () => {
+                b.rows.push(Array(width).fill(''));
+                draw();
+              }),
+              button('Add column', () => {
+                for (const r of b.rows) r[width] = '';
+                draw();
+              }),
+              b.rows.length > 1
+                ? button('Remove last row', () => {
+                    b.rows.pop();
+                    draw();
+                  })
+                : null,
+              width > 1
+                ? button('Remove last column', () => {
+                    for (const r of b.rows) r.length = width - 1;
+                    draw();
+                  })
+                : null,
+            ),
+            el('p', { className: 'muted', textContent: 'Tip: paste cells copied from a spreadsheet into any box.' }),
+          ];
+        }
+        case 'accordion': {
+          const faq = el('input', { type: 'checkbox', checked: !!b.faq, style: 'display:inline;width:auto;margin:0 6px 0 0' });
+          faq.onchange = () => (b.faq = faq.checked);
+          return [
+            el('label', {}, faq, 'These are frequently asked questions (tells search engines)'),
+            ...b.items.map((x, j) =>
+              el(
+                'div',
+                { className: 'sec-qa' },
+                input(x.question, 'Question or heading', (v) => (x.question = v), `Question ${j + 1}`),
+                richBox(
+                  () => x.answer,
+                  (v) => (x.answer = v),
+                  `Answer ${j + 1}`,
+                ),
+                b.items.length > 1
+                  ? button('Remove', () => {
+                      b.items.splice(j, 1);
+                      draw();
+                    })
+                  : null,
+              ),
+            ),
+            button('Add a question', () => {
+              b.items.push({ question: '', answer: '<p></p>' });
+              draw();
+            }),
+          ];
+        }
+        case 'file': {
+          // Any file in the media library, or a new upload.
+          const pick = el('select', { ariaLabel: 'File' });
+          pick.append(el('option', { value: '', textContent: b.href ? b.label || b.href : 'Loading files…' }));
+          let files = [];
+          api('/media')
+            .then((list) => {
+              files = list;
+              pick.replaceChildren(
+                el('option', { value: '', textContent: list.length ? 'Choose a file…' : 'Nothing uploaded yet' }),
+                ...list.map((m) => el('option', { value: m.url, textContent: m.name, selected: m.url === b.href })),
+              );
+            })
+            .catch(() => {});
+          const use = (m) =>
+            Object.assign(b, {
+              href: m.url,
+              label: b.label || m.name,
+              kind: m.file.split('.').pop().toUpperCase().slice(0, 10),
+              size: m.size,
+            });
+          pick.onchange = () => {
+            const m = files.find((f) => f.url === pick.value);
+            if (m) use(m);
+            draw();
+          };
+          const file = el('input', { type: 'file', ariaLabel: 'Upload a file' });
+          file.onchange = async () => {
+            if (!file.files[0]) return;
+            try {
+              use(await upload(file.files[0]));
+            } catch (e) {
+              alert(e.message);
+            }
+            draw();
+          };
+          return [pick, field('Or upload one', file), input(b.label, 'Link text, e.g. Price list', (v) => (b.label = v), 'Link text')];
+        }
+        case 'embed':
+          return [
+            input(b.url, 'https://www.youtube.com/watch?v=…', (v) => (b.url = v), 'Address to embed'),
+            input(b.title, 'What it is, for screen readers', (v) => (b.title = v), 'Title'),
+            el('p', { className: 'muted', textContent: EMBED_HELP }),
+          ];
         case 'synced': {
           const pick = el('select', { ariaLabel: 'Synced block' });
           pick.append(el('option', { value: b.block ?? '', textContent: b.block || 'Loading…' }));
@@ -422,6 +619,19 @@ export function editSections(start, { embeds = false, ok = 'Save draft' } = {}) 
         add('Divider', () => ({ type: 'divider' })),
         add('HTML', () => ({ type: 'html', html: '' })),
         add('Form', () => ({ type: 'form', form: '' })),
+        add('Gallery', () => ({ type: 'gallery', layout: 'grid', columns: 3, images: [] })),
+        add('Table', () => ({
+          type: 'table',
+          header: true,
+          caption: '',
+          rows: [
+            ['', ''],
+            ['', ''],
+          ],
+        })),
+        add('Questions', () => ({ type: 'accordion', faq: false, items: [{ question: '', answer: '<p></p>' }] })),
+        add('File', () => ({ type: 'file', href: '', label: '', kind: '' })),
+        add('Embed', () => ({ type: 'embed', url: '', title: '' })),
         add('Synced block', () => ({ type: 'synced', block: '' })),
       ),
       el(

@@ -38,3 +38,31 @@
 .cms-form-status:empty { display: none; }
 .cms-form-done { font-weight: 600; }
 .cms-form-done:focus { outline: none; }
+/* Galleries: a grid, or a row that scrolls sideways. */
+.cms-gallery { display: grid; gap: 0.75em; }
+.cms-gallery figure { margin: 0; }
+.cms-gallery img { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 4px; }
+.cms-gallery figcaption { margin-top: 0.35em; font-size: 0.85em; opacity: 0.75; }
+.cms-gallery-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.cms-gallery-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cms-gallery-cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.cms-gallery-cols-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 700px) { .cms-gallery-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.cms-gallery-slider { grid-auto-flow: column; grid-auto-columns: min(80%, 32rem); overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 0.5em; }
+.cms-gallery-slider figure { scroll-snap-align: start; }
+.cms-gallery-slider:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
+/* Tables scroll sideways on small screens rather than squash. */
+.cms-table { overflow-x: auto; }
+.cms-table table { border-collapse: collapse; width: 100%; }
+.cms-table caption { text-align: left; font-weight: 600; margin-bottom: 0.5em; }
+.cms-table th, .cms-table td { padding: 0.5em 0.75em; border-bottom: 1px solid rgba(127, 127, 127, 0.3); text-align: left; vertical-align: top; }
+.cms-table th { font-weight: 600; }
+/* Accordions and questions. */
+.cms-accordion details { border-bottom: 1px solid rgba(127, 127, 127, 0.3); padding: 0.75em 0; }
+.cms-accordion summary { cursor: pointer; font-weight: 600; }
+.cms-answer { margin-top: 0.5em; }
+.cms-answer > :first-child { margin-top: 0; }
+.cms-answer > :last-child { margin-bottom: 0; }
+.cms-file-about { opacity: 0.7; font-size: 0.9em; }
+.cms-embed { width: 100%; }
+.cms-embed iframe { display: block; width: 100%; height: 100%; border: 0; border-radius: 6px; }

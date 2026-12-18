@@ -51,6 +51,10 @@ function wordsOf(fields, value, out = []) {
         if (b.text) out.push(String(b.text));
         if (b.caption) out.push(String(b.caption));
         if (Array.isArray(b.columns)) for (const col of b.columns) out.push(plainText(col));
+        if (Array.isArray(b.items)) for (const x of b.items) out.push(String(x.question ?? ''), plainText(x.answer ?? ''));
+        if (Array.isArray(b.rows)) for (const r of b.rows) out.push(r.join(' '));
+        if (Array.isArray(b.images)) for (const i of b.images) out.push(String(i.caption ?? ''));
+        if (b.label) out.push(String(b.label));
       }
     else if (f.type === 'list' && Array.isArray(v)) for (const r of v) wordsOf(f.fields, r, out);
   }

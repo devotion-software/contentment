@@ -123,7 +123,13 @@ const itemPath = (c, id, lang) =>
 const VALUE_HELP =
   'text: a string. rich: an HTML string. image: {"src","alt"}. link: {"href","text"}. sections: a list of blocks, each one of ' +
   '{"type":"text","html"}, {"type":"image","src","alt","caption"}, {"type":"columns","columns":["<p>html</p>", ...2 to 4]}, ' +
-  '{"type":"button","text","href"}, {"type":"quote","text","cite"}, {"type":"divider"}.';
+  '{"type":"button","text","href"}, {"type":"quote","text","cite"}, {"type":"divider"}, ' +
+  '{"type":"gallery","layout":"grid"|"slider","columns":2-5,"images":[{"src","alt","caption"}]}, ' +
+  '{"type":"table","header":true,"caption","rows":[["cell", ...], ...]} (plain-text cells), ' +
+  '{"type":"accordion","faq":true|false,"items":[{"question","answer":"<p>html</p>"}]} (faq: also tells search engines), ' +
+  '{"type":"file","href":"<an uploaded file url from list_media>","label","kind":"PDF","size":bytes}, ' +
+  '{"type":"embed","url":"<YouTube, Vimeo, Spotify, SoundCloud, Loom or Google Maps embed address>","title"}, ' +
+  '{"type":"synced","block":"<name of a synced block>"}. Upload pictures and files instead of inventing addresses.';
 
 export function createTools(site, { uploadDir } = {}) {
   const entry = async (key) => (await site.call('GET', `/entries?keys=${encodeURIComponent(key)}`))[0];

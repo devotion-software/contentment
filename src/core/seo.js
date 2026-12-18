@@ -15,7 +15,10 @@ import {
   metaTags,
   sitemapXml,
   availabilityOf,
+  jsonLd,
 } from '../seo.js';
+import { parseDocument } from 'htmlparser2';
+import { findAll, findOne, textContent } from 'domutils';
 import { renderHtml, pageDefaults, contentKeys } from '../render.js';
 import { rssXml, atomXml } from '../feeds.js';
 import { insertCode } from './code.js';
@@ -213,6 +216,32 @@ export function setupSeo(ctx) {
     ];
   }
 
+  /**
+   * Questions and answers from accordion blocks marked as questions (FAQ), as structured data, unless the page is
+   * hidden from search engines or already describes its questions (an item's seo.faq).
+   */
+  function faqData(html, meta) {
+    if (!seo || meta.noindex || !html.includes('data-cms-faq') || html.includes('"FAQPage"')) return html;
+    const doc = parseDocument(html);
+    const asked = findAll((n) => n.attribs && Object.hasOwn(n.attribs, 'data-cms-faq'), doc.children).flatMap((box) =>
+      findAll((n) => n.name === 'details', box.children).map((d) => {
+        const q = findOne((n) => n.name === 'summary', d.children);
+        const a = findOne((n) => n.attribs?.class === 'cms-answer', d.children);
+        return [q && textContent(q).trim(), a && textContent(a).replace(/\s+/g, ' ').trim()];
+      }),
+    );
+    const pairs = asked.filter(([q, a]) => q && a).slice(0, 50);
+    if (!pairs.length) return html;
+    const data = {
+      '@context': 'https://schema.org',
+      '@type': 'FAQPage',
+      mainEntity: pairs.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })),
+    };
+    const tag = `<script type="application/ld+json">${jsonLd(data)}</script>\n`;
+    const i = html.search(/<\/head\s*>/i);
+    return i < 0 ? html : html.slice(0, i) + tag + html.slice(i);
+  }
+
   /** Where a page sits, for search results: the home page, then the page itself. */
   function breadcrumbs(meta, at, lang) {
     if (at.path === '/' || !meta.canonical || !meta.title) return null;
@@ -320,7 +349,7 @@ export function setupSeo(ctx) {
     ); // the preview secret is in the address: never send it on
     // Custom CSS and the code snippets admins added for this address.
     // Forms editors built in the dashboard, where the page (or a sections area) has data-cms-form.
-    const synced = await ctx.fillSynced(out, { lang, draft });
+    const synced = faqData(await ctx.fillSynced(out, { lang, draft }), meta);
     const withCode = insertCode(await ctx.fillForms(synced), await ctx.siteCode(at.path, { nonce }));
     return { html: withCode, status: meta.status, preview: !!draft };
   }

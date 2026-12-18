@@ -100,6 +100,13 @@ export const UI_CSS = `
     .sec-cols { display: grid; gap: 8px; }
     .sec-code { width: 100%; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; tab-size: 2; }
     .sec-img { max-height: 90px; max-width: 160px; border-radius: 6px; object-fit: cover; }
+    .sec-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; margin: 8px 0; }
+    .sec-gallery-item { display: grid; gap: 6px; align-content: start; }
+    .sec-table-wrap { overflow-x: auto; margin: 8px 0; }
+    .sec-table { border-collapse: collapse; }
+    .sec-table td { padding: 2px; }
+    .sec-table input { min-width: 110px; margin: 0; }
+    .sec-qa { display: grid; gap: 6px; padding: 8px 0; border-top: 1px solid #e4e7ec; }
     .device { position: fixed; inset: 0; z-index: 2147483001; display: flex; flex-direction: column; background: #e7eaef; font: 13px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif; color: #343a46; }
     .sizebar { padding-right: 12px; column-gap: 10px; }
     .sizebar label { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; color: #343a46; }

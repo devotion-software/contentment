@@ -170,11 +170,22 @@ web server proxy `/cms/` to it.
 ```
 
 **Sections.** An area marked `data-cms-type="sections"` lets editors build part of a page themselves: in editing mode,
-clicking it opens a list where they add, change, reorder and remove text, pictures, 2 to 4 columns, buttons, quotes, dividers
-and **HTML** blocks. An HTML block is hand-written HTML (a `.cms-html` wrapper), cleaned when it is saved: layout tags,
+clicking it opens a list where they add, change, reorder and remove text, pictures, 2 to 4 columns, buttons, quotes, dividers,
+galleries, tables, questions and answers, file downloads, embeds, forms, synced blocks and **HTML** blocks. An HTML block is hand-written HTML (a `.cms-html` wrapper), cleaned when it is saved: layout tags,
 classes, ids, most styles and embeds from YouTube, Vimeo, Google Maps, Google Forms and Calendar and Spotify are kept;
 scripts, event handlers, forms, `<style>`, `url()` and positioning are removed. Any editor can use it, since it cannot run
 code or draw over the rest of the page.
+
+- **Gallery**: pictures in a grid (2 to 5 across) or a row that scrolls sideways (`cms-gallery-grid` or
+  `cms-gallery-slider`, no script), each with an optional caption.
+- **Table**: plain-text cells (up to 100 rows and 12 columns), the first row as headings if wanted, and a caption.
+  Cells copied from a spreadsheet can be pasted into it.
+- **Questions and answers**: an accordion (`<details>`), the answers formatted text. Marked as frequently asked
+  questions, `renderPage` also tells search engines (`FAQPage` structured data).
+- **File download**: a link to a file from the media library, with its type and size.
+- **Embed**: the address of a YouTube or Vimeo video, a Spotify or SoundCloud page, a Loom video or a Google Maps
+  "Embed a map" link. The server works out the provider's player address from it (anything else is refused) and the page
+  shows it in a sandboxed `<iframe>`. A site with a Content-Security-Policy allows those players in `frame-src`.
 
 ```html
 <link rel="stylesheet" href="/cms/sections.css">   <!-- a plain default look; style .cms-text, .cms-columns… yourself -->

@@ -40,7 +40,7 @@ app.use(toNode(cms));          // Express/Connect/node:http: mount BEFORE any bo
 |---|---|
 | `<h1 data-cms="home.title">` | editable plain text |
 | `<div data-cms="home.about" data-cms-type="rich">` | editable formatted text (sanitised) |
-| `<div data-cms="about.more" data-cms-type="sections">` | editors add/reorder text, pictures, columns, buttons, quotes, dividers, synced blocks; frameworks render with `sectionsHtml(value, { synced: await cms.syncedBlocks() })` |
+| `<div data-cms="about.more" data-cms-type="sections">` | editors add/reorder text, pictures, columns, buttons, quotes, dividers, galleries, tables, questions (FAQ), file downloads, embeds (allow-listed providers only), synced blocks; frameworks render with `sectionsHtml(value, { synced: await cms.syncedBlocks() })` |
 | `<img data-cms="home.photo" src alt>` | image picker (type inferred from tag) |
 | `<a data-cms="home.cta" href>` | label + address (type inferred from tag) |
 | `<ul data-cms-collection="posts" data-cms-limit data-cms-sort data-cms-where="category=news"><template>...</template></ul>` | list; `<template>` holds ONE item |

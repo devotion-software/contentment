@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import { isIP } from 'node:net';
 import sanitizeHtml from 'sanitize-html';
 import postcss from 'postcss';
+import { embedFor, EMBED_PROVIDERS } from './embeds.js';
 
 const kdf = promisify(scrypt);
 const COST = { N: 2 ** 15, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
@@ -511,6 +512,56 @@ function cleanBlock(b, opts) {
       // A form built on the dashboard's Forms screen, by its short name.
       if (typeof b.form !== 'string' || !/^[a-z0-9][a-z0-9-]{0,59}$/.test(b.form)) fail('Choose a form');
       return { type: 'form', form: b.form };
+    case 'gallery': {
+      if (!Array.isArray(b.images) || !b.images.length || b.images.length > 40) fail('A gallery has 1 to 40 pictures');
+      const columns = b.columns ?? 3;
+      if (!Number.isInteger(columns) || columns < 2 || columns > 5) fail('A gallery has 2 to 5 columns');
+      return {
+        type: 'gallery',
+        layout: b.layout === 'slider' ? 'slider' : 'grid',
+        columns,
+        images: b.images.map((i) => ({
+          src: safeUrl(i?.src ?? ''),
+          alt: str(i?.alt ?? '', 500),
+          caption: str(i?.caption ?? '', 500),
+          ...(cleanFocus(i?.focus) && { focus: cleanFocus(i.focus) }),
+        })),
+      };
+    }
+    case 'table': {
+      const rows = b.rows;
+      if (!Array.isArray(rows) || !rows.length || rows.length > 100) fail('A table has 1 to 100 rows');
+      const width = Math.max(...rows.map((r) => (Array.isArray(r) ? r.length : 0)));
+      if (width < 1 || width > 12) fail('A table has 1 to 12 columns');
+      return {
+        type: 'table',
+        header: b.header !== false,
+        caption: str(b.caption ?? '', 300),
+        // Every row as wide as the widest: cells are plain text.
+        rows: rows.map((r) => Array.from({ length: width }, (_, i) => str(String((Array.isArray(r) ? r[i] : '') ?? ''), 2000))),
+      };
+    }
+    case 'accordion': {
+      if (!Array.isArray(b.items) || !b.items.length || b.items.length > 50) fail('An accordion has 1 to 50 entries');
+      return {
+        type: 'accordion',
+        faq: b.faq === true,
+        items: b.items.map((x) => ({ question: str(x?.question ?? '', 500), answer: cleanHtml(str(x?.answer ?? '', 20000), opts) })),
+      };
+    }
+    case 'file': {
+      const href = safeUrl(b.href ?? '', { links: true });
+      if (!href) fail('Choose a file');
+      const kind = typeof b.kind === 'string' && /^[A-Za-z0-9]{1,10}$/.test(b.kind) ? b.kind.toUpperCase() : '';
+      const size = Number.isInteger(b.size) && b.size >= 0 && b.size < 2 ** 40 ? b.size : null;
+      return { type: 'file', href, label: str(b.label ?? '', 200), kind, ...(size !== null && { size }) };
+    }
+    case 'embed': {
+      const url = str(b.url ?? '', 2000).trim();
+      const found = embedFor(url);
+      if (!found) fail(`Embeds come from ${EMBED_PROVIDERS.join(', ')}: paste the page's address`);
+      return { type: 'embed', url, title: str(b.title ?? '', 200), ...found };
+    }
     case 'synced':
       // A reusable block: the sections saved once under the page key block:<name>, shown wherever it is placed.
       if (typeof b.block !== 'string' || !SYNCED_NAME.test(b.block)) fail('Choose a synced block');
