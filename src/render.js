@@ -241,6 +241,8 @@ export async function renderHtml(html, data, meta) {
           const pic = paintSized(n, sized, data);
           if (pic && n === root) outer = pic;
         }
+        // Filled with everything published for it (or nothing is), so visitors' browsers need not ask again.
+        if (!insideTemplate(n) && !UNSAFE.has(n.name)) n.attribs['data-cms-rendered'] = '';
       }
     }
     edits.push([root.startIndex, end, render(outer, { encodeEntities: 'utf8' })]);

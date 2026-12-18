@@ -434,7 +434,7 @@ test('adminPath moves the dashboard and every link to it', async (t) => {
   const page = await cms.handle(new Request('https://site.test/editor'));
   assert.equal(page.status, 200);
   assert.match(page.headers.get('content-security-policy'), /frame-ancestors 'none'/);
-  assert.match(await page.text(), /src="\/cms\/client\/admin\/main\.js"/);
+  assert.match(await page.text(), /src="\/cms\/client\/admin\/main\.js\?v=/);
   assert.equal((await cms.handle(new Request('https://site.test/cms/admin'))).status, 404);
   assert.equal(await cms.handle(new Request('https://site.test/editor/x')), null);
   assert.equal((await cms.handle(new Request('https://site.test/editor/media'))).status, 200, 'screens of the dashboard');

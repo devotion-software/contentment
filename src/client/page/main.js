@@ -2,7 +2,7 @@
 // edit (loaded only for them).
 import { ALWAYS_CHECK } from '../config.js';
 import { renderCollections } from './collections.js';
-import { fillSynced, load, paintAll, putContent, watch } from './content.js';
+import { fillSynced, keepServerFilled, load, paintAll, putContent, watch } from './content.js';
 import { showForms } from './forms.js';
 import { showSearch } from './search.js';
 import { showComments } from './comments.js';
@@ -14,6 +14,15 @@ export async function init() {
     me = await api('/me').catch(() => ({}));
     setCsrf(me.csrf ?? null);
   }
+  const visit = async () => {
+    await load('/content', (found) => {
+      for (const [k, v] of Object.entries(found)) putContent(k, v);
+    });
+    paintAll();
+  };
+  // Visitors' content loads while lists are drawn (lists drawn here bring their own content, caught by watch below).
+  if (!me.user) keepServerFilled();
+  const first = me.user ? null : visit().catch((e) => console.warn('[contentment]', e.message));
   const showCollections = () => renderCollections().catch((e) => console.warn('[contentment]', e.message));
   const forms = () => showForms().catch((e) => console.warn('[contentment]', e.message));
   await showCollections();
@@ -30,13 +39,8 @@ export async function init() {
     subtree: true,
   });
   if (me.user) return (await import('./editor.js')).startEditor(me);
-  const visit = async () => {
-    await load('/content', (found) => {
-      for (const [k, v] of Object.entries(found)) putContent(k, v);
-    });
-    paintAll();
-  };
-  await visit();
+  await first;
+  await visit(); // anything the lists added
   // Catch elements that frameworks render after load.
   watch(visit);
 }

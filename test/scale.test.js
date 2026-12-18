@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCMS } from '../src/index.js';
 import { memoryCache } from '../src/records.js';
+import { createStorage } from '../src/storage.js';
 import { setup, ORIGIN } from './helpers.js';
 import { PNG } from './fixtures.js';
 
@@ -230,6 +231,25 @@ async function fakeS3(t) {
       return res.end(req.method === 'HEAD' ? undefined : '<Code>NoSuchKey</Code>');
     }
     res.setHeader('etag', have.etag);
+    if (req.method === 'GET' && req.headers['if-none-match'] === have.etag) {
+      res.statusCode = 304;
+      return res.end();
+    }
+    // One byte range, as S3 answers it.
+    const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
+    if (req.method === 'GET' && range && (range[1] || range[2])) {
+      const size = have.body.length;
+      const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+      const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+      if (start >= size || start > end) {
+        res.statusCode = 416;
+        res.setHeader('content-range', `bytes */${size}`);
+        return res.end();
+      }
+      res.statusCode = 206;
+      res.setHeader('content-range', `bytes ${start}-${end}/${size}`);
+      return res.end(have.body.subarray(start, end + 1));
+    }
     res.setHeader('content-length', have.body.length);
     res.end(req.method === 'HEAD' ? undefined : have.body);
   });
@@ -274,6 +294,21 @@ test('direct uploads to a bucket: the dashboard may reach it, and oversized file
   assert.ok(s3.seen.includes(`HEAD ${staged}`));
   assert.ok(!s3.seen.includes(`GET ${staged}`), 'the oversized file was never downloaded');
   assert.ok(s3.seen.includes(`DELETE ${staged}`));
+});
+
+test('media in a bucket is streamed: the bucket cuts ranges and answers If-None-Match', async (t) => {
+  const s3 = await fakeS3(t);
+  const storage = createStorage({ type: 's3', bucket: 'b', accessKeyId: 'a', secretAccessKey: 's', endpoint: s3.endpoint });
+  const bytes = Buffer.from('0123456789abcdef');
+  await storage.put('media/abc.bin', bytes, { type: 'application/octet-stream' });
+  const text = async (found) => Buffer.from(await new Response(found.body).arrayBuffer()).toString();
+  const all = await storage.stream('media/abc.bin');
+  assert.deepEqual([all.size, all.partial, await text(all)], [16, false, '0123456789abcdef']);
+  const part = await storage.stream('media/abc.bin', { range: 'bytes=4-7' });
+  assert.deepEqual([part.size, part.start, part.end, part.partial, await text(part)], [16, 4, 7, true, '4567']);
+  assert.deepEqual(await storage.stream('media/abc.bin', { range: 'bytes=99-' }), { size: 16, etag: all.etag, unsatisfiable: true });
+  assert.deepEqual(await storage.stream('media/abc.bin', { ifNoneMatch: all.etag }), { notModified: true, etag: all.etag });
+  assert.equal(await storage.stream('media/missing.bin'), null);
 });
 
 test('the memory cache drops the least recently used record, not everything', () => {

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { createCMS } from '../src/index.js';
+import { createStorage, byteRange } from '../src/storage.js';
 import { fetchPublic, isPrivateAddress } from '../src/fetchpublic.js';
 import { PNG } from './fixtures.js';
 
@@ -229,7 +230,7 @@ test('fetchPublic follows redirects and limits the size', async (t) => {
 const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypisom'), Buffer.alloc(64)]);
 
 test('text, CSV, Markdown and video files: checked strictly and served safely', async (t) => {
-  const { call, login, done } = await setup();
+  const { cms, call, login, done } = await setup();
   t.after(done);
   const ed = await login('editor');
   const up = (name, bytes) => call(`/api/media?name=${encodeURIComponent(name)}`, { method: 'POST', as: ed, raw: Buffer.from(bytes) });
@@ -280,6 +281,42 @@ test('text, CSV, Markdown and video files: checked strictly and served safely', 
   assert.equal(tail.headers.get('content-range'), `bytes ${mp4.length - 4}-${mp4.length - 1}/${mp4.length}`);
   assert.equal((await cmsGet(call, path, `bytes=${mp4.length}-`)).status, 416);
   assert.equal((await cmsGet(call, path, 'bytes=0-1,4-5')).status, 200, 'several ranges: the whole file');
+  assert.equal(part.headers.get('content-length'), '8');
+  // An ETag lets the browser ask whether its copy is still current.
+  const whole = await call(path);
+  const etag = whole.headers.get('etag');
+  assert.match(etag, /^"[\w-]+"$/);
+  assert.equal(whole.headers.get('content-length'), String(mp4.length));
+  assert.deepEqual(whole.data, mp4);
+  const again = await cms.handle(new Request(`${ORIGIN}/cms${path}`, { headers: { 'if-none-match': etag } }));
+  assert.equal(again.status, 304);
+  assert.equal(again.headers.get('etag'), etag);
+});
+
+test('storage streams media, and a store that cannot stream reads the whole object', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'contentment-stream-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const bytes = Buffer.from('0123456789abcdef');
+  for (const config of [
+    { type: 'file', dir: join(dir, 'files') },
+    { type: 'sqlite', file: join(dir, 'cms.db') },
+  ]) {
+    const storage = createStorage(config);
+    t.after(() => storage.close?.());
+    await storage.verify();
+    await storage.put('media/abc.bin', bytes, { type: 'application/octet-stream' });
+    const read = async (found) => Buffer.from(await new Response(found.body).arrayBuffer()).toString();
+    const all = await storage.stream('media/abc.bin');
+    assert.deepEqual([all.size, all.partial, await read(all)], [16, false, '0123456789abcdef'], config.type);
+    const part = await storage.stream('media/abc.bin', { range: 'bytes=2-5' });
+    assert.deepEqual([part.start, part.end, part.partial, await read(part)], [2, 5, true, '2345'], config.type);
+    assert.equal(await read(await storage.stream('media/abc.bin', { range: 'bytes=-3' })), 'def');
+    assert.equal((await storage.stream('media/abc.bin', { range: 'bytes=16-' })).unsatisfiable, true);
+    assert.match(all.etag, /^".+"$/);
+    assert.equal(await storage.stream('media/missing.bin'), null);
+  }
+  assert.equal(byteRange('bytes=0-1,4-5', 10), null);
+  assert.deepEqual(byteRange('bytes=8-', 10), { start: 8, end: 9 });
 });
 
 test('uploadTypes limits what can be uploaded', async (t) => {

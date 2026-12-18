@@ -223,7 +223,17 @@ export const ownRecord = (n) => {
   if (!ownRecords.has(k)) ownRecords.set(k, { type: typeOf(n), value: pageOwn.get(k) });
   return ownRecords.get(k);
 };
+// For visitors, an element the server already filled (renderPage marks it data-cms-rendered) is kept as sent: it
+// already shows the published value, with every size's version and the rules that pick one. Editors repaint all.
+let keepServerFill = false;
+export function keepServerFilled() {
+  keepServerFill = true;
+  // Sections the server drew still need their default look.
+  if (document.querySelector('[data-cms][data-cms-rendered] .cms-block')) sectionsStyle();
+}
+const serverFilled = (n) => keepServerFill && n.hasAttribute('data-cms-rendered');
 export function paint(n) {
+  if (serverFilled(n)) return;
   const key = n.dataset.cms;
   if (!pageOwn.has(key)) {
     unwrapSizes(n);
@@ -284,14 +294,20 @@ export async function load(path, use) {
   // Each key in this page's language (and the default one), with its phone and tablet versions.
   const keys = [
     ...new Set(
-      nodes().flatMap((n) =>
-        (here.lang ? [n.dataset.cms, storeKey(n.dataset.cms)] : [n.dataset.cms]).flatMap((k) => [k, `${k}@phone`, `${k}@tablet`]),
-      ),
+      nodes()
+        .filter((n) => !serverFilled(n))
+        .flatMap((n) =>
+          (here.lang ? [n.dataset.cms, storeKey(n.dataset.cms)] : [n.dataset.cms]).flatMap((k) => [k, `${k}@phone`, `${k}@tablet`]),
+        ),
     ),
   ].filter((k) => !asked.has(k) && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}(@[a-z]{2,3})?(@(phone|tablet))?$/.test(k));
   keys.forEach((k) => asked.add(k));
   const extra = PREVIEW && path === '/content' ? `&preview=${PREVIEW}` : '';
-  for (let i = 0; i < keys.length; i += 50) use(await api(`${path}?keys=${encodeURIComponent(keys.slice(i, i + 50).join(','))}${extra}`));
+  const parts = [];
+  for (let i = 0; i < keys.length; i += 50) parts.push(keys.slice(i, i + 50));
+  // All at once; used in order (a translation wins over the original whichever comes first).
+  const found = await Promise.all(parts.map((part) => api(`${path}?keys=${encodeURIComponent(part.join(','))}${extra}`)));
+  found.forEach(use);
 }
 export const watch = (run) =>
   new MutationObserver(() => run().catch((e) => console.warn('[contentment]', e.message))).observe(document.body, {

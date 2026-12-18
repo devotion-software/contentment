@@ -244,6 +244,8 @@ export function setupItems(ctx) {
     const age = draft ? 0 : publicAge;
     const trs = lang ? await translationsOf(c, lang, age) : null;
     let found;
+    // Searched in memory, the rows just listed are the records themselves: no need to read them again.
+    let listed = null;
     if (lang && storage.index && !draft) {
       // Each language has its own rows in the index, under its translations' keys.
       await prepare(c);
@@ -264,6 +266,7 @@ export function setupItems(ctx) {
     } else if (lang) {
       // In another language, what is searched and sorted is the item as it reads in that language.
       const rows = await records.list(`items/${c.name}/`, age);
+      listed = new Map(rows.map((row) => [itemPath(c.name, row.id), row]));
       const now = Date.now();
       found = queryInMemory(
         rows.map((row) => {
@@ -278,7 +281,8 @@ export function setupItems(ctx) {
       for (const key of await storage.index.due(c.name, Date.now())) await reindex(c, key);
       found = await storage.index.query(c.name, q);
     } else {
-      const rows = await records.list(`items/${c.name}/`, draft ? 0 : publicAge);
+      const rows = await records.list(`items/${c.name}/`, age);
+      listed = new Map(rows.map((row) => [itemPath(c.name, row.id), row]));
       const now = Date.now();
       found = queryInMemory(
         rows.map((row) => ({ key: itemPath(c.name, row.id), doc: docOf(c, row, draft, now) })),
@@ -286,7 +290,7 @@ export function setupItems(ctx) {
       );
     }
     // The record itself decides what is published, so a stale index cannot leak a draft.
-    const rows = await Promise.all(found.keys.map((k) => records.read(k, age)));
+    const rows = listed ? found.keys.map((k) => listed.get(k)) : await Promise.all(found.keys.map((k) => records.read(k, age)));
     const items = await expandItems(
       c,
       rows.map((r) => r && publicItem(r, draft, c, lang, trs?.get(r.id))).filter(Boolean),

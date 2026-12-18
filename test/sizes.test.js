@@ -39,15 +39,15 @@ test('phone and tablet versions of page content: saved, drawn on the server, rem
   const { html } = await cms.renderPage(PAGE, { url: '/' });
   assert.match(
     html,
-    /<h1 data-cms="home.title"><span class="cms-size cms-on-desktop cms-on-tablet">Everything you need to know about rescue dogs<\/span><span class="cms-size cms-on-phone">Rescue dogs<\/span><\/h1>/,
+    /<h1 data-cms="home.title" data-cms-rendered><span class="cms-size cms-on-desktop cms-on-tablet">Everything you need to know about rescue dogs<\/span><span class="cms-size cms-on-phone">Rescue dogs<\/span><\/h1>/,
   );
   assert.match(
     html,
-    /<picture data-cms-picture><source media="\(max-width: 639.98px\)" srcset="\/cms\/media\/tall.jpg[^"]*"( sizes="100vw")?><img data-cms="home.photo" src="\/a.jpg" alt><\/picture>/,
+    /<picture data-cms-picture><source media="\(max-width: 639.98px\)" srcset="\/cms\/media\/tall.jpg[^"]*"( sizes="100vw")?><img data-cms="home.photo" src="\/a.jpg" alt data-cms-rendered><\/picture>/,
   );
   assert.match(
     html,
-    /<a data-cms="home.cta" href="\/adopt"><span class="cms-size cms-on-desktop cms-on-phone">Meet the animals waiting for a home<\/span><span class="cms-size cms-on-tablet">Meet them<\/span><\/a>/,
+    /<a data-cms="home.cta" href="\/adopt" data-cms-rendered><span class="cms-size cms-on-desktop cms-on-phone">Meet the animals waiting for a home<\/span><span class="cms-size cms-on-tablet">Meet them<\/span><\/a>/,
   );
   // Published versions come to the page script like any other key.
   const content = await (
@@ -62,7 +62,7 @@ test('phone and tablet versions of page content: saved, drawn on the server, rem
   assert.equal((await api('DELETE', '/entries/home.title@phone')).status, 200);
   assert.equal((await api('DELETE', '/entries/home.title@phone')).status, 404);
   const after = (await cms.renderPage(PAGE, { url: '/' })).html;
-  assert.match(after, /<h1 data-cms="home.title">Everything you need to know about rescue dogs<\/h1>/);
+  assert.match(after, /<h1 data-cms="home.title" data-cms-rendered>Everything you need to know about rescue dogs<\/h1>/);
 });
 
 test('a size version without a desktop one keeps the page’s own HTML for desktop', async (t) => {

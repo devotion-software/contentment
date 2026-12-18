@@ -79,6 +79,8 @@ test('page content and head tags are rendered on the server', async (t) => {
   assert.match(html, /rel="canonical" href="https:\/\/site.test\/"/);
   assert.match(html, /property="og:image" content="https:\/\/site.test\/cms\/media\/a.png"/);
   assert.match(html, /<script data-cms="t">var untouched = 1;<\/script>/);
+  // Filled elements say so, so visitors' browsers do not fetch and repaint them; a <script> is never touched.
+  assert.match(html, /<h1 data-cms="t" data-cms-rendered>/);
   assert.ok(html.includes('<!-- keep   this comment and spacing -->'));
   assert.match(
     html,

@@ -296,10 +296,10 @@ test('renderPage edge cases: implicitly closed tags, <title data-cms>, structure
     listItems: async () => [],
     locale: 'en',
   };
-  assert.equal(await renderHtml('<div><p data-cms="a">x<p>y</div>', d, {}), '<div><p data-cms="a">A!</p><p>y</div>');
-  assert.equal(await renderHtml('<ul><li data-cms="a">x<li>y</ul>', d, {}), '<ul><li data-cms="a">A!</li><li>y</ul>');
+  assert.equal(await renderHtml('<div><p data-cms="a">x<p>y</div>', d, {}), '<div><p data-cms="a" data-cms-rendered>A!</p><p>y</div>');
+  assert.equal(await renderHtml('<ul><li data-cms="a">x<li>y</ul>', d, {}), '<ul><li data-cms="a" data-cms-rendered>A!</li><li>y</ul>');
   const titled = await renderHtml('<html><head><title data-cms="t">old</title></head><body></body></html>', d, { title: 'SEO' });
-  assert.match(titled, /<title data-cms="t">T!<\/title><meta property="og:title"/);
+  assert.match(titled, /<title data-cms="t" data-cms-rendered>T!<\/title><meta property="og:title"/);
   assert.equal(titled.match(/<title/g).length, 1);
   const ld = await renderHtml(
     '<html><head><script type="application/ld+json">{"@type":"BlogPosting"}</script><script type="application/ld+json">{"@type":"Organization"}</script></head><body></body></html>',

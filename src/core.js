@@ -28,6 +28,7 @@ import { setupSettings } from './core/settings.js';
 import { setupSignIn } from './core/signin.js';
 import { setupOverview } from './core/overview.js';
 import { setupCode, defineCustomCode } from './core/code.js';
+import { createAssets } from './core/assets.js';
 import { setupForms } from './core/forms.js';
 import { setupBin } from './core/bin.js';
 import { setupArchives } from './core/archives.js';
@@ -364,27 +365,28 @@ export function createCMS({
     Object.assign(ctx, setup(ctx));
   ctx.handle = handle;
 
-  async function serve(req, url, ip, context) {
-    const path = url.pathname.slice(base.length);
-    const hosted = await ctx.serveHosted(req, url, ip, path);
-    if (hosted) return hosted;
-    if (req.method === 'GET' && Object.hasOwn(STATIC, path)) {
-      const [file, type] = STATIC[path];
-      const headers = { ...BASE_HEADERS, 'content-type': `${type}; charset=utf-8` };
-      let body = await readFile(file, 'utf8');
-      // The browser code's settings. Built-in logins set a hint cookie; with host logins the browser has to ask.
-      if (path === '/client/config.js' && auth) body = body.replace('const ALWAYS_CHECK = false;', 'const ALWAYS_CHECK = true;');
-      if (path === '/client/config.js' && languages)
+  // The browser files, read once. config.js carries this site's settings. Built-in logins set a hint cookie; with
+  // host logins the browser has to ask.
+  const assets = createAssets(STATIC, {
+    async prepare(path, body) {
+      if (path !== '/client/config.js') return body;
+      if (auth) body = body.replace('const ALWAYS_CHECK = false;', 'const ALWAYS_CHECK = true;');
+      if (languages)
         body = body.replace(
           'const LANGUAGES = null;',
           `const LANGUAGES = ${JSON.stringify({ default: languages.default, all: languages.all })};`,
         );
-      if (path === '/client/config.js')
-        body = body
-          .replace('const WIDTHS = [];', `const WIDTHS = ${JSON.stringify((await imagesReady)?.widths ?? [])};`)
-          .replace('const BREAKPOINTS = { phone: 640, tablet: 1024 };', `const BREAKPOINTS = ${JSON.stringify(ctx.breakpoints)};`);
-      return new Response(body, { headers });
-    }
+      return body
+        .replace('const WIDTHS = [];', `const WIDTHS = ${JSON.stringify((await imagesReady)?.widths ?? [])};`)
+        .replace('const BREAKPOINTS = { phone: 640, tablet: 1024 };', `const BREAKPOINTS = ${JSON.stringify(ctx.breakpoints)};`);
+    },
+  });
+
+  async function serve(req, url, ip, context) {
+    const path = url.pathname.slice(base.length);
+    const hosted = await ctx.serveHosted(req, url, ip, path);
+    if (hosted) return hosted;
+    if (req.method === 'GET' && assets.has(path)) return assets.serve(req, url, path);
     const media = await ctx.serveMedia(req, url, path);
     if (media) return media;
     for (const r of routes) {
@@ -446,6 +448,7 @@ export function createCMS({
   }
 
   /** The dashboard page, at adminUrl. */
+  let adminHtml;
   async function adminPage() {
     // Uploads to an S3-compatible bucket go straight from the browser to the bucket.
     const connect = storage.presignOrigin ? `connect-src 'self' ${storage.presignOrigin}; ` : '';
@@ -454,7 +457,17 @@ export function createCMS({
       'content-type': 'text/html; charset=utf-8',
       'content-security-policy': `default-src 'self'; ${connect}img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; ${richText?.embeds ? 'frame-src https://www.youtube-nocookie.com https://player.vimeo.com; ' : ''}object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`,
     };
-    return new Response((await readFile(ADMIN_HTML, 'utf8')).replaceAll('__BASE__', base), { headers });
+    adminHtml ??= Promise.all([readFile(ADMIN_HTML, 'utf8'), assets.version()]).then(([html, v]) =>
+      html
+        .replaceAll('__BASE__', base)
+        .replace('/admin.css"', `/admin.css?v=${v}"`)
+        .replace('/client/admin/main.js"', `/client/admin/main.js?v=${v}"`),
+    );
+    const html = await adminHtml.catch((e) => {
+      adminHtml = undefined;
+      throw e;
+    });
+    return new Response(html, { headers });
   }
 
   /** Web-standard handler. Returns null for URLs outside basePath. */

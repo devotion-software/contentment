@@ -1,11 +1,13 @@
 /*
- * A storage driver has: get(key, {ifNoneMatch}) -> null | {notModified} | {body, etag},
+ * A storage driver has: get(key, {ifNoneMatch, ifStamp?}) -> null | {notModified} | {body, etag},
  * put(key, body, {type, ifMatch, onlyIfNew}) -> etag (throws Conflict), delete(key),
- * list(prefix) -> [{key, etag?, modified}], verify().
+ * list(prefix) -> [{key, etag?, modified}], verify(). Optional: stream(key, {range, ifNoneMatch}) (see byteRange): without
+ * it, createStorage reads the whole object with get.
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, writeFile, rename, unlink, open, stat, link } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { Readable } from 'node:stream';
 import { AwsClient } from 'aws4fetch';
 import { Conflict } from './conflict.js';
 import { databaseStorage, DATABASE_TYPES } from './database.js';
@@ -26,6 +28,29 @@ const checkPrefix = (p) => {
   return p;
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * The part of an object of this size a Range header asks for: null for all of it (no range, or one we do not
+ * serve), { start, end } (inclusive), or { unsatisfiable: true }. One range only.
+ */
+export function byteRange(header, size) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header ?? '');
+  if (!m || !(m[1] || m[2])) return null;
+  const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+  const end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+  return start >= size || start > end ? { unsatisfiable: true } : { start, end };
+}
+
+/**
+ * What stream() answers: null when missing, else { size, etag?, notModified?, unsatisfiable?, start, end, partial,
+ * body (a web ReadableStream or a Buffer) }. This one cuts the part out of a body already in memory.
+ */
+export function partOf(body, range, etag) {
+  const r = byteRange(range, body.length);
+  if (r?.unsatisfiable) return { size: body.length, etag, unsatisfiable: true };
+  const [start, end] = r ? [r.start, r.end] : [0, body.length - 1];
+  return { size: body.length, etag, start, end, partial: !!r, body: r ? body.subarray(start, end + 1) : body };
+}
 
 /*
  * Which version of a file this is, without reading it. Every write renames a new file into place, so the inode
@@ -101,7 +126,7 @@ function fileStorage({ dir = './cms-data' }) {
   }
 
   return {
-    async get(key, { ifNoneMatch } = {}) {
+    async get(key, { ifNoneMatch, ifStamp } = {}) {
       // The stamp comes from the same open file as the body, so the two always belong together.
       let handle;
       try {
@@ -112,11 +137,41 @@ function fileStorage({ dir = './cms-data' }) {
       }
       try {
         const stamp = stampOf(await handle.stat({ bigint: true }));
+        // The caller's copy is this very file (list() trusts stamps the same way): no need to read and hash it.
+        if (ifNoneMatch && ifStamp === stamp) return { notModified: true, stamp };
         const body = await handle.readFile();
         const etag = hash(body);
         return etag === ifNoneMatch ? { notModified: true, stamp } : { body, etag, stamp };
       } finally {
         await handle.close();
+      }
+    },
+    /** Streams a file (or the part asked for) without reading it all first. The ETag comes from the file's stamp. */
+    async stream(key, { range } = {}) {
+      let handle;
+      try {
+        handle = await open(path(key), 'r');
+      } catch (e) {
+        if (e.code === 'ENOENT') return null;
+        throw e;
+      }
+      try {
+        const info = await handle.stat({ bigint: true });
+        const size = Number(info.size);
+        const etag = `"${createHash('sha256').update(stampOf(info)).digest('base64url').slice(0, 27)}"`;
+        const r = byteRange(range, size);
+        if (r?.unsatisfiable) {
+          await handle.close();
+          return { size, etag, unsatisfiable: true };
+        }
+        const [start, end] = r ? [r.start, r.end] : [0, size - 1];
+        // The stream closes the file when it ends, fails or is cancelled (a visitor leaving mid-video).
+        const body = size ? Readable.toWeb(handle.createReadStream({ start, end, autoClose: true })) : Buffer.alloc(0);
+        if (!size) await handle.close();
+        return { size, etag, start, end, partial: !!r, body };
+      } catch (e) {
+        await handle.close().catch(() => {});
+        throw e;
       }
     },
     async put(key, body, { ifMatch, onlyIfNew } = {}) {
@@ -197,6 +252,28 @@ function s3Storage({ bucket, accessKeyId, secretAccessKey, sessionToken, region 
       if (!res.ok) throw await failed(res, 'read');
       return { body: Buffer.from(await res.arrayBuffer()), etag: res.headers.get('etag') };
     },
+    /** Streams an object, or the part asked for: the bucket cuts the range and answers If-None-Match itself. */
+    async stream(key, { range, ifNoneMatch } = {}) {
+      const headers = {};
+      if (range && /^bytes=(\d*)-(\d*)$/.test(range)) headers.range = range;
+      if (ifNoneMatch) headers['if-none-match'] = ifNoneMatch;
+      const res = await client.fetch(at(key), { headers });
+      const etag = res.headers.get('etag') ?? undefined;
+      if (res.status === 304) return { notModified: true, etag };
+      if (res.status === 404) {
+        await res.body?.cancel();
+        return null;
+      }
+      if (res.status === 416) {
+        await res.body?.cancel();
+        return { size: Number(/\/(\d+)$/.exec(res.headers.get('content-range') ?? '')?.[1] ?? 0), etag, unsatisfiable: true };
+      }
+      if (!res.ok) throw await failed(res, 'read');
+      const part = res.status === 206 && /^bytes (\d+)-(\d+)\/(\d+)$/.exec(res.headers.get('content-range') ?? '');
+      if (part) return { size: Number(part[3]), etag, start: Number(part[1]), end: Number(part[2]), partial: true, body: res.body };
+      const size = Number(res.headers.get('content-length'));
+      return { size, etag, start: 0, end: size - 1, partial: false, body: res.body ?? Buffer.alloc(0) };
+    },
     async put(key, body, { type = 'application/octet-stream', ifMatch, onlyIfNew } = {}) {
       const headers = { 'content-type': type };
       if (ifMatch) headers['if-match'] = ifMatch;
@@ -273,6 +350,15 @@ function s3Storage({ bucket, accessKeyId, secretAccessKey, sessionToken, region 
   return driver;
 }
 
+/** A driver that cannot stream (a database) reads the whole object instead. */
+function withStream(driver) {
+  driver.stream ??= async (key, { range } = {}) => {
+    const found = await driver.get(key);
+    return found && partOf(Buffer.from(found.body), range, found.etag ? `"${String(found.etag).replace(/"/g, '')}"` : undefined);
+  };
+  return driver;
+}
+
 function single(config) {
   if (config.type === 'file') return fileStorage(config);
   if (config.type === 's3') return s3Storage(config);
@@ -282,11 +368,12 @@ function single(config) {
 
 /** config.media optionally keeps uploads somewhere else, such as files or a bucket. */
 export function createStorage(config = { type: 'file' }) {
-  const main = single(config);
+  const main = withStream(single(config));
   if (!config.media) return main;
-  const media = single(config.media);
+  const media = withStream(single(config.media));
   const at = (key) => (key.startsWith('media/') ? media : main);
   return {
+    stream: (key, options) => at(key).stream(key, options),
     index: main.index,
     presign: media.presign?.bind(media),
     presignOrigin: media.presignOrigin,

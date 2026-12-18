@@ -89,7 +89,7 @@ export function createRecords(storage, shared, invalidation = null) {
     const hit = await cache.get(key);
     if (hit && Date.now() - hit.at < maxAge) return hit;
     const at = Date.now();
-    const found = await storage.get(key, { ifNoneMatch: hit?.etag });
+    const found = await storage.get(key, { ifNoneMatch: hit?.etag, ...(hit?.stamp && { ifStamp: hit.stamp }) });
     if (found?.notModified) return remember(key, hit.data, hit.etag, at, found.stamp);
     return found ? remember(key, JSON.parse(found.body), found.etag, at, found.stamp) : remember(key, null, undefined, at);
   }

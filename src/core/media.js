@@ -1,6 +1,7 @@
 // The media library: uploads, direct uploads to S3-compatible buckets, deleting, and serving files (with smaller copies).
 import * as s from '../security.js';
-import { Conflict } from '../storage.js';
+import { Conflict, partOf } from '../storage.js';
+import { matchesEtag } from './assets.js';
 import { HttpError, BASE_HEADERS, readBody, json, readJson, forTokens, UPLOAD_SCOPE, MEDIA_SCOPE } from './shared.js';
 import { allowsMedia } from '../access.js';
 import { fetchPublic } from '../fetchpublic.js';
@@ -24,6 +25,9 @@ export function cleanFolder(v) {
     throw new HttpError(400, 'A folder name is at most 60 characters on one line');
   return name;
 }
+
+/** An ETag as HTTP wants it (quoted), from whatever form a driver gives. */
+const quoted = (etag) => (etag ? `"${String(etag).replace(/^W\//, '').replace(/"/g, '')}"` : undefined);
 
 export function setupMedia(ctx) {
   const { route, storage, records, base, maxUploadBytes, imagesReady, publicAge, uploadTypes } = ctx;
@@ -424,51 +428,59 @@ export function setupMedia(ctx) {
     if (m && m.file !== media[1]) m = null;
     const wanted = media ? media[1] : chosen[1];
     if (!m && PATH.test(wanted)) m = (await records.list('meta/', publicAge)).find((o) => !o.binned && o.paths?.includes(wanted)) ?? null;
-    const object = m && !m.pending && !m.binned && (await storage.get(`media/${m.file}`));
-    if (!object) throw new HttpError(404, 'Not found');
-    let { body, mime } = { body: object.body, mime: m.mime };
+    if (!m || m.pending || m.binned) throw new HttpError(404, 'Not found');
+    const range = req.headers.get('range');
+    const ifNoneMatch = req.headers.get('if-none-match');
+    const answer = (found, mime) => {
+      if (!found) throw new HttpError(404, 'Not found');
+      const headers = {
+        ...BASE_HEADERS,
+        // Text of every kind is sent as plain text, so a browser never runs or renders it as anything else.
+        'content-type': mime.startsWith('text/') ? 'text/plain; charset=utf-8' : mime,
+        'cache-control': 'public, max-age=86400',
+        'content-security-policy': "default-src 'none'; sandbox",
+        'accept-ranges': 'bytes',
+        ...(m.mime === 'application/pdf' && { 'content-disposition': 'attachment' }),
+        ...(found.etag && { etag: found.etag }),
+      };
+      // Unchanged since the browser last had it.
+      if (found.notModified || (found.etag && matchesEtag(ifNoneMatch, [found.etag]))) {
+        if (found.body && !Buffer.isBuffer(found.body)) found.body.cancel().catch(() => {});
+        return new Response(null, { status: 304, headers });
+      }
+      // Part of a file (video players ask for parts to start quickly and to seek): one range only.
+      if (found.unsatisfiable)
+        return new Response(null, { status: 416, headers: { ...headers, 'content-range': `bytes */${found.size}` } });
+      headers['content-length'] = String(found.end - found.start + 1);
+      if (!found.partial) return new Response(found.body, { headers });
+      return new Response(found.body, {
+        status: 206,
+        headers: { ...headers, 'content-range': `bytes ${found.start}-${found.end}/${found.size}` },
+      });
+    };
     // ?w=640 gives a smaller copy, made once and kept. Only the listed widths are allowed, and never an enlargement.
     const w = Number(url.searchParams.get('w'));
     const images = Number.isInteger(w) && m.mime.startsWith('image/') && m.mime !== 'image/gif' ? await imagesReady : null;
     if (images?.widths.includes(w) && m.width > w) {
       const key = `media/${m.id}-${w}.webp`;
-      let made = await storage.get(key);
-      if (!made) {
-        try {
-          const bytes = await images.variant(object.body, w);
-          await storage.put(key, bytes, { type: 'image/webp', onlyIfNew: true }).catch((e) => {
-            if (!(e instanceof Conflict)) throw e;
-          });
-          made = { body: bytes };
-        } catch (e) {
-          console.error('[contentment] could not resize an image:', e.message);
-        }
+      // The copy is looked for first: the original is only read when the copy has to be made.
+      const made = await storage.get(key);
+      if (made) return answer(partOf(Buffer.from(made.body), range, quoted(made.etag)), 'image/webp');
+      const original = await storage.get(`media/${m.file}`);
+      if (!original) throw new HttpError(404, 'Not found');
+      try {
+        const bytes = await images.variant(original.body, w);
+        const etag = await storage.put(key, bytes, { type: 'image/webp', onlyIfNew: true }).catch((e) => {
+          if (!(e instanceof Conflict)) throw e;
+        });
+        return answer(partOf(Buffer.from(bytes), range, quoted(etag)), 'image/webp');
+      } catch (e) {
+        console.error('[contentment] could not resize an image:', e.message);
+        return answer(partOf(Buffer.from(original.body), range, quoted(original.etag)), m.mime);
       }
-      if (made) ({ body, mime } = { body: made.body, mime: 'image/webp' });
     }
-    const headers = {
-      ...BASE_HEADERS,
-      // Text of every kind is sent as plain text, so a browser never runs or renders it as anything else.
-      'content-type': mime.startsWith('text/') ? 'text/plain; charset=utf-8' : mime,
-      'cache-control': 'public, max-age=86400',
-      'content-security-policy': "default-src 'none'; sandbox",
-      'accept-ranges': 'bytes',
-      ...(m.mime === 'application/pdf' && { 'content-disposition': 'attachment' }),
-    };
-    // Part of a file (video players ask for parts to start quickly and to seek): one range only.
-    const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') ?? '');
-    if (range && (range[1] || range[2])) {
-      const total = body.length;
-      const start = range[1] ? Number(range[1]) : Math.max(0, total - Number(range[2]));
-      const end = range[1] && range[2] ? Math.min(Number(range[2]), total - 1) : total - 1;
-      if (start >= total || start > end)
-        return new Response(null, { status: 416, headers: { ...headers, 'content-range': `bytes */${total}` } });
-      return new Response(body.subarray(start, end + 1), {
-        status: 206,
-        headers: { ...headers, 'content-range': `bytes ${start}-${end}/${total}` },
-      });
-    }
-    return new Response(body, { headers });
+    // The file itself is streamed (and only the part asked for), never read into memory whole.
+    return answer(await storage.stream(`media/${m.file}`, { range, ifNoneMatch }), m.mime);
   }
 
   return { serveMedia, eraseMedia, unbinMedia, mediaRow, importFile };

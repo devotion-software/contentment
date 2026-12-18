@@ -286,6 +286,27 @@ test('two instances sharing storage lose no edits', async (t) => {
   assert.deepEqual([a.status, b.status].sort(), [200, 409]);
 });
 
+test('file storage: an unchanged file is not read again, a changed one is', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cms-stamp-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const storage = createStorage({ type: 'file', dir });
+  const etag = await storage.put('entries/a.json', '{"v":1}', { type: 'application/json' });
+  const first = await storage.get('entries/a.json');
+  assert.equal(first.etag, etag);
+  assert.ok(first.stamp);
+  assert.deepEqual(await storage.get('entries/a.json', { ifNoneMatch: etag, ifStamp: first.stamp }), {
+    notModified: true,
+    stamp: first.stamp,
+  });
+  // A stamp alone is not enough: the caller must hold a copy.
+  assert.equal(String((await storage.get('entries/a.json', { ifStamp: first.stamp })).body), '{"v":1}');
+  // Every write puts a new file in place, so the old stamp no longer matches and the new body is read.
+  await storage.put('entries/a.json', '{"v":2}', { type: 'application/json', ifMatch: etag });
+  const next = await storage.get('entries/a.json', { ifNoneMatch: etag, ifStamp: first.stamp });
+  assert.equal(String(next.body), '{"v":2}');
+  assert.notEqual(next.stamp, first.stamp);
+});
+
 test('bad storage settings are refused', () => {
   assert.throws(() => createCMS({ storage: { type: 's3', bucket: 'b' } }), /needs accessKeyId/);
   const keys = { type: 's3', bucket: 'b', accessKeyId: 'a', secretAccessKey: 's' };
@@ -547,11 +568,46 @@ test(
   },
 );
 
+test('the browser code is cached: versioned imports, ETags, compression', async (t) => {
+  const { cms, done } = await setup();
+  t.after(done);
+  const get = (path, headers = {}) => cms.handle(new Request(ORIGIN + path, { headers }));
+  const main = await get('/cms/client/page/main.js');
+  const text = await main.text();
+  const v = text.match(/from '\.\/content\.js\?v=([0-9a-f]{16})'/)?.[1];
+  assert.ok(v, 'imports carry the version');
+  // Every relative import carries it, so a module from one release never loads one from another.
+  assert.deepEqual(
+    [...text.matchAll(/(?:from|import\()\s*'(\.[^']+)'/g)].filter(([, s]) => !s.endsWith(`?v=${v}`)),
+    [],
+  );
+  // Asked for without the version (as a site links client.js): checked on each use.
+  assert.equal(main.headers.get('cache-control'), 'no-cache');
+  assert.equal(main.headers.get('x-content-type-options'), 'nosniff');
+  const again = await get('/cms/client/page/main.js', { 'if-none-match': main.headers.get('etag') });
+  assert.equal(again.status, 304);
+  assert.equal(await again.text(), '');
+  // With the current version: kept for good.
+  assert.match((await get(`/cms/client/page/main.js?v=${v}`)).headers.get('cache-control'), /immutable/);
+  assert.equal((await get('/cms/client/page/main.js?v=0000000000000000')).headers.get('cache-control'), 'no-cache');
+  // Compressed when the browser accepts it, and the dashboard page links the versioned files.
+  const br = await get('/cms/client/page/editor.js', { 'accept-encoding': 'gzip, deflate, br' });
+  assert.equal(br.headers.get('content-encoding'), 'br');
+  assert.equal(br.headers.get('vary'), 'accept-encoding');
+  const gz = await get('/cms/client/page/editor.js', { 'accept-encoding': 'gzip, br;q=0' });
+  assert.equal(gz.headers.get('content-encoding'), 'gzip');
+  const { gunzipSync } = await import('node:zlib');
+  assert.match(gunzipSync(Buffer.from(await gz.arrayBuffer())).toString(), /export async function startEditor/);
+  assert.equal((await get('/cms/client/page/editor.js', { 'if-none-match': `W/${gz.headers.get('etag')}` })).status, 304);
+  const admin = await (await get('/cms/admin')).text();
+  assert.ok(admin.includes(`/cms/client/admin/main.js?v=${v}"`) && admin.includes(`/cms/admin.css?v=${v}"`));
+});
+
 test('the browser code: client.js loads its modules, and every module file is served', async (t) => {
   const { cms, done } = await setup();
   t.after(done);
   const loader = await cms.handle(new Request(ORIGIN + '/cms/client.js'));
-  assert.match(await loader.text(), /import\(`\$\{BASE\}\/client\/page\/main\.js`\)/);
+  assert.match(await loader.text(), /import\(`\$\{BASE\}\/client\/page\/main\.js\?v=[0-9a-f]{16}`\)/);
   const dir = new URL('../src/client/', import.meta.url).pathname;
   const files = readdirSync(dir, { recursive: true }).filter((f) => f.endsWith('.js') && f.includes('/'));
   assert.ok(files.length > 30);
