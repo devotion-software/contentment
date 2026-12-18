@@ -25,6 +25,15 @@ const USAGE = `Usage: contentment <command> [options]
   export <file|->                write everything (content, uploads, history, accounts) to one file
                                  --without-users leaves out accounts and API tokens
   import <file>                  restore an export into an EMPTY store (--force merges over existing data)
+  import-wordpress <file.xml|https://site>
+                                 bring in a WordPress site from its export file (Tools → Export) or its
+                                 public REST API: posts, pages, categories, tags, pictures, authors, redirects
+                                 --as <email>         who is importing (a publisher or admin here; required)
+                                 --collection <name>  where posts go (default posts)
+                                 --uploads <folder>   a copy of wp-content/uploads, instead of downloading files
+                                 --publish            publish what was published there (default: drafts)
+                                 --dry-run            report what would be added, change nothing
+                                 --no-redirects       do not add redirects from the old addresses
 
 Options:
   --config <file>   a module whose default export is the createCMS options
@@ -54,7 +63,9 @@ const flag = (name) => {
     argv
       .splice(
         i,
-        i + 1 < argv.length && !argv[i + 1].startsWith('-') && !['--json', '--force', '--without-users', '--help', '-h'].includes(name)
+        i + 1 < argv.length &&
+          !argv[i + 1].startsWith('-') &&
+          !['--json', '--force', '--without-users', '--help', '-h', '--publish', '--dry-run', '--no-redirects'].includes(name)
           ? 2
           : 1,
       )
@@ -66,6 +77,14 @@ const force = !!flag('--force');
 const withoutUsers = !!flag('--without-users');
 const configPath = flag('--config');
 const help = !!flag('--help') || !!flag('-h');
+const wpOptions = {
+  as: flag('--as'),
+  collection: flag('--collection'),
+  uploads: flag('--uploads'),
+  publish: !!flag('--publish'),
+  dryRun: !!flag('--dry-run'),
+  redirects: !flag('--no-redirects'),
+};
 if (configPath === true) {
   console.error('--config needs a file, for example --config contentment.config.js');
   process.exit(1);
@@ -119,8 +138,9 @@ if (
     'verify-log',
     'export',
     'import',
+    'import-wordpress',
   ].includes(command) ||
-  (['create-user', 'reset-password', 'reset-2fa', 'reset-passkeys', 'export', 'import'].includes(command) && !rest[0])
+  (['create-user', 'reset-password', 'reset-2fa', 'reset-passkeys', 'export', 'import', 'import-wordpress'].includes(command) && !rest[0])
 ) {
   console.log(USAGE);
   process.exit(command ? 1 : 0);
@@ -189,6 +209,22 @@ try {
       const lines = () => createInterface({ input: createReadStream(rest[0]), crlfDelay: Infinity });
       const result = await cms.importBundle(lines, { force });
       console.log(`Imported ${result.records} records. Checked completely before writing.`);
+    } else if (command === 'import-wordpress') {
+      const source = /^https?:\/\//.test(rest[0]) ? { url: rest[0] } : { xml: await readFile(rest[0], 'utf8') };
+      const options = Object.fromEntries(Object.entries(wpOptions).filter(([, v]) => v !== undefined && v !== true));
+      for (const k of ['publish', 'dryRun', 'redirects']) options[k] = wpOptions[k];
+      const report = await cms.importWordPress(source, options);
+      if (asJson) print(report);
+      else {
+        const verb = report.dryRun ? 'Would add' : 'Added';
+        console.log(
+          `${verb} ${report.posts} posts, ${report.pages} pages, ${report.terms} categories and tags, ${report.authors} authors, ${report.files} files and ${report.redirects} redirects.`,
+        );
+        if (report.existing) console.log(`${report.existing} were already here and were left as they are.`);
+        for (const s of report.skipped) console.log(`Skipped ${s.kind} "${s.title}": ${s.reason}`);
+        if (!report.dryRun && !options.publish)
+          console.log('Everything is a draft, shared with everyone who edits: publish from the dashboard.');
+      }
     } else if (command === 'list') print(await cms.entries());
     else if (command === 'doctor') {
       const o = await options();

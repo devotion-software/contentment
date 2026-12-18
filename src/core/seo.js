@@ -498,5 +498,14 @@ export function setupSeo(ctx) {
     return json({ ok: true });
   });
 
-  return { renderPage, metadata, headTags, sitemap, feedAt, redirectFor };
+  /** Adds a redirect from an import, unless that old address already has one. True when added. */
+  async function importRedirect(r, by) {
+    const clean = await cleanRedirect(r);
+    if (exists(await records.read(redirectPath(clean.from)))) return false;
+    if ((await storage.list('redirects/')).length >= MAX_REDIRECTS) throw new HttpError(400, `At most ${MAX_REDIRECTS} redirects`);
+    await records.update(redirectPath(clean.from), () => ({ ...clean, by, createdAt: Date.now() }));
+    return true;
+  }
+
+  return { renderPage, metadata, headTags, sitemap, feedAt, redirectFor, importRedirect };
 }

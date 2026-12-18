@@ -688,6 +688,39 @@ handle "not found". Loops, paths under `/cms` and non-https targets are refused.
 (`/blog/*` to `/news/*` sends `/blog/2024/bread` to `/news/2024/bread`), or leave it off to send them all to one page. An exact
 address wins over a folder, and a deeper folder over a shallower one.
 
+## Moving from WordPress
+
+Declare the collections first (posts, and the categories, tags and authors they point to: see Categories and tags), then
+bring the old site in from its export file (WordPress: Tools → Export → All content) or, for what the public can read,
+straight from the live site's REST API:
+
+```bash
+npx contentment import-wordpress export.xml --config contentment.config.js --as you@example.com --uploads ./wp-content/uploads --dry-run
+npx contentment import-wordpress export.xml --config contentment.config.js --as you@example.com --uploads ./wp-content/uploads
+npx contentment import-wordpress https://old.example.com --config contentment.config.js --as you@example.com --publish
+```
+
+- **Posts** go into `posts` (`--collection` for another): title, content (the first rich text or sections field, or one
+  named body or content), excerpt (a field named excerpt, summary, intro or description), date, featured picture (an
+  image field), category and tags (relation fields to collections whose names have "categ" and "tag" in them) and author
+  (a relation to an authors collection, which gets one item per author, or a text field named author). Code can choose:
+  `cms.importWordPress(source, { fields: { body: 'content', author: null } })`.
+- **Pages** go to the Pages screen, at their old addresses. **Categories and tags** become items of their collections,
+  with the same slugs. Uncategorized is left out.
+- **Pictures and files** are read from a copy of `wp-content/uploads` (`--uploads`) or downloaded from their public
+  addresses, then checked exactly like uploads: kinds this site does not take (SVG, for one) are skipped and reported.
+  Each keeps its old place as its readable address (`/cms/media/2023/05/bread.jpg`). Pictures and links inside posts
+  are pointed at their new addresses; block comments, shortcodes and responsive copies are dropped, and all HTML is
+  cleaned as for any rich text.
+- **Authors** whose email belongs to someone here own their posts; otherwise the importing person does.
+- Everything comes in as **drafts**, shared with everyone who edits, unless `--publish`: then what was published in
+  WordPress is published here with its original date, and **redirects** (301) are added from the old addresses of posts
+  and category pages (`--no-redirects` to skip). Private, trashed and other kinds of WordPress posts are not imported.
+- **Run it again safely**: anything whose slug (or file address) is already here is left as it is. `--dry-run` reports
+  what would be added without changing anything, and `--json` prints the report.
+
+The person named by `--as` must be a publisher or admin here (with your own `auth`, any address is accepted).
+
 ## Telling other systems: webhooks and onPublish
 
 ```js

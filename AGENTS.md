@@ -119,6 +119,10 @@ To set the server up for a user: create a token under Account → API tokens (pr
 
 ## Content from scripts (migrations, seeding)
 
+Moving a WordPress site: declare the collections in code first, then `npx contentment import-wordpress <export.xml or
+https://site> --config ... --as <publisher email> [--uploads <wp-content/uploads copy>]`. Run `--dry-run` first and show the
+user the report. It imports drafts; add `--publish` (which also adds redirects) only when the user asks.
+
 `npx contentment list` prints every entry as JSON (drafts included). To create content, use the MCP server, the HTTP API as a
 signed-in publisher, or the dashboard; there is no unauthenticated write path by design. `cms.getContent(keys?)` and
 `cms.find()` read published content only.

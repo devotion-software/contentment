@@ -625,6 +625,33 @@ export interface CMS {
   userCount(): Promise<number>;
   exportBundle(options?: { users?: boolean }): AsyncIterable<string>;
   importBundle(lines: () => AsyncIterable<string>, options?: { force?: boolean }): Promise<unknown>;
+  /** Brings in a WordPress site from its export file ({ xml }) or public REST API ({ url }). Drafts unless publish. */
+  importWordPress(
+    source: { xml: string } | { url: string },
+    options: {
+      /** Who is importing: a publisher or admin's email. */
+      as: string;
+      collection?: string;
+      /** Which field takes which part of a post (null: none). */
+      fields?: Partial<Record<'title' | 'body' | 'excerpt' | 'date' | 'image' | 'category' | 'tags' | 'author', string | null>>;
+      publish?: boolean;
+      dryRun?: boolean;
+      /** A copy of wp-content/uploads, read instead of downloading files. */
+      uploads?: string;
+      media?: boolean;
+      redirects?: boolean;
+    },
+  ): Promise<{
+    dryRun: boolean;
+    posts: number;
+    pages: number;
+    terms: number;
+    authors: number;
+    files: number;
+    redirects: number;
+    existing: number;
+    skipped: { kind: string; title: string; reason: string }[];
+  }>;
   /** For a valid preview link, whose drafts it shows ({ by }); otherwise false. Pass it on as `draft`. */
   previewOk(token: string): Promise<false | { by: string }>;
   imagesEnabled(): Promise<boolean>;

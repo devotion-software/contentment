@@ -364,6 +364,21 @@ export function setupMedia(ctx) {
     await eraseMedia(id);
     return json({ ok: true });
   });
+  /**
+   * Adds a file from an import, checked like any upload. `path` (its old address, "2023/05/bread.jpg") becomes its
+   * readable address when free; a file already there at that address is used instead of adding it again.
+   */
+  async function importFile(bytes, { name, alt = '', path = null, dryRun = false }) {
+    path = path && PATH.test(path.toLowerCase()) ? path.toLowerCase() : null;
+    const existing = path && (await records.list('meta/')).find((o) => !o.pending && !o.binned && o.paths?.includes(path));
+    if (existing) return { ...mediaRow(existing), existed: true };
+    const checked = await checkFile(bytes, name);
+    if (dryRun) return { url: null, existed: false };
+    const m = await addFile(checked, { name, alt });
+    if (!path || path.split('.').pop() !== extOf(m) || (await records.read(`meta/${path.split('/').pop().split('.')[0]}.json`)))
+      return { ...mediaRow(m), existed: false };
+    return { ...mediaRow(await records.update(`meta/${m.id}.json`, (row) => ({ ...row, path, paths: [path] }))), existed: false };
+  }
   /** Removes a file for good, with its smaller copies. */
   async function eraseMedia(id) {
     const gone = await records.read(`meta/${id}.json`);
@@ -441,5 +456,5 @@ export function setupMedia(ctx) {
     return new Response(body, { headers });
   }
 
-  return { serveMedia, eraseMedia, unbinMedia, mediaRow };
+  return { serveMedia, eraseMedia, unbinMedia, mediaRow, importFile };
 }

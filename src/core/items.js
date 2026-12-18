@@ -35,6 +35,7 @@ import {
   COLLECTION_SCOPE,
   ITEM_SCOPE,
   NEW_ITEM_SCOPE,
+  versionId,
 } from './shared.js';
 import { ownerOf, draftsOf, personal, checkOwnRev, checkSeenRev, setOwnDraft, describeFor, visibleTo, previewValue } from './drafts.js';
 
@@ -619,6 +620,31 @@ export function setupItems(ctx) {
     return json({ removed: true, binned: !!ctx.binDays });
   });
 
+  /**
+   * Adds an item from an import (WordPress): cleaned like any saved value, at its own slug. When that slug is taken the
+   * item is left alone and reported as already there, so running an import again adds nothing twice. Published items
+   * keep their original date; drafts belong to `owner` and are shared with everyone who edits.
+   */
+  async function importItem(c, value, { slug: wanted, owner, by, createdAt = Date.now(), publishAt = null, dryRun = false }) {
+    const clean = cleanItem(c, value, richOpts);
+    const slug = slugify(wanted || clean[c.titleField]);
+    if (!slug) throw new HttpError(400, 'It has no title or address');
+    const held = await records.read(slugKey(c, slug));
+    if (held) return { id: held.id, slug, existed: true };
+    if (dryRun) return { id: null, slug, existed: false };
+    if (c.name === 'site-pages' && publishAt !== null && ctx.checkPagePath) await ctx.checkPagePath(null, clean);
+    const id = randomBytes(12).toString('hex');
+    const got = await claimSlug(c, slug, id);
+    const now = Date.now();
+    const row = { id, slug: got, createdAt, createdBy: owner, rev: 1, releases: [], drafts: {}, updatedAt: now, updatedBy: by };
+    if (publishAt !== null) {
+      Object.assign(row, { firstPublished: publishAt, seq: 1 });
+      row.releases.push({ id: versionId(publishAt), seq: 1, value: clean, publishAt, by });
+    } else row.drafts[owner] = { value: clean, rev: 1, at: now, by, share: 'all' };
+    await records.create(itemPath(c.name, id), row);
+    return { id, slug: got, existed: false };
+  }
+
   /** Removes an item for good: its record, history, address and translations. */
   async function eraseItem(c, id, slug = null) {
     const path = itemPath(c.name, id);
@@ -770,5 +796,6 @@ export function setupItems(ctx) {
     tree,
     eraseItem,
     unbinItem,
+    importItem,
   };
 }

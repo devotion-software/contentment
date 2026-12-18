@@ -30,6 +30,7 @@ import { setupCode, defineCustomCode } from './core/code.js';
 import { setupForms } from './core/forms.js';
 import { setupBin } from './core/bin.js';
 import { setupArchives } from './core/archives.js';
+import { setupWordPress } from './core/wordpress.js';
 import { defineBreakpoints } from './sizes.js';
 import { defineMail } from './mail.js';
 
@@ -321,6 +322,7 @@ export function createCMS({
     setupForms,
     setupBin,
     setupArchives,
+    setupWordPress,
   ])
     Object.assign(ctx, setup(ctx));
   ctx.handle = handle;
@@ -529,6 +531,8 @@ export function createCMS({
     checkStorage,
     exportBundle: ctx.exportBundle,
     importBundle: ctx.importBundle,
+    /** Imports a WordPress site: importWordPress({ xml } | { url }, { as, collection, fields, publish, dryRun, uploads }). */
+    importWordPress: (source, options) => ctx.importWordPress(source, options),
     entries: ctx.entries,
     userCount: ctx.userCount,
     redirect: ctx.redirectFor,
