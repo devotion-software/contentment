@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { createStorage } from './storage.js';
 import { defineSso, createSsoClient } from './sso.js';
+import { createSamlClient } from './saml.js';
 import { createRecords, defineInvalidation } from './records.js';
 import * as s from './security.js';
 import { defineLanguages, defineSeo } from './seo.js';
@@ -213,8 +214,7 @@ export function createCMS({
   for (const c of collections.values())
     if (c.feed && [c.feed.path, c.feed.atom].some((p) => p.startsWith(`${basePath.replace(/\/+$/, '')}/`)))
       throw new TypeError(`Collection "${c.name}": its feed cannot be under ${basePath}`);
-  const ssoConfig = defineSso(ssoOption, { auth, origin, roles: ['editor', 'publisher', 'admin'] });
-  const sso = ssoConfig && createSsoClient(ssoConfig);
+  const ssoConfig = defineSso(ssoOption, { auth, origin, base: basePath.replace(/\/+$/, ''), roles: ['editor', 'publisher', 'admin'] });
   const languages = defineLanguages(languageOption);
   const richOpts = { embeds: !!richText?.embeds };
   // Optional: the host site signs people in and we only ask who they are.
@@ -227,6 +227,7 @@ export function createCMS({
   const signIn = auth ? new Set() : defineSignIn(signInOption, { mail, origin });
   const storage = createStorage(storageConfig);
   const records = createRecords(storage, cache, defineInvalidation(invalidationOption));
+  const sso = ssoConfig && (ssoConfig.saml ? createSamlClient(ssoConfig.saml, { records }) : createSsoClient(ssoConfig));
   const hooks = createHooks({ webhooks: defineWebhooks(webhookConfig), onPublish, store: records });
   const imagesReady = createImages(imageOption);
   const limitStore = defineLimitStore(rateLimitOption);
@@ -246,8 +247,16 @@ export function createCMS({
    *   { upload: true } adding a file, { media: i } changing or removing the file with that id.
    */
   const route = (method, pattern, access, fn) => {
-    const { role = null, tokens = false, scope, quiet } = access !== null && typeof access === 'object' ? access : { role: access };
-    routes.push({ method, pattern, re: new RegExp(`^/api${pattern}$`), role, tokens, scope, quiet, fn });
+    const {
+      role = null,
+      tokens = false,
+      scope,
+      quiet,
+      crossSite = false,
+    } = access !== null && typeof access === 'object' ? access : { role: access };
+    // crossSite: another site's page posts here (the SAML answer). Such a route never sees a session.
+    if (crossSite && role) throw new TypeError('A route other sites post to cannot need a session');
+    routes.push({ method, pattern, re: new RegExp(`^/api${pattern}$`), role, tokens, scope, quiet, crossSite, fn });
   };
   // Accounts, passwords and sessions exist only with built-in logins.
   const builtIn = (...args) => {
@@ -383,10 +392,11 @@ export function createCMS({
       if (!match) continue;
       // CSRF: every state change must come from this origin, and signed-in ones need the token.
       const mutating = req.method !== 'GET';
-      if (mutating && req.headers.get('origin') !== (origin ?? url.origin)) throw new HttpError(403, 'Cross-origin request refused');
+      if (mutating && !r.crossSite && req.headers.get('origin') !== (origin ?? url.origin))
+        throw new HttpError(403, 'Cross-origin request refused');
       // Public content needs no session lookup.
       const user =
-        path === '/api/content' || path.startsWith('/api/public/') || path.startsWith('/api/form/')
+        r.crossSite || path === '/api/content' || path.startsWith('/api/public/') || path.startsWith('/api/form/')
           ? null
           : auth
             ? await ctx.externalSession(req, context)

@@ -75,6 +75,7 @@
     "@axe-core/playwright": "^4.14.1",
     "@eslint/js": "^10.0.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@node-saml/node-saml": "^5.2.0",
     "@playwright/test": "^1.66.0",
     "@types/node": "^24.19.5",
     "eslint": "^10.17.0",
@@ -87,22 +88,26 @@
     "typescript": "^5.9.3"
   },
   "peerDependencies": {
+    "@node-saml/node-saml": "^5.2.0",
     "mariadb": "^3",
     "nodemailer": "^6 || ^7 || ^8 || ^9 || ^10",
     "pg": "^8",
     "sharp": "^0.34 || ^0.35"
   },
   "peerDependenciesMeta": {
+    "@node-saml/node-saml": {
+      "optional": true
+    },
     "mariadb": {
+      "optional": true
+    },
+    "nodemailer": {
       "optional": true
     },
     "pg": {
       "optional": true
     },
     "sharp": {
-      "optional": true
-    },
-    "nodemailer": {
       "optional": true
     }
   }

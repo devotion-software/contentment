@@ -1030,6 +1030,34 @@ The first single sign-on ties an account to that provider identity (issuer and s
 refused, so a reused or claimed address cannot take the account over. People who turned on two-step sign-in in the dashboard still enter their
 code after the provider signs them in.
 
+**Single sign-on (SAML 2.0).** For providers that offer SAML rather than OpenID Connect (Okta, Microsoft Entra ID, Google Workspace,
+OneLogin, ADFS, JumpCloud and others). Install the optional package that checks signed XML (`npm install @node-saml/node-saml`), then:
+
+```js
+createCMS({
+  origin: 'https://example.com',
+  sso: {
+    saml: {
+      entryPoint: 'https://idp.example.com/sso/saml',   // the provider's sign-in (SSO) address
+      idpIssuer: 'https://idp.example.com/entity',       // the provider's entity ID
+      idpCert: process.env.SAML_IDP_CERT,                // its signing certificate (PEM), or a list while it rotates
+    },
+    label: 'Okta', defaultRole: 'editor', allowedDomains: ['example.com'],
+  },
+});
+```
+
+Give the provider this site's metadata address, `https://example.com/cms/api/sso/metadata`, or enter by hand: entity ID (audience) that
+same address, and reply (ACS) address `https://example.com/cms/api/sso/callback`, HTTP-POST. Ask for the NameID as an email address or a persistent
+id; with a persistent id, send the email as an attribute (`email`, `mail` and the usual Microsoft and LDAP names are found; `emailAttribute`
+names another). `entityId` and `nameIdFormat` change what the site asks for. `label`, `defaultRole`, `allowedDomains`, `allowedEmails`,
+`onlySso` and `admins` work as above; the provider is your own directory, so its email addresses count as verified.
+Only assertions signed with that certificate are accepted, addressed to this site, within their time limits, in answer to a request this site
+made in the last 10 minutes. Each request and each assertion works once, even across several servers. The provider posts its answer from
+its own site, so no cookie comes with it. The browser is then sent on to `/cms/api/sso/finish`, and only the browser that started the
+sign-in can finish it there. `npx contentment doctor` checks that the package is installed. Signing out of the provider does not sign people out here
+(no single logout), and encrypted assertions are not supported.
+
 ## Let an AI agent edit your content (MCP)
 
 `contentment-mcp` is an [MCP](https://modelcontextprotocol.io) server, so Claude and other agents can read and edit
@@ -1370,7 +1398,7 @@ penetration test. Have one done before storing anything sensitive or exposing th
   your own storage", and direct uploads need your bucket's CORS rule.
 - Databases tested: MariaDB 10.11, MySQL 8.4 (through the MariaDB driver), PostgreSQL 16 and SQLite.
 - Browsers: Chromium only. Frameworks run: Express, Hono, Next.js 15 and SvelteKit 3; Astro and Nuxt are documented but untried.
-- Single sign-on was tested against a stand-in provider, not Google or Microsoft. No SAML.
+- Single sign-on was tested against stand-in providers (OpenID Connect and SAML), not Google, Microsoft, Okta or other real ones.
 - The hosted MCP endpoint was tested with the official MCP SDK client and a scripted OAuth sign-in, not with Claude, ChatGPT or other apps themselves.
 - Serverless platforms and edge runtimes have not been tried.
 

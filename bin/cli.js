@@ -260,6 +260,15 @@ try {
           ? 'sharp found: uploads checked, smaller sizes on demand'
           : 'sharp not installed (optional): pictures are served as uploaded. Run: npm install sharp',
       );
+      if (o.sso?.saml)
+        await check('SAML single sign-on', async () => {
+          try {
+            await import('@node-saml/node-saml');
+          } catch {
+            throw new Error('sso.saml needs the "@node-saml/node-saml" package. Run: npm install @node-saml/node-saml');
+          }
+          return `give your provider ${(o.origin ?? '').replace(/\/+$/, '')}${(o.basePath ?? '/cms').replace(/\/+$/, '')}/api/sso/metadata`;
+        });
       if (o.seo) await check('seo.siteUrl is https', async () => o.seo.siteUrl);
       // File and S3 storage search a collection by going through all of it; a database keeps an index.
       const type = o.storage?.type ?? 'file';

@@ -5,7 +5,7 @@ import * as s from '../security.js';
 import * as totp from '../totp.js';
 import { Conflict } from '../storage.js';
 import { cleanScope, narrow } from '../access.js';
-import { HttpError, RANK, CAPS, SESSION_MS, BASE_HEADERS, userPath, sessionPath, tokenPath, json, readJson } from './shared.js';
+import { HttpError, RANK, CAPS, SESSION_MS, BASE_HEADERS, userPath, sessionPath, tokenPath, json, readJson, readBody } from './shared.js';
 
 export function setupSessions(ctx) {
   const {
@@ -153,7 +153,58 @@ export function setupSessions(ctx) {
     return new Response(null, { status: 302, headers });
   };
   const ssoFail = (why) => ssoRedirect(`${adminUrl}#sso-error=${why}`, [ssoCookie('', 0)]);
-  if (ssoConfig) {
+  const ssoState = (req) =>
+    (req.headers.get('cookie') ?? '')
+      .split(/;\s*/)
+      .find((c) => c.startsWith(SSO_COOKIE + '='))
+      ?.slice(SSO_COOKIE.length + 1);
+
+  /** The provider vouched for this email and identity: find or make the account, then sign in (or ask for the code). */
+  async function ssoFinish({ email: claimed, identity }, ip) {
+    let email;
+    try {
+      email = s.checkEmail(String(claimed ?? ''));
+    } catch {
+      return ssoFail('email');
+    }
+    const id = s.sha256(email);
+    let u = await records.read(userPath(id));
+    if (u?.disabled) return ssoFail('disabled');
+    if (u?.role === 'admin' && !ssoConfig.admins) {
+      await ctx.audit(email, ip, 'SSO refused: admins sign in with a password', []);
+      return ssoFail('admin');
+    }
+    if (!u) {
+      const domain = email.split('@')[1];
+      const allowed = ssoConfig.allowedEmails?.includes(email) || ssoConfig.allowedDomains?.includes(domain);
+      // Without a list, only people who already have an account can come in.
+      if (!ssoConfig.defaultRole || !allowed) return ssoFail('no-account');
+      u = {
+        id,
+        email,
+        role: ssoConfig.defaultRole,
+        disabled: false,
+        epoch: 0,
+        hash: await s.hashPassword(s.token()),
+        sso: true,
+        ssoIdentity: identity,
+      };
+      if (!(await records.create(userPath(id), u))) u = await records.read(userPath(id));
+      await ctx.audit(email, ip, 'SSO account created', [ssoConfig.defaultRole]);
+    }
+    // The first single sign-on ties the account to that provider identity; after that, only it can come in this way.
+    if (!u.ssoIdentity) u = await records.update(userPath(id), (row) => ({ ...row, ssoIdentity: row.ssoIdentity ?? identity }));
+    if (u.ssoIdentity !== identity) {
+      await ctx.audit(email, ip, 'SSO refused: a different provider identity', []);
+      return ssoFail('mismatch');
+    }
+    // Someone who turned on two-step sign-in still has to give a code.
+    if (u.totp) return ssoRedirect(`${adminUrl}#sso-2fa=${await twoStepTicket(u)}`, [ssoCookie('', 0)]);
+    const started = await startSession(u, ip);
+    return ssoRedirect(adminUrl, [...started.headers.getSetCookie(), ssoCookie('', 0)]);
+  }
+
+  if (ssoConfig && !ssoConfig.saml) {
     const redirectUri = `${origin.replace(/\/+$/, '')}${base}/api/sso/callback`;
     route('GET', '/sso/start', null, async ({ ip }) => {
       await limits.hit(`sso:${ip}`, 30);
@@ -167,12 +218,8 @@ export function setupSessions(ctx) {
     route('GET', '/sso/callback', null, async ({ req, url, ip }) => {
       await limits.hit(`sso:${ip}`, 30);
       const state = url.searchParams.get('state') ?? '';
-      const mine = (req.headers.get('cookie') ?? '')
-        .split(/;\s*/)
-        .find((c) => c.startsWith(SSO_COOKIE + '='))
-        ?.slice(SSO_COOKIE.length + 1);
       // The state must be the one this browser was given, and works once.
-      if (!state || state.length > 100 || mine !== state) return ssoFail('state');
+      if (!state || state.length > 100 || ssoState(req) !== state) return ssoFail('state');
       const path = `sso/${s.sha256(state)}.json`;
       const record = await records.read(path);
       if (!record) return ssoFail('state');
@@ -187,51 +234,60 @@ export function setupSessions(ctx) {
         console.error('[contentment] single sign-on failed:', e.message);
         return ssoFail('failed');
       }
-      let email;
-      try {
-        email = s.checkEmail(String(claims.email ?? ''));
-      } catch {
-        return ssoFail('email');
-      }
       if (claims.email_verified !== true && !ssoConfig.trustEmail) return ssoFail('unverified');
       // The provider's own id for this person. Emails can be reused or claimed; issuer + subject cannot.
       if (typeof claims.sub !== 'string' || !claims.sub || claims.sub.length > 255) return ssoFail('failed');
-      const identity = `${claims.iss} ${claims.sub}`;
-      const id = s.sha256(email);
-      let u = await records.read(userPath(id));
-      if (u?.disabled) return ssoFail('disabled');
-      if (u?.role === 'admin' && !ssoConfig.admins) {
-        await ctx.audit(email, ip, 'SSO refused: admins sign in with a password', []);
-        return ssoFail('admin');
+      return ssoFinish({ email: claims.email, identity: `${claims.iss} ${claims.sub}` }, ip);
+    });
+  }
+
+  if (ssoConfig?.saml) {
+    // SAML: start here, the provider posts its signed answer to /sso/callback (from its own site, so no cookie
+    // comes with it), and the browser is then sent on to /sso/finish, where its cookie shows it is the one that started.
+    route('GET', '/sso/start', null, async ({ ip }) => {
+      await limits.hit(`sso:${ip}`, 30);
+      const state = s.token();
+      let url;
+      try {
+        url = await sso.authorizeUrl(s.sha256(state));
+      } catch (e) {
+        console.error('[contentment] single sign-on failed:', e.message);
+        return ssoFail('failed');
       }
-      if (!u) {
-        const domain = email.split('@')[1];
-        const allowed = ssoConfig.allowedEmails?.includes(email) || ssoConfig.allowedDomains?.includes(domain);
-        // Without a list, only people who already have an account can come in.
-        if (!ssoConfig.defaultRole || !allowed) return ssoFail('no-account');
-        u = {
-          id,
-          email,
-          role: ssoConfig.defaultRole,
-          disabled: false,
-          epoch: 0,
-          hash: await s.hashPassword(s.token()),
-          sso: true,
-          ssoIdentity: identity,
-        };
-        if (!(await records.create(userPath(id), u))) u = await records.read(userPath(id));
-        await ctx.audit(email, ip, 'SSO account created', [ssoConfig.defaultRole]);
+      return ssoRedirect(url, [ssoCookie(state, 600)]);
+    });
+    route('GET', '/sso/metadata', null, async () => {
+      const headers = { ...BASE_HEADERS, 'content-type': 'application/samlmetadata+xml; charset=utf-8', 'cache-control': 'no-cache' };
+      return new Response(await sso.metadata(), { headers });
+    });
+    route('POST', '/sso/callback', { crossSite: true }, async ({ req, ip }) => {
+      await limits.hit(`sso:${ip}`, 30);
+      if (!(req.headers.get('content-type') ?? '').startsWith('application/x-www-form-urlencoded')) return ssoFail('failed');
+      const form = new URLSearchParams((await readBody(req, 512 * 1024)).toString());
+      const answer = form.get('SAMLResponse');
+      if (!answer) return ssoFail('denied');
+      let result;
+      try {
+        result = await sso.check(answer);
+      } catch (e) {
+        console.error('[contentment] single sign-on failed:', e.message);
+        return ssoFail(e?.name === 'SamlStatusError' || 'xmlStatus' in (e ?? {}) ? 'denied' : 'failed'); // the provider said no
       }
-      // The first single sign-on ties the account to that provider identity; after that, only it can come in this way.
-      if (!u.ssoIdentity) u = await records.update(userPath(id), (row) => ({ ...row, ssoIdentity: row.ssoIdentity ?? identity }));
-      if (u.ssoIdentity !== identity) {
-        await ctx.audit(email, ip, 'SSO refused: a different provider identity', []);
-        return ssoFail('mismatch');
-      }
-      // Someone who turned on two-step sign-in still has to give a code.
-      if (u.totp) return ssoRedirect(`${adminUrl}#sso-2fa=${await twoStepTicket(u)}`, [ssoCookie('', 0)]);
-      const started = await startSession(u, ip);
-      return ssoRedirect(adminUrl, [...started.headers.getSetCookie(), ssoCookie('', 0)]);
+      const ticket = s.token();
+      await records.create(`sso/t-${s.sha256(ticket)}.json`, { ...result, expires: Date.now() + 2 * 60000 });
+      const headers = new Headers({ ...BASE_HEADERS, location: `${base}/api/sso/finish?ticket=${ticket}`, 'cache-control': 'no-store' });
+      return new Response(null, { status: 303, headers });
+    });
+    route('GET', '/sso/finish', null, async ({ req, url, ip }) => {
+      await limits.hit(`sso:${ip}`, 30);
+      const ticket = url.searchParams.get('ticket') ?? '';
+      const state = ssoState(req);
+      if (!ticket || ticket.length > 100 || !state || state.length > 100) return ssoFail('state');
+      // The ticket works once, and only for the browser whose sign-in the provider answered.
+      const record = await records.update(`sso/t-${s.sha256(ticket)}.json`, (r) => (r && !r.used ? { ...r, used: true } : null));
+      if (!record || record.stateHash !== s.sha256(state)) return ssoFail('state');
+      if (record.expires < Date.now()) return ssoFail('expired');
+      return ssoFinish(record, ip);
     });
   }
 

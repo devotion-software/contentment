@@ -200,6 +200,9 @@ may overwrite filled content, so feed them from `cms.getContent()` / `/cms/api/c
 - The activity log (`/api/audit`, admin) never holds content. It is hash-chained (`/api/audit/verify`, `contentment verify-log`); `audit.key` (env var) signs it: never print or commit that key, and never write to `audit/` directly.
 - Exports (`/api/export`, `contentment export`) can hold password hashes: never print, upload or commit them.
 - Single sign-on client secrets and webhook secrets stay in environment variables.
+- SAML single sign-on (`sso.saml`, needs `@node-saml/node-saml`) is the one route other sites may post to (`/api/sso/callback`, `crossSite`).
+  Never add `crossSite` to another route, and never relax its checks: signed assertions only, the configured `idpIssuer` and audience,
+  answers only to this site's own requests, each request and assertion used once, and the cookie check at `/api/sso/finish`.
 
 ## Hosted MCP, scale and admin tools (0.13)
 

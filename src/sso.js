@@ -1,10 +1,11 @@
 /*
- * Single sign-on with OpenID Connect (works with Google, Microsoft Entra ID, Okta, Auth0, Keycloak and others).
+ * Single sign-on with OpenID Connect, or SAML 2.0 (sso.saml, see saml.js), (works with Google, Microsoft Entra ID, Okta, Auth0, Keycloak and others).
  * Authorization code flow with PKCE, a one-time state tied to the browser, a nonce, and full checking of the ID token
  * (signature, issuer, audience, expiry, nonce). Nothing here stores or logs tokens.
  */
 import { createHash } from 'node:crypto';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { defineSaml } from './saml.js';
 
 const LOCAL = ['localhost', '127.0.0.1', '[::1]'];
 const okUrl = (value, allowHttp) => {
@@ -14,15 +15,21 @@ const okUrl = (value, allowHttp) => {
   return u;
 };
 
-export function defineSso(config, { auth, origin, roles }) {
+export function defineSso(config, { auth, origin, base = '/cms', roles }) {
   if (!config) return null;
   if (auth) throw new TypeError('sso is for built-in logins; with auth.getUser, sign people in on your own site');
   if (!origin) throw new TypeError('sso needs the origin option (your public address), used for the return address');
   const { issuer, clientId, clientSecret } = config;
-  if (typeof issuer !== 'string' || typeof clientId !== 'string' || !clientId || typeof clientSecret !== 'string' || !clientSecret) {
-    throw new TypeError('sso needs issuer, clientId and clientSecret');
+  const saml = defineSaml(config.saml, { origin, base });
+  if (saml && (issuer !== undefined || clientId !== undefined || clientSecret !== undefined))
+    throw new TypeError('sso: use either saml or issuer, clientId and clientSecret (OpenID Connect), not both');
+  if (
+    !saml &&
+    (typeof issuer !== 'string' || typeof clientId !== 'string' || !clientId || typeof clientSecret !== 'string' || !clientSecret)
+  ) {
+    throw new TypeError('sso needs issuer, clientId and clientSecret (or saml)');
   }
-  const issuerUrl = okUrl(issuer, true);
+  const issuerUrl = saml ? null : okUrl(issuer, true);
   if (
     config.defaultRole !== undefined &&
     config.defaultRole !== null &&
@@ -37,6 +44,7 @@ export function defineSso(config, { auth, origin, roles }) {
     return list.map((x) => x.toLowerCase());
   };
   return {
+    saml,
     issuer,
     issuerUrl,
     clientId,
@@ -50,7 +58,7 @@ export function defineSso(config, { auth, origin, roles }) {
     onlySso: !!config.onlySso,
     // false: admins sign in with their password (and two-step code) only, never through the provider.
     admins: config.admins !== false,
-    allowHttp: LOCAL.includes(issuerUrl.hostname),
+    allowHttp: !!issuerUrl && LOCAL.includes(issuerUrl.hostname),
   };
 }
 

@@ -377,11 +377,29 @@ export interface WebhookConfig {
   events?: HookEventName[];
 }
 
+export interface SamlOption {
+  /** The provider's sign-in (SSO) address. */
+  entryPoint: string;
+  /** The provider's entity ID; answers from any other issuer are refused. */
+  idpIssuer: string;
+  /** The provider's signing certificate (PEM), or several while it rotates. */
+  idpCert: string | string[];
+  /** This site's entity ID (the audience). Default: <origin><basePath>/api/sso/metadata. */
+  entityId?: string;
+  /** The NameID format to ask for. Default: email address. null asks for none. Never transient. */
+  nameIdFormat?: string | null;
+  /** The attribute holding the email, when the NameID is not one. Default: email, mail and the usual Microsoft and LDAP names. */
+  emailAttribute?: string;
+}
+
+/** Single sign-on: OpenID Connect (issuer, clientId, clientSecret) or SAML 2.0 (saml; needs @node-saml/node-saml). */
 export interface SsoOption {
-  /** The provider's issuer address (https). */
-  issuer: string;
-  clientId: string;
-  clientSecret: string;
+  /** The provider's issuer address (https). OpenID Connect only. */
+  issuer?: string;
+  clientId?: string;
+  clientSecret?: string;
+  /** SAML 2.0 instead of OpenID Connect. */
+  saml?: SamlOption;
   label?: string;
   scopes?: string;
   /** Role for new people from allowedDomains/allowedEmails. Never admin. Without it, only existing accounts come in. */
