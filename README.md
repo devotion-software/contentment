@@ -689,12 +689,31 @@ The dashboard's **Settings** screen (`/cms/admin/settings`, admins only) changes
 - **robots.txt**, served at `/robots.txt` with a `Sitemap:` line added when `seo.siteUrl` is set.
 - **Ask search engines not to list the site**, for a site that is not ready: every page is marked `noindex` and
   robots.txt disallows everything.
+- **Visitors see**: the site, a "back soon" page (maintenance) or a "coming soon" page, with a title and message of
+  your own. See below.
 
 Nothing changes until something is saved: without settings, your own robots.txt and favicon answer as before. They
 need `cms.handle` / `toNode(cms)` to run before your routes and static files (a framework's own `static/robots.txt`
 wins). Changes apply at once on this server and within a few seconds on others; browsers may keep the old robots.txt or
 favicon for up to 5 minutes. Security, storage and sign-in are never on this screen: it shows what the code sets,
 read-only, so they stay reviewed in code. Settings are kept in `settings/site.json`, included in backups.
+
+#### Maintenance and coming-soon mode
+
+While it is on, visitors asking for a page get a short page with code 503 ("service unavailable", which search engines
+understand as temporary; maintenance also sends `Retry-After: 3600`). Everyone signed in to the dashboard sees the site
+as usual, and the dashboard's home page reminds them it is closed. Only page addresses are answered (no file extension,
+or `.html`, with GET or HEAD): pictures, CSS, scripts, `/cms/...`, robots.txt, feeds, the sitemap, and requests such as
+form posts and webhooks your own code receives keep working. Like hidden pages, it needs `cms.handle` / `toNode(cms)`
+before your routes. Frameworks that call `cms.handle` for every request get it for free; otherwise return
+`await cms.maintenanceResponse(request)` when it is not null.
+
+The page is plain and centred. To use your site's own look, give a template with a `data-cms-maintenance` element
+(HTML, a file path or a function); the title and message are put in it, as text:
+
+```js
+createCMS({ maintenance: { template: new URL('./maintenance.html', import.meta.url) } });
+```
 
 ## Forms
 

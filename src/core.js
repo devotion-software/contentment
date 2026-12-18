@@ -173,6 +173,7 @@ export function createCMS({
   bin: binOption = { days: 30 },
   search: searchOption = false,
   comments: commentsOption = false,
+  maintenance: maintenanceOption,
   passwords,
   updateCheck = false,
   customCode: customCodeOption,
@@ -273,6 +274,7 @@ export function createCMS({
     binDays: defineBin(binOption),
     searchOption: defineSearch(searchOption, collections),
     commentsOption: defineComments(commentsOption, collections),
+    maintenanceOption,
     uploadTypes: checkUploadTypes(uploadTypes),
     passwordRules: s.passwordRules(passwords),
     updateCheck: !!updateCheck,
@@ -479,9 +481,10 @@ export function createCMS({
       try {
         const file = await ctx.siteFile(req, url);
         if (file) return file;
-        const hidden = await ctx.hiddenResponse(req, url, async () =>
-          auth ? await ctx.externalSession(req, context) : await ctx.session(req, ip),
-        );
+        const signedIn = async () => (auth ? await ctx.externalSession(req, context) : await ctx.session(req, ip));
+        const closed = await ctx.maintenanceResponse(req, url, signedIn);
+        if (closed) return closed;
+        const hidden = await ctx.hiddenResponse(req, url, signedIn);
         if (hidden) return hidden;
         return (await ctx.servePage(req, url)) ?? (await ctx.serveArchive(req, url)) ?? (await ctx.serveSearch(req, url, ip));
       } catch (e) {
@@ -549,6 +552,11 @@ export function createCMS({
     searchSite: (q, options) => ctx.searchSite(q, options),
     /** The published synced blocks by name, for sectionsHtml(value, { synced }). */
     syncedBlocks: (options) => ctx.syncedBlocks(options),
+    /** Maintenance or coming-soon mode: the 503 page for this request, or null when the site is open to it. */
+    maintenanceResponse: (request, { ip, context } = {}) =>
+      ctx.maintenanceResponse(request, new URL(request.url), async () =>
+        auth ? await ctx.externalSession(request, context) : await ctx.session(request, s.clientAddress(request.headers, ip, trustProxy)),
+      ),
     /** Visitor comments: the approved comments and the comment form for an item, as HTML (every value escaped). */
     commentsHtml: (collection, slug, options) => ctx.commentsHtml(collection, slug, options),
     createUser: ctx.createUser,

@@ -101,6 +101,34 @@ export const settingsViews = {
         : `Leave it empty to use the site’s own robots.txt${code.siteUrl ? '' : ' (if it has one)'}.${code.siteUrl ? ' A line pointing to your sitemap is added for you.' : ''}`;
     };
     engines.onchange = drawEngines;
+    // Maintenance and coming-soon mode: visitors get a short page, signed-in people see the site.
+    const m = saved.maintenance ?? {};
+    const mode = el(
+      'select',
+      { ariaLabel: 'Visitors see' },
+      el('option', { value: 'off', textContent: 'The site, as usual' }),
+      el('option', { value: 'maintenance', textContent: 'A “back soon” page (maintenance)' }),
+      el('option', { value: 'soon', textContent: 'A “coming soon” page' }),
+    );
+    mode.value = m.mode ?? 'off';
+    const closedTitle = input({ value: m.title ?? '', maxLength: 120, ariaLabel: 'Title' });
+    const closedMessage = el('textarea', { value: m.message ?? '', rows: 3, maxLength: 1000, ariaLabel: 'Message' });
+    const closedFields = el('div', {}, field('Title', closedTitle), field('Message', closedMessage));
+    const modeNote = el('p', { className: 'hint' });
+    const drawMode = () => {
+      const on = mode.value !== 'off';
+      closedFields.hidden = !on;
+      closedTitle.placeholder = mode.value === 'soon' ? 'Coming soon' : 'Back soon';
+      closedMessage.placeholder =
+        mode.value === 'soon'
+          ? 'This site is not open yet. Please come back soon.'
+          : 'We are working on the site. Please come back in a little while.';
+      modeNote.textContent = on
+        ? 'Visitors get this page instead of the site (with the “service unavailable” code search engines understand). Everyone signed in to the dashboard still sees the site as usual. Pictures, files and the dashboard keep working.'
+        : 'Turn this on while you work on the site, or before it opens.';
+    };
+    mode.onchange = drawMode;
+    drawMode();
     drawColor();
     drawEngines();
 
@@ -112,6 +140,7 @@ export const settingsViews = {
       favicon: faviconPick.get(),
       searchEngines: engines.value,
       robots: robots.value,
+      maintenance: { mode: mode.value, title: closedTitle.value.trim(), message: closedMessage.value.trim() },
     });
     const first = JSON.stringify(values());
     setUnsavedChanges(() => JSON.stringify(values()) !== first);
@@ -129,6 +158,14 @@ export const settingsViews = {
           textContent: 'Shown in the dashboard, on the sign-in screen, and after page titles where the site adds it.',
         }),
         field('Sign-in message', message),
+      ),
+      el(
+        'section',
+        { className: 'card' },
+        el('h2', { className: 'sub', textContent: 'Visitors' }),
+        field('Visitors see', mode),
+        modeNote,
+        closedFields,
       ),
       el(
         'section',

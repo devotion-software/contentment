@@ -444,8 +444,22 @@ export async function homeView() {
       grid.append(el('p', { className: 'muted', textContent: 'Every widget is hidden. Choose Customise to show some.' }));
   }
   draw();
+  // While visitors get a maintenance or coming-soon page, say so: signed-in people see the site as usual.
+  const closed =
+    me.closed && me.closed !== 'off'
+      ? el(
+          'p',
+          { className: 'home-closed', role: 'status' },
+          el('strong', { textContent: me.closed === 'soon' ? 'Visitors see a “coming soon” page.' : 'Visitors see a “back soon” page.' }),
+          ' You see the site as usual because you are signed in. ',
+          me.user.role === 'admin'
+            ? el('a', { href: `${me.admin}/settings`, textContent: 'Change it in Settings' })
+            : 'An admin can change it in Settings.',
+        )
+      : null;
   return [
     head(firstName ? `Hello, ${firstName}` : 'Home', editing ? '' : 'What needs doing on your site.', reset, customise),
+    closed,
     notice,
     hiddenBox,
     grid,

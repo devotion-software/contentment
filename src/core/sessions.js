@@ -249,6 +249,7 @@ export function setupSessions(ctx) {
       embeds: !!richText?.embeds,
       bin: ctx.binDays, // days deleted things stay in the bin; null: deleting erases at once
       comments: !!ctx.commentsOption, // visitor comments are on
+      closed: user ? (await ctx.siteSettings()).maintenance : undefined, // off, maintenance or soon (Settings)
       languages: ctx.languages && { default: ctx.languages.default, all: ctx.languages.all },
       direct: !!storage.presign,
       canReset: !!mail && signIn.has('password'),

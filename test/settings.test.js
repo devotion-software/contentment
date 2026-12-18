@@ -110,3 +110,53 @@ test('settings travel in a backup and are checked again on the way in', async (t
   const me = await (await other.handle(new Request(`${ORIGIN}/cms/api/me`))).json();
   assert.equal(me.brand.name, 'Backed up');
 });
+
+// Signed in on the CMS's own addresses (the dashboard), a visitor everywhere else.
+const adminOnCms = (req) => (new URL(req.url).pathname.startsWith('/cms/') ? { id: 1, email: 'a@x.test', role: 'admin' } : null);
+
+test('maintenance and coming-soon mode: visitors get a 503 page, signed-in people and files get through', async (t) => {
+  const { cms, api } = await setup(t, { seo: { siteUrl: 'https://site.test', siteName: 'Bakery' } }, adminOnCms);
+  assert.equal(await get(cms, '/about'), null); // open: the site answers
+  for (const bad of [{ mode: 'closed' }, { mode: 'soon', message: 'x'.repeat(1001) }, { mode: 'soon', title: 'a\nb' }, 'soon'])
+    assert.equal((await api('PUT', '/settings', { maintenance: bad })).status, 400, JSON.stringify(bad));
+  await api('PUT', '/settings', { maintenance: { mode: 'maintenance', title: 'Mixing <dough>', message: 'Back at 9.\nPromise.' } });
+
+  const page = await get(cms, '/about');
+  assert.equal(page.status, 503);
+  assert.equal(page.headers.get('retry-after'), '3600');
+  assert.equal(page.headers.get('x-robots-tag'), 'noindex');
+  assert.match(page.text, /<title>Mixing (&lt;|&#60;)dough(&gt;|&#62;) · Bakery<\/title>/);
+  assert.match(page.text, /<h1>Mixing (&lt;|&#60;)dough(&gt;|&#62;)<\/h1><p>Back at 9.\nPromise.<\/p>/);
+  assert.equal((await get(cms, '/')).status, 503);
+  assert.equal((await get(cms, '/blog/post.html')).status, 503);
+  // Files, the CMS itself and other methods are untouched; signed-in people see the site.
+  assert.equal(await get(cms, '/style.css'), null);
+  assert.equal(await get(cms, '/photo.jpg'), null);
+  assert.equal((await cms.handle(new Request(ORIGIN + '/cms/api/me'))).status, 200);
+  assert.equal(await cms.handle(new Request(ORIGIN + '/contact', { method: 'POST', body: 'x' })), null);
+  const signedIn = new Request(ORIGIN + '/about', {
+    headers: { 'x-test-user': JSON.stringify({ id: 'e', email: 'e@x.test', role: 'editor' }) },
+  });
+  assert.equal(await cms.handle(signedIn), null);
+  assert.equal(await cms.maintenanceResponse(signedIn), null);
+  assert.equal((await cms.maintenanceResponse(new Request(ORIGIN + '/about'))).status, 503);
+
+  // Coming soon: its own words, no retry time; off again opens the site.
+  await api('PUT', '/settings', { maintenance: { mode: 'soon' } });
+  const soon = await get(cms, '/about');
+  assert.equal(soon.headers.get('retry-after'), null);
+  assert.match(soon.text, /<h1>Coming soon<\/h1>/);
+  await api('PUT', '/settings', { maintenance: { mode: 'off' } });
+  assert.equal(await get(cms, '/about'), null);
+});
+
+test("maintenance.template: the site's own page, with the words put in its data-cms-maintenance element", async (t) => {
+  const template =
+    '<!doctype html><html><head><title>x</title></head><body><header>Logo</header><div data-cms-maintenance></div></body></html>';
+  const { cms, api } = await setup(t, { maintenance: { template } }, adminOnCms);
+  await api('PUT', '/settings', { maintenance: { mode: 'soon', title: 'Opening in May' } });
+  const page = await get(cms, '/');
+  assert.match(page.text, /<header>Logo<\/header><div data-cms-maintenance><h1>Opening in May<\/h1>/);
+  await assert.rejects(setup(t, { maintenance: { template: '<p>no slot</p>' } }), /data-cms-maintenance/);
+  await assert.rejects(setup(t, { maintenance: true }), /maintenance must be/);
+});

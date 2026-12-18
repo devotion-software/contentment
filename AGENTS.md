@@ -67,8 +67,10 @@ Contentment serves them itself (`pages: { template }`, an HTML page with a `data
 your routes). Frameworks set `pages: { serve: false }` and add a catch-all route that renders `cms.findPage(path, { draft })`.
 Publishers can also hide the site's own pages (Pages → Hide from visitors): `cms.handle` answers 404 there to visitors, so it must
 run before your routes. Do not hide or show pages unless asked.
-Admins change the site name, dashboard colour and logo, favicon, robots.txt and search-engine listing on the Settings screen
-(`GET/PUT /api/settings`, admin sessions only, never tokens): do not change them unless asked, and keep security settings in code.
+Admins change the site name, dashboard colour and logo, favicon, robots.txt, search-engine listing and maintenance /
+coming-soon mode on the Settings screen (`GET/PUT /api/settings`, admin sessions only, never tokens): do not change them
+unless asked, and keep security settings in code. Maintenance mode answers visitors with a 503 page from `cms.handle`
+(frameworks: `cms.maintenanceResponse(request)`); `maintenance: { template }` gives it the site's look (a `data-cms-maintenance` element).
 Reserved field names: `id slug createdAt publishedAt modifiedAt lang`. Names: collection `[a-z][a-z0-9_-]*`, field `[a-z]\w*`.
 `nested: true` (or `{ maxDepth }`) lets items sit inside each other (menus): read with `cms.tree(name)`; publishers arrange them in the dashboard (Arrange). Do not arrange items unless asked.
 Categories and tags: a collection with `seo: { url: '/category/{slug}' }` and `archive: { of: 'posts', field: 'category' }` (a relation

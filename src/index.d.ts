@@ -423,6 +423,8 @@ export interface CMSOptions {
   secureCookies?: boolean;
   /** Default 10 MB. */
   maxUploadBytes?: number;
+  /** Maintenance and coming-soon mode (turned on in Settings): the page visitors get, with a data-cms-maintenance element. */
+  maintenance?: { template?: string | URL | (() => string | Promise<string>) };
   /** Visitor comments (default off): true for every collection with seo.url. moderation (default true): publishers approve each one. */
   comments?: boolean | { collections?: string[]; moderation?: boolean; notify?: boolean; maxLength?: number };
   /**
@@ -614,6 +616,8 @@ export interface CMS {
     prev: string | null;
     next: string | null;
   } | null>;
+  /** Maintenance or coming-soon mode: the 503 page for this request, or null when the site is open to it (or the person is signed in). */
+  maintenanceResponse(request: Request, options?: { ip?: string; context?: unknown }): Promise<Response | null>;
   /** Visitor comments: an item's approved comments and the comment form, as HTML (every value escaped). '' when there is no such published item. */
   commentsHtml(collection: string, slug: string, options?: { back?: string }): Promise<string>;
   /** The published synced blocks (page keys block:<name>) by name, for sectionsHtml(value, { synced }). */
