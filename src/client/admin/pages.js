@@ -57,10 +57,29 @@ export async function scanSite(progress) {
   };
   const queue = ['/'];
   try {
-    const r = await fetch('/sitemap.xml', { cache: 'no-cache' }); // pages may have been published or archived since
-    if (r.ok)
-      for (const m of (await r.text()).matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g))
-        queue.push(pathOf(m[1].replaceAll('&amp;', '&'), '/', true));
+    const locs = async (address) => {
+      const r = await fetch(address, { cache: 'no-cache' }); // pages may have been published or archived since
+      if (!r.ok) return { index: false, list: [] };
+      const text = await r.text();
+      return {
+        index: text.includes('<sitemapindex'),
+        list: [...text.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g)].map((m) => m[1].replaceAll('&amp;', '&')),
+      };
+    };
+    const top = await locs('/sitemap.xml');
+    // A big site's sitemap is an index of sitemaps (/sitemap-posts-1.xml...): read each, on this site.
+    const found = top.index
+      ? (
+          await Promise.all(
+            top.list
+              .map((l) => new URL(l).pathname)
+              .filter((p) => /^\/sitemap-[\w-]+\.xml$/.test(p))
+              .slice(0, 20)
+              .map((p) => locs(p).catch(() => ({ list: [] }))),
+          )
+        ).flatMap((x) => x.list)
+      : top.list;
+    for (const l of found) queue.push(pathOf(l, '/', true));
   } catch {
     /* no sitemap: links will do */
   }

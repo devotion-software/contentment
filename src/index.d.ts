@@ -285,6 +285,8 @@ export interface SeoConfig {
   image?: string;
   /** Pages listed in the sitemap. Default ['/']. */
   pages?: string[];
+  /** Addresses per sitemap (100 to 50000, default 50000). Past it, /sitemap.xml is an index of /sitemap-<group>-<n>.xml. */
+  sitemapSize?: number;
   /** Default 'en-GB'. */
   locale?: string;
   organization?: { name: string; logo?: string; sameAs?: string[] };
@@ -598,7 +600,8 @@ export interface CMS {
   formHtml(slug: string): Promise<string>;
   /** Switches every code snippet off at once; they are kept for an admin to switch on again. */
   disableCode(): Promise<void>;
-  sitemap(): Promise<string>;
+  /** /sitemap.xml, or with part ('posts-2') one of the sitemaps its index lists (null when there is no such one). */
+  sitemap(part?: string | null): Promise<string | null>;
   /** A collection's feed at a site address ('/feed/posts.xml', '/fr/feed/posts.atom'): its XML and content type, or null. */
   feed(path: string): Promise<{ body: string; type: string } | null>;
   /** A taxonomy's archive page at an address ('/category/news'), or null (no such term, or past the last page). */

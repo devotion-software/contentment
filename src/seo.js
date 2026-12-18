@@ -90,7 +90,10 @@ export function defineSeo(config, collections) {
     if (typeof org?.name !== 'string' || !org.name) throw new TypeError('seo.organization.name is required');
     for (const u of [org.logo, ...(org.sameAs ?? [])]) if (u !== undefined) safeUrl(u);
   }
-  return { ...config, siteUrl: site.origin, pages: config.pages ?? ['/'], locale: config.locale ?? 'en-GB' };
+  const sitemapSize = config.sitemapSize ?? SITEMAP_MAX;
+  if (!Number.isInteger(sitemapSize) || sitemapSize < 100 || sitemapSize > SITEMAP_MAX)
+    throw new TypeError(`seo.sitemapSize must be a whole number from 100 to ${SITEMAP_MAX}`);
+  return { ...config, siteUrl: site.origin, pages: config.pages ?? ['/'], locale: config.locale ?? 'en-GB', sitemapSize };
 }
 
 /** Checks a collection's Product, Event and FAQ settings against its fields. */
@@ -215,7 +218,16 @@ const lastmod = (at) => {
   return d && Number.isFinite(d.getTime()) ? `<lastmod>${d.toISOString()}</lastmod>` : '';
 };
 
+/** The most addresses one sitemap may hold (the sitemaps protocol's limit). */
+export const SITEMAP_MAX = 50000;
+
+/** A sitemap index: [{ loc, lastmod }], one per sitemap. */
+export function sitemapIndexXml(maps) {
+  const body = maps.map((m) => `<sitemap><loc>${escapeHtml(m.loc)}</loc>${lastmod(m.lastmod)}</sitemap>`);
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body.join('\n')}\n</sitemapindex>\n`;
+}
+
 export function sitemapXml(urls) {
-  const body = urls.slice(0, 50000).map((u) => `<url><loc>${escapeHtml(u.loc)}</loc>${lastmod(u.lastmod)}</url>`);
+  const body = urls.slice(0, SITEMAP_MAX).map((u) => `<url><loc>${escapeHtml(u.loc)}</loc>${lastmod(u.lastmod)}</url>`);
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body.join('\n')}\n</urlset>\n`;
 }

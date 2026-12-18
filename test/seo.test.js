@@ -251,3 +251,39 @@ test('feed settings are checked', () => {
   assert.throws(() => make(posts({ path: '/cms/feed.xml' })), /cannot be under/);
   assert.throws(() => make(posts({ limit: 1000 })), /1 to 100/);
 });
+
+test('past seo.sitemapSize addresses, /sitemap.xml is an index of sitemaps, one or more per collection', async (t) => {
+  const { setup: base, ORIGIN } = await import('./helpers.js');
+  const { cms, api } = await base(t, {
+    seo: { siteUrl: ORIGIN, sitemapSize: 100 },
+    collections: { posts: { fields: { title: 'text' }, seo: { url: '/blog/{slug}' } } },
+  });
+  const get = async (path) => {
+    const res = await cms.handle(new Request(ORIGIN + path));
+    return res && { status: res.status, text: await res.text() };
+  };
+  const add = async (n) => {
+    for (let i = 0; i < n; i++) {
+      const made = (await api('POST', '/collections/posts/items', { value: { title: `Post ${i}` } })).data;
+      await api('POST', `/collections/posts/items/${made.id}/publish`, { rev: made.rev });
+    }
+  };
+  const locs = (xml) => [...xml.matchAll(/<loc>([^<]*)<\/loc>/g)].map((m) => m[1].replace(ORIGIN, ''));
+  await add(99); // 99 posts and the home page: one sitemap
+  assert.match((await get('/sitemap.xml')).text, /<urlset/);
+  assert.equal(locs((await get('/sitemap.xml')).text).length, 100);
+  assert.equal(await get('/sitemap-posts-1.xml'), null);
+
+  await add(51); // 150 posts: the home page's sitemap and two of posts
+  const index = (await get('/sitemap.xml')).text;
+  assert.match(index, /<sitemapindex xmlns="http:\/\/www.sitemaps.org\/schemas\/sitemap\/0.9">/);
+  assert.deepEqual(locs(index), ['/sitemap-pages-1.xml', '/sitemap-posts-1.xml', '/sitemap-posts-2.xml']);
+  assert.match(index, /<sitemap><loc>[^<]+sitemap-posts-1\.xml<\/loc><lastmod>\d{4}-\d\d-\d\d/);
+  assert.deepEqual(locs((await get('/sitemap-pages-1.xml')).text), ['/']);
+  const first = locs((await get('/sitemap-posts-1.xml')).text);
+  const second = locs((await get('/sitemap-posts-2.xml')).text);
+  assert.deepEqual([first.length, second.length, new Set([...first, ...second]).size], [100, 50, 150]);
+  assert.equal(await get('/sitemap-posts-3.xml'), null);
+  assert.equal(await get('/sitemap-other-1.xml'), null);
+  assert.throws(() => createCMS({ seo: { siteUrl: ORIGIN, sitemapSize: 60000 } }), /sitemapSize/);
+});

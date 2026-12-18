@@ -566,6 +566,11 @@ Served at `/sitemap.xml` (with `toNode` or `cms.handle`; route that address to i
 `seo.pages`, pages with published SEO settings and published items, leaving out hidden pages.
 Add `Sitemap: https://example.com/sitemap.xml` to your `robots.txt`, or let the Settings screen write robots.txt for you.
 
+One sitemap holds up to 50,000 addresses (the sitemaps limit). Past that, `/sitemap.xml` becomes a sitemap index listing
+one or more sitemaps per group: `/sitemap-pages-1.xml` for the site's pages, then `/sitemap-posts-1.xml`,
+`/sitemap-posts-2.xml`... for each collection, each with the date of its newest change. Route `/sitemap-*.xml` to
+`cms.handle` too (`toNode` does it). `seo.sitemapSize` (100 to 50,000) sets how many addresses go in each.
+
 ### RSS and Atom feeds
 
 Give a collection `feed: true` (it needs `seo.url` on the collection and the `seo` option's `siteUrl`):
@@ -1358,7 +1363,7 @@ penetration test. Have one done before storing anything sensitive or exposing th
 - Collections and fields are defined in code; there is no screen or MCP tool to change them.
 - Searching the dashboard reads every item of a collection on file and bucket storage; on a database it asks the database first.
 - Limits cover page keys, collections, items and uploads; page content outside Pages-screen pages is limited by key, not by address. Reviews have one requester and any publisher approves.
-- SEO: one sitemap of up to 50,000 addresses; item SEO comes from fields; redirects are exact paths or whole folders (`/old/*`), not patterns;
+- SEO: item SEO comes from fields; redirects are exact paths or whole folders (`/old/*`), not patterns;
   structured data covers the site, organisation, breadcrumbs, articles, products, events and questions; the SEO checklist reads one page at a time in the browser.
 - The activity log is tamper-evident, not tamper-proof: changes are detected, not prevented, and without `audit.key` someone who rebuilds the whole chain goes unnoticed. It is pruned by age.
 - Webhooks: events for scheduled publications can be up to about 30 seconds late (on serverless hosts, until `cms.sendDue()` is next called).

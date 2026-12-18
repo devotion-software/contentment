@@ -453,7 +453,9 @@ export function createCMS({
         '[contentment] No visitor address: all visitors share one sign-in limit. Pass { ip } to handle(), or set trustProxy behind a proxy.',
       );
     }
-    const wantsSitemap = seo && req.method === 'GET' && url.pathname === '/sitemap.xml';
+    // /sitemap.xml, and the sitemaps it lists when the site has more addresses than one may hold (/sitemap-posts-2.xml).
+    const sitemapPart = /^\/sitemap-([a-z][a-z0-9_-]{0,39}-\d{1,5})\.xml$/.exec(url.pathname)?.[1];
+    const wantsSitemap = seo && req.method === 'GET' && (url.pathname === '/sitemap.xml' || !!sitemapPart);
     // A collection's RSS or Atom feed (the feed option).
     if (seo && req.method === 'GET' && /\.(xml|atom)$/.test(url.pathname) && !url.pathname.startsWith(`${base}/`)) {
       try {
@@ -495,10 +497,14 @@ export function createCMS({
     }
     try {
       if (wantsAdmin) return await adminPage();
-      if (wantsSitemap)
-        return new Response(await ctx.sitemap(), {
+      if (wantsSitemap) {
+        const xml = await ctx.sitemap(sitemapPart ?? null);
+        // A numbered sitemap the site does not have (yet) is the site's own address.
+        if (xml === null) return null;
+        return new Response(xml, {
           headers: { ...BASE_HEADERS, 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'public, max-age=3600' },
         });
+      }
       return await serve(req, url, ip, context);
     } catch (e) {
       if (e instanceof HttpError) return json({ error: e.message }, e.status);

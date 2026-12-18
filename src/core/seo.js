@@ -14,6 +14,7 @@ import {
   escapeHtml,
   metaTags,
   sitemapXml,
+  sitemapIndexXml,
   availabilityOf,
   jsonLd,
 } from '../seo.js';
@@ -414,17 +415,23 @@ export function setupSeo(ctx) {
     };
   }
 
-  async function sitemap() {
+  /** Every address for the sitemap, grouped: 'pages' (the site's and the dashboard's pages), then each collection. */
+  async function sitemapGroups() {
     if (!seo) throw new Error('Set the seo.siteUrl option to build a sitemap');
     const content = await ctx.getContent();
     const pages = new Map(seo.pages.map((p) => [parseUrl(p).path, undefined]));
     for (const key of Object.keys(content)) if (key.startsWith('seo:')) pages.set(pathOfKey(key), undefined);
     const hidden = await ctx.hiddenPaths();
-    const urls = [...pages.keys()]
+    const own = [...pages.keys()]
       .filter((p) => !hidden.has(p) && !publishedSeo(content, seoKey(p)).noindex && !matchItem(collections, parseUrl(p)))
       .flatMap((p) => (languages?.all ?? [null]).map((l) => ({ loc: seo.siteUrl + prefixPath(languages, l, p) })));
+    // Pages Contentment serves itself (the pages option).
+    for (const p of await ctx.livePages())
+      for (const l of languages?.all ?? [null]) own.push({ loc: seo.siteUrl + prefixPath(languages, l, p.path), lastmod: p.at });
+    const groups = [{ name: 'pages', urls: own }];
     for (const c of collections.values()) {
       if (!c.seo) continue;
+      const urls = [];
       for (const row of (await records.list(`items/${c.name}/`, publicAge)).filter(exists)) {
         const live = liveOf(row);
         if (!live) continue;
@@ -432,11 +439,31 @@ export function setupSeo(ctx) {
         for (const l of languages?.all ?? [null])
           urls.push({ loc: seo.siteUrl + prefixPath(languages, l, itemUrl(c, slugs?.[l] ?? row.slug)), lastmod: live.publishAt });
       }
+      groups.push({ name: c.name, urls });
     }
-    // Pages Contentment serves itself (the pages option).
-    for (const p of await ctx.livePages())
-      for (const l of languages?.all ?? [null]) urls.push({ loc: seo.siteUrl + prefixPath(languages, l, p.path), lastmod: p.at });
-    return sitemapXml(urls);
+    return groups;
+  }
+
+  /**
+   * The sitemap at /sitemap.xml. Up to seo.sitemapSize addresses (50,000) it is one sitemap; past that it is an index
+   * of sitemaps, one or more per group (/sitemap-pages-1.xml, /sitemap-posts-1.xml, /sitemap-posts-2.xml...).
+   * part: the name of one of those sitemaps ('posts-2'); null for /sitemap.xml itself. Unknown parts give null.
+   */
+  async function sitemap(part = null) {
+    const groups = await sitemapGroups();
+    const size = seo.sitemapSize;
+    const all = groups.flatMap((g) => g.urls);
+    if (all.length <= size) return part ? null : sitemapXml(all);
+    const maps = [];
+    for (const g of groups)
+      for (let i = 0; i * size < g.urls.length; i++) {
+        const urls = g.urls.slice(i * size, (i + 1) * size);
+        const at = urls.map((u) => Number(new Date(u.lastmod ?? 0))).filter(Number.isFinite);
+        maps.push({ name: `${g.name}-${i + 1}`, urls, lastmod: at.length && Math.max(...at) > 0 ? Math.max(...at) : undefined });
+      }
+    if (!part) return sitemapIndexXml(maps.map((m) => ({ loc: `${seo.siteUrl}/sitemap-${m.name}.xml`, lastmod: m.lastmod })));
+    const one = maps.find((m) => m.name === part);
+    return one ? sitemapXml(one.urls) : null;
   }
 
   // ---- Redirects -----------------------------------------------------------------
