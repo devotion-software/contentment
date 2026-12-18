@@ -32,7 +32,24 @@ Pages built entirely in the browser by scripts show no editable areas there, but
 
 ## Choose where everything is stored
 
-Content, accounts, sessions and uploads all go to the one place you pick.
+Content, accounts, sessions and uploads all go to the one place you pick, or uploads go somewhere of their own.
+
+**A database for content, a bucket for uploads** (a common choice: MariaDB, MySQL, PostgreSQL or SQLite holds content,
+collections, settings and accounts; S3 or Cloudflare R2 holds pictures and files):
+
+```js
+createCMS({ storage: {
+  type: 'mariadb', url: process.env.DATABASE_URL,          // or 'postgres', 'mysql', 'sqlite'
+  media: {
+    type: 's3', bucket: 'my-site-uploads', endpoint: 'https://<account-id>.r2.cloudflarestorage.com', // R2; or region: 'eu-west-2' for S3
+    accessKeyId: process.env.S3_KEY, secretAccessKey: process.env.S3_SECRET,
+  },
+} });
+```
+
+From the environment: `CONTENTMENT_STORAGE=mariadb` with `CONTENTMENT_DB_URL`, plus `CONTENTMENT_MEDIA=s3` with the
+`CONTENTMENT_S3_*` settings below. The bucket stays private (Contentment serves the files), and each part is described
+in full below.
 
 File and S3 storage are right for most sites. They have no search index, so listing or searching a collection goes through every item in it (items that have not changed are not read again). Above about 5,000 items in one collection, use SQLite (built into Node) or PostgreSQL, which keep an index; `contentment doctor` tells you when a collection gets that big.
 
