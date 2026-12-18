@@ -115,7 +115,10 @@ export function scanHtml(files, collections = null) {
             const path = attr(f, 'data-field').split('.');
             const [head, ...rest] = path;
             const def = fields.get(head);
-            const builtIn = !owner && ['slug', 'id', 'createdAt', 'publishedAt'].includes(head);
+            const builtIn =
+              !owner &&
+              (['slug', 'id', 'createdAt', 'publishedAt', 'modifiedAt'].includes(head) ||
+                (!!c.derived && ['excerpt', 'readingTime'].includes(head)));
             if (!def && !builtIn) {
               report(
                 'error',

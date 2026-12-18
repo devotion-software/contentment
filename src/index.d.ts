@@ -168,6 +168,8 @@ export interface CollectionConfig {
    * dashboard's Arrange view; read them with cms.tree(). maxDepth: 1 to 32 levels, default 32.
    */
   nested?: boolean | { maxDepth?: number };
+  /** excerpt and readingTime worked out from rich/sections fields on read (default on when there is one). */
+  derived?: false | { excerptWords?: number; excerptField?: string; wordsPerMinute?: number };
   /**
    * RSS and Atom feeds of the newest published items (needs seo.url here and the seo option's siteUrl). Served at path
    * (default '/feed/<name>.xml') and the same address ending .atom, with a language prefix for each language; every

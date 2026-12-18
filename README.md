@@ -315,6 +315,26 @@ const post = await cms.findBySlug('posts', 'hot-cross-buns');
 The browser can use `/cms/api/public/posts?where.category=news&sort=-date&limit=10` and
 `/cms/api/public/posts/<slug>`. Only published items are returned, and **all of them are public**.
 
+### Excerpts and reading time
+
+Collections with a rich text or sections field get two values worked out from the content each time an item is read:
+`excerpt` (its first 40 words as plain text, or its `excerpt` / `summary` field when that is filled in) and
+`readingTime` (whole minutes at 220 words a minute; 0 with no text). They appear in `find()`, `findBySlug()`, the
+public API and templates like any field:
+
+```html
+<li><a data-cms-href="/blog/{slug}" data-field="title"></a> <span data-field="readingTime"></span> min
+  <p data-field="excerpt"></p></li>
+```
+
+```js
+posts: { fields: { /* ... */ }, derived: { excerptWords: 30, excerptField: 'intro', wordsPerMinute: 200 } } // or derived: false
+```
+
+The excerpt is text: show it escaped. A field of the collection's own named `excerpt` or `readingTime` keeps its
+stored value; an empty `excerpt` field is filled in (as a paragraph of escaped text when it is rich text). Derived
+values cannot be used in `where` or `sort`.
+
 ### Many items at once, and spreadsheets
 
 On a collection's screen in the dashboard, tick items to publish, unpublish or delete them together (editors, who

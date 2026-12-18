@@ -184,6 +184,8 @@ try {
         sort: c.sort,
         seo: c.seo ?? null,
         fields: fieldsOut(c.fields),
+        // Worked out from the content on every read: excerpt (text) and readingTime (minutes).
+        derived: c.derived && { ...c.derived, values: ['excerpt', 'readingTime'] },
       })),
     });
   } else {

@@ -1,5 +1,6 @@
 /* Collections (blog posts, products, ...) are declared in code; this validates and queries them. */
 import { defineFeed } from './feeds.js';
+import { defineDerived } from './derived.js';
 import sanitizeHtml from 'sanitize-html';
 import { HttpError, cleanValue, safeUrl } from './security.js';
 
@@ -97,6 +98,7 @@ export function defineCollections(config = {}) {
       sort: c.sort ?? '-createdAt',
       seo: c.seo,
       feed: defineFeed(name, c.feed),
+      derived: defineDerived(name, c.derived, fields),
       previewUrl: c.previewUrl,
       nested,
       archive: c.archive ?? null, // checked below, once every collection is known

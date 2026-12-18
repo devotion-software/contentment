@@ -5,6 +5,7 @@ import { Conflict } from '../storage.js';
 import { allowsCollection, allowsItem, limitsItems } from '../access.js';
 import { itemUrl, prefixPath } from '../seo.js';
 import { toCsv, parseCsv, cellOf, valueOf } from '../csv.js';
+import { withDerived } from '../derived.js';
 import {
   cleanItem,
   checkRequired,
@@ -166,13 +167,20 @@ export function setupItems(ctx) {
     if (draft) {
       const value = previewValue(row, draft);
       return value
-        ? { ...inLang(value), id: row.id, slug, createdAt: row.createdAt, publishedAt: row.firstPublished ?? row.createdAt, ...language }
+        ? {
+            ...withDerived(c, inLang(value)),
+            id: row.id,
+            slug,
+            createdAt: row.createdAt,
+            publishedAt: row.firstPublished ?? row.createdAt,
+            ...language,
+          }
         : null;
     }
     const live = liveOf(row);
     return live
       ? {
-          ...inLang(live.value),
+          ...withDerived(c, inLang(live.value)),
           id: row.id,
           slug,
           createdAt: row.createdAt,
@@ -387,6 +395,7 @@ export function setupItems(ctx) {
           fields: fieldsOut(c.fields),
           url: c.seo?.url ?? c.previewUrl,
           nested: !!c.nested,
+          derived: c.derived ? ['excerpt', 'readingTime'] : [],
           ...(c.name === 'site-pages' && ctx.pagesOption && { served: true }),
         })),
     ),
