@@ -15,6 +15,7 @@ import {
   parseQuery,
   whereFrom,
   queryInMemory,
+  matchingKeys,
   relationIds,
   fieldsOut,
   richPaths,
@@ -266,6 +267,30 @@ export function setupItems(ctx) {
     return doc;
   }
 
+  /*
+   * The published items' keys for each query, in order, while the collection is unchanged: the record cache hands
+   * out the same objects until something changes, and a scheduled version coming due starts again. Every page of a
+   * list, and every page showing the same list, then skips the filter and sort.
+   */
+  const queried = new Map(); // collection -> { rows, nextAt, byQuery: Map(query -> keys) }
+  function keptKeys(c, rows, q) {
+    const now = Date.now();
+    let kept = queried.get(c.name);
+    const same = kept && kept.rows.length === rows.length && now < kept.nextAt && rows.every((r, i) => r === kept.rows[i]);
+    if (!same) {
+      const docsNow = rows.map((row) => ({ key: itemPath(c.name, row.id), doc: docOf(c, row, false, now) }));
+      const nextAt = docsNow.reduce((n, d) => Math.min(n, d.doc?.nextAt ?? Infinity), Infinity);
+      queried.set(c.name, (kept = { rows, docs: docsNow, nextAt, byQuery: new Map() }));
+    }
+    const name = JSON.stringify([q.where, q.search, q.sort]);
+    let keys = kept.byQuery.get(name);
+    if (!keys) {
+      if (kept.byQuery.size >= 100) kept.byQuery.clear();
+      kept.byQuery.set(name, (keys = matchingKeys(kept.docs, q)));
+    }
+    return keys;
+  }
+
   /**
    * What a collection's published items are made from, from one listing: the records (items, and translations in
    * another language), when a scheduled version next comes due, and items() to build the published items. The
@@ -343,11 +368,13 @@ export function setupItems(ctx) {
     } else {
       const rows = await records.list(`items/${c.name}/`, age);
       listed = new Map(rows.map((row) => [itemPath(c.name, row.id), row]));
-      const now = Date.now();
-      found = queryInMemory(
-        rows.map((row) => ({ key: itemPath(c.name, row.id), doc: docOf(c, row, draft, now) })),
-        q,
-      );
+      const keys = draft ? null : keptKeys(c, rows, q);
+      found = keys
+        ? { keys: keys.slice(q.offset, q.offset + q.limit), total: keys.length }
+        : queryInMemory(
+            rows.map((row) => ({ key: itemPath(c.name, row.id), doc: docOf(c, row, draft, Date.now()) })),
+            q,
+          );
     }
     // The record itself decides what is published, so a stale index cannot leak a draft.
     const rows = listed ? found.keys.map((k) => listed.get(k)) : await records.readMany(found.keys, age);

@@ -216,6 +216,9 @@ export function databaseStorage(config, check, checkPrefix) {
         `CREATE TABLE IF NOT EXISTS ${items} (k ${db.key} PRIMARY KEY, coll VARCHAR(40) NOT NULL, visible SMALLINT NOT NULL, next_at BIGINT, q ${db.long} ${db.text} NOT NULL, d ${db.long} ${db.text})`,
         `CREATE INDEX ${items}_coll ON ${items} (coll, visible, next_at)`,
       );
+      // Every search asks which scheduled versions have come due (coll and next_at): this answers it from the index
+      // alone. A plain index, so MySQL (which has no partial ones) can have it too; like the sort index, an aid only.
+      await db.query(`CREATE INDEX ${items}_due ON ${items} (coll, next_at)`).catch(() => {});
       // Tables made before the dashboard searched here lack its column (the index is then rebuilt; see items.js).
       await db.query(`SELECT d FROM ${items} WHERE 1 = 0`).catch(() => db.query(`ALTER TABLE ${items} ADD COLUMN d ${db.long} ${db.text}`));
       // A digest of what the rows were made from, so a write that changes nothing indexed skips them (see sync).

@@ -668,3 +668,22 @@ test('a database listing reads the records it does not have in a few queries, no
   );
   assert.deepEqual([gets, many], [0, 1]);
 });
+
+test('a kept value is read once by callers arriving together, and a failed read is not kept', async () => {
+  const { keptFor } = await import('../src/core/shared.js');
+  let reads = 0;
+  let fail = true;
+  const kept = keptFor(60000, async () => {
+    reads++;
+    await new Promise((r) => setTimeout(r, 5));
+    if (fail) throw new Error('down');
+    return reads;
+  });
+  const first = await Promise.allSettled([kept.get(), kept.get(), kept.get()]);
+  assert.deepEqual([reads, first.every((r) => r.status === 'rejected')], [1, true]);
+  fail = false;
+  assert.deepEqual(await Promise.all([kept.get(), kept.get()]), [2, 2]);
+  assert.equal(await kept.get(), 2);
+  kept.forget();
+  assert.equal(await kept.get(), 3);
+});

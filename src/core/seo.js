@@ -536,8 +536,18 @@ export function setupSeo(ctx) {
    * of sitemaps, one or more per group (/sitemap-pages-1.xml, /sitemap-posts-1.xml, /sitemap-posts-2.xml...).
    * part: the name of one of those sitemaps ('posts-2'); null for /sitemap.xml itself. Unknown parts give null.
    */
+  // The XML of each sitemap, made once for each set of groups kept above (only parts that exist are kept).
+  const sitemapXmlKept = new WeakMap(); // groups -> Map(part -> xml)
   async function sitemap(part = null) {
     const groups = await sitemapGroups();
+    if (!sitemapXmlKept.has(groups)) sitemapXmlKept.set(groups, new Map());
+    const kept = sitemapXmlKept.get(groups);
+    if (kept.has(part)) return kept.get(part);
+    const xml = sitemapPart(groups, part);
+    if (xml !== null) kept.set(part, xml);
+    return xml;
+  }
+  function sitemapPart(groups, part) {
     const size = seo.sitemapSize;
     const all = groups.flatMap((g) => g.urls);
     if (all.length <= size) return part ? null : sitemapXml(all);
@@ -574,8 +584,15 @@ export function setupSeo(ctx) {
   records.onForget(/^redirects\//, forgetRedirects);
   async function redirectsByPath(age) {
     if (!redirectMap || Date.now() - redirectMap.at >= Math.max(age, 2000)) {
-      const rows = (await records.list('redirects/', age)).filter(exists);
-      redirectMap = { at: Date.now(), map: new Map(rows.map((r) => [r.from, r])) };
+      // Kept as the read itself, so requests arriving together share it; a failed read is not kept.
+      const kept = {
+        at: Date.now(),
+        map: records.list('redirects/', age).then((rows) => new Map(rows.filter(exists).map((r) => [r.from, r]))),
+      };
+      redirectMap = kept;
+      kept.map.catch(() => {
+        if (redirectMap === kept) redirectMap = null;
+      });
     }
     return redirectMap.map;
   }

@@ -15,6 +15,7 @@ import { HONEYPOT, STARTED } from '../forms.js';
 import { escapeHtml, itemUrl, matchItem, parseUrl } from '../seo.js';
 import { HttpError, RANK, BASE_HEADERS, json, liveOf, readBody, readJson } from './shared.js';
 import { MIN_FILL_MS } from './forms.js';
+import { fillInner } from '../render.js';
 
 const PER_IP = 5; // comments from one address in an hour
 const PER_ITEM = 60; // comments on one item in an hour, from everyone
@@ -345,10 +346,11 @@ export function setupComments(ctx) {
   /** Fills data-cms-comments="<collection>" elements: slug from data-cms-slug, the page's address, or ?slug=. */
   async function fillComments(html, url) {
     if (!option || !html.includes('data-cms-comments')) return html;
-    const doc = parseDocument(html);
+    const doc = parseDocument(html, { withStartIndices: true, withEndIndices: true });
     const spots = findAll((n) => n.attribs && Object.hasOwn(n.attribs, 'data-cms-comments'), doc.children);
     if (!spots.length) return html;
     const at = parseUrl(url);
+    const edits = [];
     for (const n of spots) {
       const name = n.attribs['data-cms-comments'];
       const match = matchItem(collections, at);
@@ -358,10 +360,15 @@ export function setupComments(ctx) {
       const query = new URLSearchParams(at.query);
       query.delete('cms-preview');
       const out = await commentsHtml(name, slug, { back: at.path + (query.size ? `?${query}` : '') });
-      if (!out) continue;
-      n.children = [];
-      for (const c of [...parseDocument(out).children]) appendChild(n, c);
-      n.attribs['data-cms-rendered'] = '';
+      if (out) edits.push({ node: n, inner: out, attr: Object.hasOwn(n.attribs, 'data-cms-rendered') ? '' : 'data-cms-rendered=""' });
+    }
+    // Spliced into the page as written; an element without its own end tag means filling the parsed page.
+    const spliced = fillInner(html, edits);
+    if (spliced !== null) return spliced;
+    for (const { node, inner } of edits) {
+      node.children = [];
+      for (const c of [...parseDocument(inner).children]) appendChild(node, c);
+      node.attribs['data-cms-rendered'] = '';
     }
     return render(doc, { encodeEntities: 'utf8' });
   }

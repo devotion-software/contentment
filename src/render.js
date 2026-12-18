@@ -395,6 +395,27 @@ function outline(html) {
 }
 
 /** The data-cms keys a page uses (templates included). */
+/**
+ * Puts new content inside elements of a page parsed with start and end indices, leaving the rest of the page exactly
+ * as written (no second pass over the whole page). edits: [{ node, inner, attr? }], attr an attribute to add, as
+ * written. Elements must not sit inside one another. Returns null when an element has no end tag of its own (the
+ * caller then fills the parsed page instead).
+ */
+export function fillInner(html, edits) {
+  let out = html;
+  for (const { node: n, inner, attr } of [...edits].sort((a, b) => b.node.startIndex - a.node.startIndex)) {
+    const closing = closingTag(n.name).exec(out.slice(n.startIndex, n.endIndex + 1));
+    if (!closing) return null;
+    const close = n.endIndex + 1 - closing[0].length;
+    // Where its content starts (a '>' inside an attribute value cannot fool this).
+    const openEnd = n.children.length ? n.children[0].startIndex : close;
+    if (out[openEnd - 1] !== '>') return null;
+    const open = attr ? `${out.slice(n.startIndex, openEnd - 1).replace(/\/$/, '')} ${attr}>` : out.slice(n.startIndex, openEnd);
+    out = out.slice(0, n.startIndex) + open + inner + out.slice(close);
+  }
+  return out;
+}
+
 export function contentKeys(html) {
   return [...outline(html).keys];
 }

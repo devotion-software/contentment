@@ -96,6 +96,28 @@ export async function readJson(req) {
   throw new HttpError(400, 'Invalid JSON');
 }
 
+/**
+ * A value kept for a while: callers at the same moment share one read, a failed read is not kept, and forget()
+ * starts again. ms: how long it is trusted.
+ */
+export function keptFor(ms, load) {
+  let kept = null;
+  return {
+    get() {
+      if (kept && Date.now() - kept.at < ms) return kept.value;
+      const entry = { at: Date.now(), value: load() };
+      kept = entry;
+      entry.value.catch(() => {
+        if (kept === entry) kept = null;
+      });
+      return entry.value;
+    },
+    forget() {
+      kept = null;
+    },
+  };
+}
+
 /** Whether an If-None-Match header names one of these ETags (or is *). */
 export function matchesEtag(header, etags) {
   if (!header) return false;

@@ -18,6 +18,26 @@ const HEX = /^[a-f0-9]{64}$/;
 const ID = /^[\w-]{1,64}$/;
 const FORM_ID = /^[0-9a-z]{10}-[0-9a-f]{8}$/;
 
+/**
+ * fn(item) for each item, in order, with up to `window` of them under way at once: on remote storage the next reads
+ * are on their way while one is written out, and the order (so the checksum) stays as it was.
+ */
+async function* ahead(items, fn, window = 16) {
+  const started = [];
+  const start = (i) => {
+    if (i >= items.length) return;
+    started[i] = fn(items[i]);
+    started[i].catch(() => {}); // the export may stop early; the error still reaches whoever waits for it
+  };
+  for (let i = 0; i < window; i++) start(i);
+  for (let i = 0; i < items.length; i++) {
+    const result = await started[i];
+    started[i] = undefined;
+    start(i + window);
+    yield result;
+  }
+}
+
 export async function* exportLines({ storage, collections, languages = [], users, version, sha256 }) {
   const hash = createHash('sha256');
   let count = 0;
@@ -35,8 +55,9 @@ export async function* exportLines({ storage, collections, languages = [], users
   let seen = [];
   async function* dump(keys) {
     seen = [];
-    for (const key of keys) {
-      const body = await get(key);
+    let i = 0;
+    for await (const body of ahead(keys, get)) {
+      const key = keys[i++];
       if (!body) continue;
       let row = JSON.parse(body.toString('utf8'));
       if (key.startsWith('users/')) {
@@ -49,10 +70,10 @@ export async function* exportLines({ storage, collections, languages = [], users
     }
   }
   const keysOf = async (prefix) => (await storage.list(prefix)).map((x) => x.key);
-  const historyOf = (path) =>
-    async function* () {
-      yield* dump(await keysOf(`history/${sha256(path)}/`));
-    };
+  /** Every past version of each of these keys, in order (the listings read ahead too). */
+  async function* histories(paths) {
+    for await (const keys of ahead(paths, (path) => keysOf(`history/${sha256(path)}/`))) yield* dump(keys);
+  }
 
   if (users) {
     yield* dump(['admins.json']);
@@ -82,17 +103,17 @@ export async function* exportLines({ storage, collections, languages = [], users
   // Visitors' comments (names and email addresses: personal details too).
   for (const name of collections) yield* dump(await keysOf(`comments/${name}/`));
   yield* dump(await keysOf('entries/'));
-  for (const [, row] of seen.slice()) if (row.key) yield* historyOf(row.key)();
+  yield* histories(seen.filter(([, row]) => row.key).map(([, row]) => row.key));
   for (const name of collections) {
     yield* dump(await keysOf(`items/${name}/`));
-    for (const [key, row] of seen.slice()) if (!row.deleted || row.binned) yield* historyOf(key)();
+    yield* histories(seen.filter(([, row]) => !row.deleted || row.binned).map(([key]) => key));
   }
   // Translations of items (languages other than the default), each with its history.
   for (const lang of languages)
     for (const name of collections) {
       const keys = await keysOf(`translations/${lang}/${name}/`);
       yield* dump(keys);
-      for (const key of keys) yield* historyOf(key)();
+      yield* histories(keys);
     }
   yield* dump(await keysOf('meta/'));
   for (const [, m] of seen.slice()) {

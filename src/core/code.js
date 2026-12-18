@@ -13,7 +13,7 @@
 import * as s from '../security.js';
 import { escapeHtml } from '../seo.js';
 import { sizesCss } from '../sizes.js';
-import { HttpError, json, readJson, userPath } from './shared.js';
+import { HttpError, json, readJson, userPath, keptFor } from './shared.js';
 
 const KEY = 'settings/code.json';
 const FRESH_MS = 15 * 60 * 1000;
@@ -157,12 +157,9 @@ export function insertCode(html, { head, bodyStart, bodyEnd }) {
 export function setupCode(ctx) {
   const { route, records, auth, mail, origin, adminUrl, publicAge, customCode, signIn } = ctx;
 
-  let cache = { at: 0, value: null };
-  async function stored() {
-    if (Date.now() - cache.at > READ_MS) cache = { at: Date.now(), value: await records.read(KEY, publicAge) };
-    return cache.value ?? { snippets: [], rev: 0 };
-  }
-  const forgetCode = () => (cache = { at: 0, value: null });
+  const cache = keptFor(READ_MS, () => records.read(KEY, publicAge));
+  const stored = async () => (await cache.get()) ?? { snippets: [], rev: 0 };
+  const forgetCode = () => cache.forget();
   records.onForget(/^settings\/code\.json$/, forgetCode);
 
   /** The site's custom CSS and the snippets for one address, ready to put into the page. */

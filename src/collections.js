@@ -458,6 +458,12 @@ const matches = (doc, w) =>
 
 /** The same rules the SQL index applies: exact filters (any of their values), substring search, empty values last. */
 export function queryInMemory(docs, q) {
+  const keys = matchingKeys(docs, q);
+  return { keys: keys.slice(q.offset, q.offset + q.limit), total: keys.length };
+}
+
+/** Every key queryInMemory would page through, in order. */
+export function matchingKeys(docs, q) {
   const hits = docs.filter(
     ({ doc }) => doc?.visible && q.where.every((w) => matches(doc, w)) && (!q.search || doc.text.includes(q.search)),
   );
@@ -468,7 +474,7 @@ export function queryInMemory(docs, q) {
     // Ties go by key, in the same direction (as the database's sort index reads them).
     return ((x && compare(x.n ?? x.s, y.n ?? y.s)) || compare(a.key, b.key)) * (q.sort.desc ? -1 : 1);
   });
-  return { keys: hits.slice(q.offset, q.offset + q.limit).map((h) => h.key), total: hits.length };
+  return hits.map((h) => h.key);
 }
 
 /**

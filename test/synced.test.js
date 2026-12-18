@@ -47,3 +47,26 @@ test('a synced block is saved once and shown wherever it is placed, as published
   assert.deepEqual(list[0].usedIn.map((w) => w.label).sort(), ['Posts: News', 'about.body', 'home.body']);
   assert.equal(list[0].usedIn.find((w) => w.kind === 'item').id, post.id);
 });
+
+test('content is spliced into a page as written, and an element without its own end tag is refused', async () => {
+  const { fillInner } = await import('../src/render.js');
+  const { parseDocument } = await import('htmlparser2');
+  const { findAll } = await import('domutils');
+  const at = (html) =>
+    findAll(
+      (n) => n.attribs && Object.hasOwn(n.attribs, 'data-x'),
+      parseDocument(html, { withStartIndices: true, withEndIndices: true }).children,
+    );
+  // The rest of the page keeps its own spelling (unquoted attributes, odd spacing), which a second pass would rewrite.
+  const page = `<html><body class=a  id=b><div data-x="1" title="a>b"></div><p>Keep &amp; this</p><section data-x="2"><p>old</p></section></body></html>`;
+  const [one, two] = at(page);
+  assert.equal(
+    fillInner(page, [
+      { node: one, inner: '<b>One</b>' },
+      { node: two, inner: '<i>Two</i>', attr: 'data-cms-rendered=""' },
+    ]),
+    `<html><body class=a  id=b><div data-x="1" title="a>b"><b>One</b></div><p>Keep &amp; this</p><section data-x="2" data-cms-rendered=""><i>Two</i></section></body></html>`,
+  );
+  const [open] = at('<p data-x="1">no end tag<div></div>');
+  assert.equal(fillInner('<p data-x="1">no end tag<div></div>', [{ node: open, inner: 'x' }]), null);
+});

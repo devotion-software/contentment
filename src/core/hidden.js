@@ -4,7 +4,7 @@
  * see them so they can check and show them again. Nothing of the page itself is changed or removed.
  */
 import * as s from '../security.js';
-import { HttpError, exists, json, readJson, forTokens } from './shared.js';
+import { HttpError, exists, json, readJson, forTokens, keptFor } from './shared.js';
 import { splitLang } from '../seo.js';
 
 const PATH = /^\/[a-zA-Z0-9._~/-]{1,300}$/;
@@ -18,15 +18,9 @@ export function setupHidden(ctx) {
   const keyOf = (path) => `hidden/${s.sha256(path)}.json`;
   const tidy = (path) => (path.length > 1 ? path.replace(/\/+$/, '') : path);
 
-  let cache = { at: 0, paths: new Set() };
-  async function hiddenPaths() {
-    if (Date.now() - cache.at > FRESH_MS) {
-      const rows = (await records.list('hidden/')).filter(exists);
-      cache = { at: Date.now(), paths: new Set(rows.map((r) => r.path)) };
-    }
-    return cache.paths;
-  }
-  const forget = () => (cache = { at: 0, paths: new Set() });
+  const cache = keptFor(FRESH_MS, async () => new Set((await records.list('hidden/')).filter(exists).map((r) => r.path)));
+  const hiddenPaths = () => cache.get();
+  const forget = () => cache.forget();
   records.onForget(/^hidden\//, forget);
 
   /** Whether an address (with or without a language prefix) is hidden. */

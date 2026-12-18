@@ -13,7 +13,7 @@ import render from 'dom-serializer';
 import { PAGE_PATH } from '../collections.js';
 import { escapeHtml, splitLang } from '../seo.js';
 import { sectionsHtml } from '../sections.js';
-import { HttpError, exists, liveOf, checkable } from './shared.js';
+import { HttpError, exists, liveOf, checkable, keptFor } from './shared.js';
 import { draftsOf } from './drafts.js';
 
 export const PAGES = 'site-pages';
@@ -94,28 +94,32 @@ export function setupPages(ctx) {
   // Published pages by address, for the lookup every page-like request does. Rebuilt after a write here, a change
   // another server announces, when a scheduled version comes due, and at least every FRESH_MS.
   const FRESH_MS = 2000;
-  let byPath = null;
-  const forgetPages = () => {
-    byPath = null;
-  };
+  const byPath = keptFor(Math.max(publicAge, FRESH_MS), async () => {
+    const now = Date.now();
+    const map = new Map();
+    let nextAt = Infinity;
+    // One listing for both: the live pages, and when a scheduled one comes due.
+    const all = await rows(publicAge);
+    for (const page of await livePages(publicAge, all)) if (!map.has(page.path)) map.set(page.path, page);
+    for (const row of all) for (const r of row.releases) if (r.publishAt > now) nextAt = Math.min(nextAt, r.publishAt);
+    return { map, nextAt };
+  });
+  const forgetPages = () => byPath.forget();
   const pagesKey = new RegExp(`^items/${PAGES}/`);
   records.watch(pagesKey, forgetPages);
   records.onForget(pagesKey, forgetPages);
   async function pageAt(path) {
-    const now = Date.now();
-    if (!byPath || now - byPath.at >= Math.max(publicAge, FRESH_MS) || now >= byPath.nextAt) {
-      const map = new Map();
-      let nextAt = Infinity;
-      for (const page of await livePages()) if (!map.has(page.path)) map.set(page.path, page);
-      for (const row of await rows(publicAge)) for (const r of row.releases) if (r.publishAt > now) nextAt = Math.min(nextAt, r.publishAt);
-      byPath = { at: now, map, nextAt };
+    let kept = await byPath.get();
+    if (Date.now() >= kept.nextAt) {
+      byPath.forget();
+      kept = await byPath.get();
     }
-    return byPath.map.get(path) ?? null;
+    return kept.map.get(path) ?? null;
   }
-  /** Published pages: [{ path, row, value, at }]. */
-  async function livePages(age = publicAge) {
+  /** Published pages: [{ path, row, value, at }]. listed: the site-pages rows when the caller has them already. */
+  async function livePages(age = publicAge, listed) {
     const out = [];
-    for (const row of await rows(age)) {
+    for (const row of listed ?? (await rows(age))) {
       const live = liveOf(row);
       if (live?.value.path) out.push({ path: live.value.path, row, value: live.value, at: live.publishAt });
     }

@@ -8,7 +8,11 @@
  */
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { gzipSync, brotliCompressSync, constants } from 'node:zlib';
+import { promisify } from 'node:util';
+import { gzip as gzipCb, brotliCompress as brotliCb, constants } from 'node:zlib';
+
+const gzip = promisify(gzipCb);
+const brotli = promisify(brotliCb);
 import { BASE_HEADERS, matchesEtag } from './shared.js';
 
 export { matchesEtag };
@@ -89,14 +93,20 @@ export function createAssets(files, { prepare = async (_path, text) => text } = 
     return ready;
   }
 
+  // Compressed once per file and kept, off the main thread (brotli at its best setting takes tens of milliseconds for
+  // the larger files, which would otherwise hold up every other request on the first visit after a start).
   function encodedBody(asset, encoding) {
     if (!encoding || asset.body.length < SMALL) return null;
-    asset.encoded[encoding] ??=
+    asset.encoded[encoding] ??= (
       encoding === 'br'
-        ? brotliCompressSync(asset.body, {
+        ? brotli(asset.body, {
             params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: asset.body.length },
           })
-        : gzipSync(asset.body, { level: 9 });
+        : gzip(asset.body, { level: 9 })
+    ).catch((e) => {
+      delete asset.encoded[encoding];
+      throw e;
+    });
     return asset.encoded[encoding];
   }
 
@@ -112,8 +122,9 @@ export function createAssets(files, { prepare = async (_path, text) => text } = 
       const { version, map } = await build();
       const asset = map.get(path);
       const encoding = acceptedEncoding(req.headers.get('accept-encoding'));
-      const encoded = encodedBody(asset, encoding);
-      const etag = `"${asset.tag}${encoded ? `-${encoding}` : ''}"`;
+      // Which version is sent is known before it is made, so a 304 never waits for compression.
+      const compressed = !!encoding && asset.body.length >= SMALL;
+      const etag = `"${asset.tag}${compressed ? `-${encoding}` : ''}"`;
       const headers = {
         ...BASE_HEADERS,
         'content-type': `${asset.type}; charset=utf-8`,
@@ -123,6 +134,7 @@ export function createAssets(files, { prepare = async (_path, text) => text } = 
       };
       const every = [`"${asset.tag}"`, `"${asset.tag}-br"`, `"${asset.tag}-gzip"`];
       if (matchesEtag(req.headers.get('if-none-match'), every)) return new Response(null, { status: 304, headers });
+      const encoded = compressed ? await encodedBody(asset, encoding) : null;
       if (encoded) headers['content-encoding'] = encoding;
       return new Response(encoded ?? asset.body, { headers });
     },

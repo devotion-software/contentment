@@ -8,6 +8,7 @@ import { parseDocument } from 'htmlparser2';
 import { findAll, appendChild } from 'domutils';
 import render from 'dom-serializer';
 import { sectionsHtml } from '../sections.js';
+import { fillInner } from '../render.js';
 import { resolveLanguage } from '../seo.js';
 import { SYNCED_NAME } from '../security.js';
 import { exists, json, forTokens, liveOf } from './shared.js';
@@ -59,17 +60,21 @@ export function setupSynced(ctx) {
   /** Fills the empty synced-block placeholders in a rendered page. */
   async function fillSynced(html, { lang, draft = false } = {}) {
     if (!html.includes('data-cms-synced=')) return html;
-    const doc = parseDocument(html);
+    const doc = parseDocument(html, { withStartIndices: true, withEndIndices: true });
     const spots = findAll((n) => n.attribs && Object.hasOwn(n.attribs, 'data-cms-synced') && !n.children.length, doc.children);
     const names = [...new Set(spots.map((n) => n.attribs['data-cms-synced']).filter((n) => SYNCED_NAME.test(n)))];
     if (!names.length) return html;
     const keys = names.flatMap((n) => [blockKey(n), ...(lang ? [`${blockKey(n)}@${lang}`] : [])]);
     const content = resolveLanguage(languages, await ctx.getContent(keys, { draft }), lang);
-    for (const n of spots) {
-      const v = content[blockKey(n.attribs['data-cms-synced'])];
-      if (v?.type !== 'sections') continue;
-      for (const c of [...parseDocument(sectionsHtml(v.value, { inSynced: true })).children]) appendChild(n, c);
+    const edits = [];
+    for (const node of spots) {
+      const v = content[blockKey(node.attribs['data-cms-synced'])];
+      if (v?.type === 'sections') edits.push({ node, inner: sectionsHtml(v.value, { inSynced: true }) });
     }
+    // Spliced into the page as written; a placeholder without its own end tag means filling the parsed page.
+    const spliced = fillInner(html, edits);
+    if (spliced !== null) return spliced;
+    for (const { node, inner } of edits) for (const c of [...parseDocument(inner).children]) appendChild(node, c);
     return render(doc, { encodeEntities: 'utf8' });
   }
 

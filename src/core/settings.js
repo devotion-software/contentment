@@ -10,7 +10,7 @@ import render from 'dom-serializer';
 import * as s from '../security.js';
 import { escapeHtml } from '../seo.js';
 import { loadTemplate } from './templates.js';
-import { HttpError, json, readJson } from './shared.js';
+import { HttpError, json, readJson, keptFor } from './shared.js';
 
 const KEY = 'settings/site.json';
 const FRESH_MS = 2000; // how long this process trusts its copy (other servers' changes show within this)
@@ -48,12 +48,9 @@ export function setupSettings(ctx) {
   const template = mo?.template === undefined ? () => DEFAULT_PAGE : loadTemplate(mo.template, base, SLOT, 'maintenance.template');
   const MEDIA = new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/media/[a-z0-9][a-z0-9._/-]{0,600}(\\?v=\\d{1,9})?$`);
 
-  let cache = { at: 0, value: {} };
+  const cache = keptFor(FRESH_MS, async () => (await records.read(KEY, publicAge)) ?? {});
   /** The stored settings ({} when none were saved). */
-  async function stored() {
-    if (Date.now() - cache.at > FRESH_MS) cache = { at: Date.now(), value: (await records.read(KEY, publicAge)) ?? {} };
-    return cache.value;
-  }
+  const stored = () => cache.get();
 
   /** What is in effect: the saved settings over the code's branding and seo options. */
   async function siteSettings() {
@@ -224,7 +221,7 @@ export function setupSettings(ctx) {
   }
 
   /** Drops this process's copy, after a backup was restored. */
-  const forgetSettings = () => (cache = { at: 0, value: {} });
+  const forgetSettings = () => cache.forget();
   records.onForget(/^settings\/site\.json$/, forgetSettings);
 
   return { siteSettings, brand, siteFile, cleanSettings, forgetSettings, maintenanceResponse };
