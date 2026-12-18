@@ -1395,3 +1395,8 @@ dl.facts.code-facts dd { overflow: visible; white-space: normal; overflow-wrap: 
 /* Home: the site is closed to visitors (maintenance or coming soon). */
 .home-closed { margin: 0 0 16px; padding: 12px 16px; border-radius: 10px; background: #fff4e5; color: #6b3d00; border: 1px solid #f5c98b; }
 .home-closed a { color: inherit; font-weight: 600; }
+
+/* Content health (Pages → Content problems, and a page's detail). */
+.problems { margin: 4px 0 12px; padding-left: 20px; }
+.problems li { margin: 0 0 6px; }
+.health-page h4 { margin: 16px 0 4px; font-size: 15px; }

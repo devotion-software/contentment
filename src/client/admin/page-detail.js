@@ -122,6 +122,8 @@ export function pageDetail(site, p, choose) {
         })
       : null,
     el('dl', { className: 'stats' }, stat('Editable', p.keys.length), stat('Linked from', p.from.length), stat('Links to', p.to.length)),
+    p.problems?.length ? el('h3', { textContent: `Content problems ${p.problems.length}` }) : null,
+    p.problems?.length ? problemList(p.problems) : null,
     el('h3', { textContent: 'Layout' }),
     p.parts.length
       ? el('div', { className: 'blocks' }, ...layoutBlocks(p.parts, site.everywhere, block))
@@ -198,5 +200,45 @@ export function brokenLinks(site, choose) {
           ),
         )
       : el('p', { className: 'muted', textContent: 'Every link between your pages opens a page.' }),
+  );
+}
+
+const problemList = (problems) => el('ul', { className: 'problems' }, ...problems.map((x) => el('li', { textContent: x.text })));
+
+/** Pages whose content has problems (pictures without descriptions, skipped headings...), each with what was found. */
+export function contentHealth(site, choose) {
+  const withProblems = site.pages.filter((p) => p.problems?.length);
+  const go = (p) => {
+    const b = el('button', { type: 'button', className: 'linklike', textContent: p.name });
+    b.onclick = () => {
+      pagesUi.filter = 'all';
+      choose(p.path, false);
+      open('Pages');
+    };
+    return b;
+  };
+  return el(
+    'section',
+    { className: 'card content-health' },
+    el('h3', { textContent: 'Content problems' }),
+    el('p', {
+      className: 'muted',
+      textContent:
+        'Pictures without a description, headings that skip a level, links with no words and very long paragraphs: they make pages harder to read, for everyone and for people using screen readers.',
+    }),
+    withProblems.length
+      ? el(
+          'div',
+          {},
+          ...withProblems.map((p) =>
+            el(
+              'div',
+              { className: 'health-page' },
+              el('h4', {}, go(p), ' ', el('code', { className: 'muted', textContent: p.path })),
+              problemList(p.problems),
+            ),
+          ),
+        )
+      : el('p', { className: 'muted', textContent: 'No problems found on your pages.' }),
   );
 }

@@ -26,7 +26,10 @@ pages (read in your browser, up to 200). Switch between two views: **Tree** nest
 of collection items; **Links map** draws Home in the middle, its sections around it and lines for the links between
 pages (drag to move, scroll to zoom). Choosing a page shows its layout (headings, editable areas and lists in order;
 areas found on most pages are folded together), unpublished changes, and the pages it links to and from. **Edit on page**
-opens it with editing turned on. Filters find pages with unpublished changes, pages nothing links to, and broken links.
+opens it with editing turned on. Filters find pages with unpublished changes, pages nothing links to, broken links,
+and **content problems**: pictures with no description (no `alt`; an empty `alt=""` counts as decoration on purpose),
+headings that skip a level (an `h4` straight after an `h2`), links with no words for screen readers, and paragraphs
+over 150 words. Each page's panel lists its own problems too.
 **Text content** lists every piece of page text that has been changed, with its status.
 Pages built entirely in the browser by scripts show no editable areas there, but can still be edited on the page.
 
@@ -688,7 +691,7 @@ The banner comes with `siteCode().bodyEnd`, so frameworks get it where they alre
 
 The dashboard opens on **Home**: widgets that say what needs doing. Changes waiting for review (publishers), your drafts
 that need changes or are not published, drafts shared with you, what is scheduled, how much content there is, shortcuts,
-broken links (found by following your site's links, when you ask), and, for admins, recent activity and the Contentment
+site health (broken links and content problems, found by following your site's links when you ask), and, for admins, recent activity and the Contentment
 version. Each person chooses **Customise** to reorder the widgets (drag, or the arrows), make them small, medium or wide,
 and hide them; the layout is kept with their account (in the browser with your own `auth`).
 

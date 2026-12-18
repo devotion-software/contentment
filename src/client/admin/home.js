@@ -17,7 +17,7 @@ export const WIDGET_INFO = {
   scheduled: ['Coming up', 'small'],
   content: ['Your content', 'small'],
   shortcuts: ['Shortcuts', 'small'],
-  health: ['Broken links', 'small'],
+  health: ['Site health', 'small'],
   activity: ['Recent activity', 'medium'],
   updates: ['Contentment', 'small'],
 };
@@ -210,6 +210,8 @@ export async function homeView() {
       const body = el('div');
       const show = (s) => {
         const broken = s.pages.filter((p) => p.status !== 200 && !p.movedTo);
+        const withProblems = s.pages.filter((p) => p.problems?.length);
+        const problemCount = withProblems.reduce((n, p) => n + p.problems.length, 0);
         body.replaceChildren(
           broken.length
             ? el(
@@ -227,6 +229,14 @@ export async function homeView() {
                   ),
               )
             : el('p', { className: 'muted', textContent: 'No broken links found.' }),
+          withProblems.length
+            ? el(
+                'p',
+                { className: 'health-problems' },
+                `${problemCount} content ${problemCount === 1 ? 'problem' : 'problems'} on ${withProblems.length} ${withProblems.length === 1 ? 'page' : 'pages'} (pictures without descriptions, skipped headings, empty links, long paragraphs). `,
+                link('See them', () => ((pagesUi.filter = 'problems'), open('Pages'))),
+              )
+            : el('p', { className: 'muted', textContent: 'No content problems found.' }),
           el(
             'p',
             { className: 'muted small' },
@@ -243,9 +253,13 @@ export async function homeView() {
       if (scan) show(scan);
       else
         body.append(
-          el('p', { className: 'muted', textContent: 'Follow every link on your site to find pages that do not open.' }),
+          el('p', {
+            className: 'muted',
+            textContent:
+              'Follow every link on your site to find pages that do not open, and pictures, headings and links that need attention.',
+          }),
           button(
-            'Check links',
+            'Check the site',
             guard(async () => {
               body.replaceChildren(el('p', { className: 'muted', textContent: 'Reading your site’s pages…' }));
               show(await scanSite((n) => (body.firstChild.textContent = `Reading your site’s pages… ${n} found`)));

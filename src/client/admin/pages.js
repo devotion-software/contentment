@@ -1,10 +1,11 @@
 // The Pages screen: finding the site's pages (its sitemap and links), and the page list and filters.
+import { contentProblems, readContent } from '../shared/health.js';
 import { canHide, view } from './access.js';
 import { openItem } from './app.js';
 import { ago, guard, head, icon, input, itemValue, toast } from './base.js';
 import { collections } from './data.js';
 import { linksMap } from './links-map.js';
-import { brokenLinks, pageDetail } from './page-detail.js';
+import { brokenLinks, contentHealth, pageDetail } from './page-detail.js';
 import { allItems, madePages, pageTree, redrawPages, sitePages } from './page-list.js';
 import { me } from './session.js';
 import { api } from '../shared/api.js';
@@ -118,6 +119,8 @@ export async function scanSite(progress) {
       }
       page.links = [...links];
       queue.push(...page.links);
+      // Content health: missing picture descriptions, skipped heading levels, empty links, very long paragraphs.
+      page.problems = contentProblems(readContent(doc)).slice(0, 30);
     } catch {
       page.status = page.status || -1;
     }
@@ -191,6 +194,7 @@ export async function pagesView(rescan = false) {
     draft: site.pages.filter((p) => p.waiting).length,
     orphan: site.pages.filter((p) => p.orphan).length,
     broken: site.broken.length,
+    problems: site.pages.filter((p) => p.problems?.length).length,
   };
   const body = el('div', { className: 'pages-body' });
   const side = el('aside', { className: 'card page-detail', ariaLabel: 'Chosen page' });
@@ -289,9 +293,10 @@ export async function pagesView(rescan = false) {
         chip('draft', 'Not published'),
         chip('orphan', 'Nothing links here'),
         chip('broken', 'Broken links'),
+        chip('problems', 'Content problems'),
         pagesUi.mode === 'map' ? itemsToggle() : null,
       ),
-      pagesUi.filter === 'broken' ? brokenLinks(site, choose) : body,
+      pagesUi.filter === 'broken' ? brokenLinks(site, choose) : pagesUi.filter === 'problems' ? contentHealth(site, choose) : body,
     ].filter(Boolean);
   };
   return build();
