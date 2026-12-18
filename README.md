@@ -73,6 +73,9 @@ createCMS({ storage: {
 - Already have a pool from the `mariadb` package? Pass `{ type: 'mariadb', pool }`.
   Contentment then leaves closing it to you.
 - `url: 'mariadb://user:pass@host/db'` also works, as do the connector's other options such as `ssl`.
+- **MySQL 8** signs in with `caching_sha2_password`: connect with `ssl`, or, on a network you trust (the same machine, a
+  private network), add `allowPublicKeyRetrieval: true` (in a URL: `?allowPublicKeyRetrieval=true`). Without either,
+  Contentment stops at once with a message saying so.
 - Everything goes in one table, `contentment` by default (`table` changes it). It is created on
   first use. If the account may not create tables, make it yourself:
 
@@ -1041,7 +1044,7 @@ penetration test. Have one done before storing anything sensitive or exposing th
 **Tested only partly:**
 - S3 support runs against a local S3 emulator (moto), not real AWS S3 or Cloudflare R2. The checklist is under "Check it against
   your own storage", and direct uploads need your bucket's CORS rule.
-- Databases tested: MariaDB 10.11, PostgreSQL 16 and SQLite. MySQL uses the MariaDB driver but has not been tested.
+- Databases tested: MariaDB 10.11, MySQL 8.4 (through the MariaDB driver), PostgreSQL 16 and SQLite.
 - Browsers: Chromium only. Frameworks run: Express, Hono, Next.js 15 and SvelteKit 3; Astro and Nuxt are documented but untried.
 - Single sign-on was tested against a stand-in provider, not Google or Microsoft. No SAML.
 - The hosted MCP endpoint was tested with the official MCP SDK client and a scripted OAuth sign-in, not with Claude, ChatGPT or other apps themselves.

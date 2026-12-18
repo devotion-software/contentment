@@ -24,7 +24,19 @@ const DIALECTS = {
       delete options.media;
       const driver = await load('mariadb');
       // The connector accepts mariadb:// URLs only.
-      pool = driver.createPool(url ? url.replace(/^mysql:/, 'mariadb:') : { connectionLimit: 5, ...options });
+      const target = url ? url.replace(/^mysql:/, 'mariadb:') : options;
+      // One connection first: a pool retries a refused sign-in until it times out, which hides the reason.
+      try {
+        await (await driver.createConnection(target)).end();
+      } catch (e) {
+        if (e.code === 'ER_CANNOT_RETRIEVE_RSA_KEY')
+          throw new Error(
+            'MySQL 8 signs in with caching_sha2_password, which needs an encrypted connection (the ssl option) or, on a network you trust, allowPublicKeyRetrieval: true',
+            { cause: e },
+          );
+        throw e;
+      }
+      pool = driver.createPool(url ? target : { connectionLimit: 5, ...options });
     }
     const run = async (on, sql, params = []) => {
       const out = await on.query(sql, params);
