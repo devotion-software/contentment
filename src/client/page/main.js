@@ -33,16 +33,21 @@ export async function init() {
   synced();
   const comments = () => showComments().catch((e) => console.warn('[contentment]', e.message));
   comments();
-  // Lists, and forms in sections, that are drawn after load.
-  new MutationObserver(() => (showCollections(), forms(), search(), synced(), comments())).observe(document.body, {
-    childList: true,
-    subtree: true,
+  // Lists, forms in sections and content that are drawn after load (by this script or by the site's framework): one
+  // watcher for all of them, run once per burst of changes.
+  let alsoContent = null;
+  watch(async () => {
+    showCollections();
+    forms();
+    search();
+    synced();
+    comments();
+    await alsoContent?.();
   });
   if (me.user) return (await import('./editor.js')).startEditor(me);
   await first;
   await visit(); // anything the lists added
-  // Catch elements that frameworks render after load.
-  watch(visit);
+  alsoContent = visit;
 }
 export const start = () => init().catch((e) => console.warn('[contentment]', e.message));
 if (document.readyState === 'loading') addEventListener('DOMContentLoaded', start);

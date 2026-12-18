@@ -38,20 +38,38 @@ export function defineSearch(option, collections) {
   return { path, collections: names, perPage, serve: o.serve !== false, template: o.template };
 }
 
+// Rich text as plain words, remembered by its HTML: the corpus is rebuilt often and most of it has not changed.
+const plainKnown = new Map();
+let plainSize = 0;
+function plain(html) {
+  const key = String(html);
+  let text = plainKnown.get(key);
+  if (text === undefined) {
+    if (plainSize > 64 * 1024 * 1024) {
+      plainKnown.clear();
+      plainSize = 0;
+    }
+    text = plainText(key);
+    plainKnown.set(key, text);
+    plainSize += key.length + text.length;
+  }
+  return text;
+}
+
 /** All the words of a value, for searching: text, rich text, sections and repeatable blocks. */
 function wordsOf(fields, value, out = []) {
   for (const f of fields.values()) {
     const v = value?.[f.name];
     if (v === undefined || v === null) continue;
     if (f.type === 'text' || f.type === 'select') out.push(String(v));
-    else if (f.type === 'rich') out.push(plainText(v));
+    else if (f.type === 'rich') out.push(plain(v));
     else if (f.type === 'sections' && Array.isArray(v))
       for (const b of v) {
-        if (b.html) out.push(plainText(b.html));
+        if (b.html) out.push(plain(b.html));
         if (b.text) out.push(String(b.text));
         if (b.caption) out.push(String(b.caption));
-        if (Array.isArray(b.columns)) for (const col of b.columns) out.push(plainText(col));
-        if (Array.isArray(b.items)) for (const x of b.items) out.push(String(x.question ?? ''), plainText(x.answer ?? ''));
+        if (Array.isArray(b.columns)) for (const col of b.columns) out.push(plain(col));
+        if (Array.isArray(b.items)) for (const x of b.items) out.push(String(x.question ?? ''), plain(x.answer ?? ''));
         if (Array.isArray(b.rows)) for (const r of b.rows) out.push(r.join(' '));
         if (Array.isArray(b.images)) for (const i of b.images) out.push(String(i.caption ?? ''));
         if (b.label) out.push(String(b.label));
@@ -75,17 +93,14 @@ export function setupSiteSearch(ctx) {
     const entries = [];
     for (const name of option.collections) {
       const c = collections.get(name);
-      for (let offset = 0; ; offset += 100) {
-        const { items, total } = await ctx.search(c, { limit: 100, offset, lang: lang ?? undefined }, { counts: false });
-        for (const it of items) {
-          const url =
-            c.name === PAGES ? (it.path ? prefixPath(languages, lang, it.path) : null) : prefixPath(languages, lang, itemUrl(c, it.slug));
-          if (!url) continue;
-          const title = String(it[c.titleField] ?? it.slug ?? '');
-          const text = wordsOf(c.fields, it).join(' ').replace(/\s+/g, ' ').trim();
-          entries.push({ title, url, text, low: `${title}\n${text}`.toLowerCase(), collection: c.name, at: it.publishedAt ?? 0 });
-        }
-        if (offset + 100 >= total) break;
+      // One listing per collection (results are ranked later, so no sorting or paging here).
+      for (const it of await ctx.allPublished(c, { lang })) {
+        const url =
+          c.name === PAGES ? (it.path ? prefixPath(languages, lang, it.path) : null) : prefixPath(languages, lang, itemUrl(c, it.slug));
+        if (!url) continue;
+        const title = String(it[c.titleField] ?? it.slug ?? '');
+        const text = wordsOf(c.fields, it).join(' ').replace(/\s+/g, ' ').trim();
+        entries.push({ title, url, text, low: `${title}\n${text}`.toLowerCase(), collection: c.name, at: it.publishedAt ?? 0 });
       }
     }
     corpora.set(lang ?? '', { at: Date.now(), entries });

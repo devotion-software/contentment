@@ -26,12 +26,9 @@ export function setupArchives(ctx) {
   async function counts(c, { draft = false } = {}) {
     const of = ctx.collectionFor(c.archive.of);
     const out = new Map();
-    for (let offset = 0; ; offset += 100) {
-      const { items, total } = await ctx.search(of, { limit: 100, offset }, { draft });
-      for (const it of items)
-        for (const r of relationIds(of, it)) if (r.field.name === c.archive.field) out.set(r.id, (out.get(r.id) ?? 0) + 1);
-      if (offset + 100 >= total) break;
-    }
+    // One listing of the grouped collection: no paging, sorting or relations to expand.
+    for (const it of await ctx.allPublished(of, { draft }))
+      for (const r of relationIds(of, it)) if (r.field.name === c.archive.field) out.set(r.id, (out.get(r.id) ?? 0) + 1);
     return out;
   }
   /** Terms carry their archive's address and how many items they hold. */

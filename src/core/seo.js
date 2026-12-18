@@ -50,20 +50,22 @@ export function setupSeo(ctx) {
     return { lang: wanted ?? null, at: { path, query: raw.query } };
   }
 
-  async function metadataFor(url, fallback, content, draft = false, htmlLang) {
+  async function metadataFor(url, fallback, content, draft = false, htmlLang, findBySlug = ctx.findBySlug) {
     const { lang, at } = languageOf(url, fallback.lang ?? htmlLang);
     content = resolveLanguage(languages, content, lang);
     const match = matchItem(collections, at);
+    const settingsRead = ctx.siteSettings(); // read while the item is looked up
+    settingsRead.catch(() => {});
     const item =
       match &&
-      (await ctx.findBySlug(
+      (await findBySlug(
         match.collection.name,
         match.slug,
         { expand: relationsToName(match.collection), lang: lang ?? undefined },
         { draft },
       ));
     const site = publishedSeo(content, 'seo-default');
-    const settings = await ctx.siteSettings();
+    const settings = await settingsRead;
     const siteName = settings.name;
     let own;
     if (item) {
@@ -296,23 +298,33 @@ export function setupSeo(ctx) {
 
   async function renderPage(html, { url = '/', nonce } = {}) {
     const draft = await ctx.previewOk(parseUrl(url).query.get('cms-preview'));
-    if (!draft) {
-      const moved = await redirectFor(url);
-      if (moved) return { html: '', status: moved.status, redirect: moved, preview: false };
-    }
     const defaults = pageDefaults(html);
     const { lang, at } = languageOf(url, defaults.lang);
-    // Read only what this page shows (and its SEO settings), not every entry on the site.
-    const everything = await ctx.getContent(pageKeys(html, lang, at), { draft });
+    // Everything the page needs that does not depend on the rest, asked for at once. Only what this page shows (and
+    // its SEO settings) is read, not every entry on the site.
+    const [moved, everything, images, code] = await Promise.all([
+      draft ? null : redirectFor(url),
+      ctx.getContent(pageKeys(html, lang, at), { draft }),
+      imagesReady,
+      ctx.siteCode(at.path, { nonce }),
+    ]);
+    if (moved) return { html: '', status: moved.status, redirect: moved, preview: false };
     const content = resolveLanguage(languages, everything, lang);
-    const meta = await metadataFor(url, defaults, everything, draft);
+    // The page's own item is read once, for its head tags and for a data-cms-item asking for the same.
+    const found = new Map();
+    const findBySlug = (name, slug, options, opts) => {
+      const key = JSON.stringify([name, slug, options, opts?.draft ?? false]);
+      if (!found.has(key)) found.set(key, ctx.findBySlug(name, slug, options, opts));
+      return found.get(key);
+    };
+    const meta = await metadataFor(url, defaults, everything, draft, undefined, findBySlug);
     const out = await renderHtml(
       html,
       {
         content,
         locale: lang ?? seo?.locale ?? 'en-GB',
         langPath: lang && languages && lang !== languages.default ? `/${lang}` : '',
-        srcset: srcsetFor((await imagesReady)?.widths ?? []),
+        srcset: srcsetFor(images?.widths ?? []),
         breakpoints: ctx.breakpoints,
         richPaths: (name) => ctx.richSets.get(name),
         async listItems(node) {
@@ -343,7 +355,7 @@ export function setupSeo(ctx) {
           if (!collections.has(name)) return null;
           const match = matchItem(collections, at);
           const slug = node.attribs['data-cms-slug'] || (match?.collection.name === name ? match.slug : at.query.get('slug'));
-          return slug ? ctx.findBySlug(name, slug, { expand: node.attribs['data-cms-expand'], lang: lang ?? undefined }, { draft }) : null;
+          return slug ? findBySlug(name, slug, { expand: node.attribs['data-cms-expand'], lang: lang ?? undefined }, { draft }) : null;
         },
       },
       draft ? { ...meta, referrer: 'no-referrer' } : meta,
@@ -351,7 +363,7 @@ export function setupSeo(ctx) {
     // Custom CSS and the code snippets admins added for this address.
     // Forms editors built in the dashboard, where the page (or a sections area) has data-cms-form.
     const synced = await ctx.fillComments(faqData(await ctx.fillSynced(out, { lang, draft }), meta), url);
-    const withCode = insertCode(await ctx.fillForms(synced), await ctx.siteCode(at.path, { nonce }));
+    const withCode = insertCode(await ctx.fillForms(synced), code);
     if (meta.status === 404 && !draft) ctx.noteNotFound(url);
     return { html: withCode, status: meta.status, preview: !!draft };
   }
@@ -416,9 +428,30 @@ export function setupSeo(ctx) {
     };
   }
 
+  // The sitemap's addresses, kept a few seconds: crawlers fetch /sitemap.xml and then each part straight after, and
+  // the 404 log asks too. A write here or another server's announced change starts again.
+  const SITEMAP_MS = 10000;
+  let sitemapCache = null;
+  const forgetSitemap = () => {
+    sitemapCache = null;
+  };
+  const siteKeys = /^(items|entries|translations|hidden)\//;
+  records.watch(siteKeys, forgetSitemap);
+  records.onForget(siteKeys, forgetSitemap);
+
   /** Every address for the sitemap, grouped: 'pages' (the site's and the dashboard's pages), then each collection. */
   async function sitemapGroups() {
     if (!seo) throw new Error('Set the seo.siteUrl option to build a sitemap');
+    if (sitemapCache && Date.now() - sitemapCache.at < Math.max(publicAge, SITEMAP_MS)) return sitemapCache.groups;
+    const at = Date.now();
+    const built = buildSitemapGroups();
+    sitemapCache = { at, groups: built };
+    built.catch(() => {
+      if (sitemapCache?.groups === built) sitemapCache = null;
+    });
+    return built;
+  }
+  async function buildSitemapGroups() {
     const content = await ctx.getContent();
     const pages = new Map(seo.pages.map((p) => [parseUrl(p).path, undefined]));
     for (const key of Object.keys(content)) if (key.startsWith('seo:')) pages.set(pathOfKey(key), undefined);
@@ -433,10 +466,12 @@ export function setupSeo(ctx) {
     for (const c of collections.values()) {
       if (!c.seo) continue;
       const urls = [];
+      // Each language's translations in one listing, not one read per item.
+      const table = languages ? await ctx.translationTable(c) : null;
       for (const row of (await records.list(`items/${c.name}/`, publicAge)).filter(exists)) {
         const live = liveOf(row);
         if (!live) continue;
-        const slugs = languages ? await ctx.slugsOf(c, row) : null;
+        const slugs = languages ? await ctx.slugsOf(c, row, publicAge, table) : null;
         for (const l of languages?.all ?? [null])
           urls.push({ loc: seo.siteUrl + prefixPath(languages, l, itemUrl(c, slugs?.[l] ?? row.slug)), lastmod: live.publishAt });
       }
@@ -478,15 +513,33 @@ export function setupSeo(ctx) {
   const PATTERN = /^(\/[a-zA-Z0-9._~/-]*?)\/\*$/;
   const SAFE_REST = /^[a-zA-Z0-9._~%/-]*$/;
 
+  // Every redirect by its old address (there are at most MAX_REDIRECTS), so a page view looks them up in memory.
+  // Rebuilt after a write here, a change another server announces, and at least every 2 seconds.
+  let redirectMap = null;
+  const forgetRedirects = () => {
+    redirectMap = null;
+  };
+  records.watch(/^redirects\//, forgetRedirects);
+  records.onForget(/^redirects\//, forgetRedirects);
+  async function redirectsByPath(age) {
+    if (!redirectMap || Date.now() - redirectMap.at >= Math.max(age, 2000)) {
+      const rows = (await records.list('redirects/', age)).filter(exists);
+      redirectMap = { at: Date.now(), map: new Map(rows.map((r) => [r.from, r])) };
+    }
+    return redirectMap.map;
+  }
+
   /** The redirect for a path, looking up the exact address and then each folder above it: { to, status } or null. */
-  async function match(path, age) {
-    const exact = await records.read(redirectPath(path), age);
+  async function match(path, age, cached = false) {
+    const all = cached ? await redirectsByPath(age) : null;
+    const find = async (from) => (all ? (all.get(from) ?? null) : records.read(redirectPath(from), age));
+    const exact = await find(path);
     if (exists(exact)) return { to: exact.to, status: exact.status };
     const parts = path.split('/');
     for (let n = parts.length; n >= 2; n--) {
       // n = parts.length: the folder's own address ("/blog" for "/blog/*").
       const folder = parts.slice(0, n).join('/');
-      const row = await records.read(redirectPath(`${folder}/*`), age);
+      const row = await find(`${folder}/*`);
       if (!exists(row)) continue;
       // The rest is joined as a path only: no doubled slashes (which would make "//host"), nothing but plain characters.
       const rest = parts.slice(n).filter(Boolean).join('/');
@@ -500,7 +553,7 @@ export function setupSeo(ctx) {
   async function redirectFor(url) {
     const { path } = parseUrl(url);
     if (path === '/' || path.startsWith(`${base}/`) || path === base) return null;
-    return match(path, publicAge);
+    return match(path, publicAge, true);
   }
 
   const cleanRedirect = async ({ from, to, status = 301 }) => {

@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCMS } from '../src/index.js';
-import { memoryCache } from '../src/records.js';
+import { memoryCache, createRecords } from '../src/records.js';
 import { createStorage } from '../src/storage.js';
 import { setup, ORIGIN } from './helpers.js';
 import { PNG } from './fixtures.js';
@@ -309,6 +309,30 @@ test('media in a bucket is streamed: the bucket cuts ranges and answers If-None-
   assert.deepEqual(await storage.stream('media/abc.bin', { range: 'bytes=99-' }), { size: 16, etag: all.etag, unsatisfiable: true });
   assert.deepEqual(await storage.stream('media/abc.bin', { ifNoneMatch: all.etag }), { notModified: true, etag: all.etag });
   assert.equal(await storage.stream('media/missing.bin'), null);
+});
+
+test('a database reads many records in two queries, and sends no body the caller already has', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'contentment-many-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const storage = createStorage({ type: 'sqlite', file: join(dir, 'cms.db') });
+  t.after(() => storage.close());
+  const a = await storage.put('entries/a.json', '{"v":"a"}', { type: 'application/json' });
+  await storage.put('entries/b.json', '{"v":"b"}', { type: 'application/json' });
+  assert.deepEqual(await storage.get('entries/a.json', { ifNoneMatch: a }), { notModified: true });
+  const many = await storage.getMany(['entries/a.json', 'entries/b.json', 'entries/none.json'], { 'entries/a.json': a });
+  assert.deepEqual(many.get('entries/a.json'), { notModified: true });
+  assert.equal(String(many.get('entries/b.json').body), '{"v":"b"}');
+  assert.equal(many.get('entries/none.json'), null);
+  // Through the record cache: the order asked, nulls for missing ones, and cached copies kept.
+  let calls = 0;
+  const counted = { ...storage, getMany: (...args) => (calls++, storage.getMany(...args)) };
+  const records = createRecords(counted);
+  const keys = ['entries/b.json', 'entries/none.json', 'entries/a.json', 'entries/b.json'];
+  assert.deepEqual(await records.readMany(keys), [{ v: 'b' }, null, { v: 'a' }, { v: 'b' }]);
+  assert.deepEqual(await records.readMany(keys), [{ v: 'b' }, null, { v: 'a' }, { v: 'b' }]);
+  assert.equal(calls, 2);
+  await records.readMany(keys, 60000);
+  assert.equal(calls, 2, 'fresh enough: no query at all');
 });
 
 test('the memory cache drops the least recently used record, not everything', () => {

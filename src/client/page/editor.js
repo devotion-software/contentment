@@ -1264,8 +1264,10 @@ export async function startEditor(me) {
       });
       itemButtons.replaceChildren(...placed.map((p) => p.b));
     }
-    for (const { node, b } of placed) {
-      const r = node.getBoundingClientRect();
+    // Every position is read before any button moves, so the browser lays the page out once, not once per item.
+    const rects = placed.map(({ node }) => node.getBoundingClientRect());
+    for (const [i, { b }] of placed.entries()) {
+      const r = rects[i];
       b.hidden = !r.width || r.bottom < 70 || r.top > innerHeight - 30;
       b.style.top = `${Math.max(6, r.top + 8)}px`;
       b.style.left = `${Math.max(140, Math.min(innerWidth - 8, r.right - 8))}px`;

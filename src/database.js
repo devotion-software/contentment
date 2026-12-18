@@ -122,8 +122,14 @@ const DIALECTS = {
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     const db = new DatabaseSync(file);
     db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
+    const prepared = new Map();
     const query = async (sql, params = []) => {
-      const statement = db.prepare(sql);
+      // Prepared once per statement text (the queries are built from a small fixed set).
+      let statement = prepared.get(sql);
+      if (!statement) {
+        if (prepared.size > 500) prepared.clear();
+        prepared.set(sql, (statement = db.prepare(sql)));
+      }
       if (/^SELECT/.test(sql)) return { rows: statement.all(...params), changed: 0 };
       return { rows: [], changed: Number(statement.run(...params).changes) };
     };
@@ -323,9 +329,41 @@ export function databaseStorage(config, check, checkPrefix) {
     index,
     async get(key, { ifNoneMatch } = {}) {
       const db = await connect();
-      const [row] = (await db.query(`SELECT etag, body FROM ${table} WHERE k = ?`, [check(key)])).rows;
+      // The body only comes back when the caller's copy is not current.
+      const [row] = (
+        await db.query(`SELECT etag, CASE WHEN etag = ? THEN NULL ELSE body END AS body FROM ${table} WHERE k = ?`, [
+          ifNoneMatch ?? '',
+          check(key),
+        ])
+      ).rows;
       if (!row) return null;
       return row.etag === ifNoneMatch ? { notModified: true } : { body: Buffer.from(row.body), etag: row.etag };
+    },
+    /**
+     * Many records in two queries: the etags of all of them, then the bodies of those the caller has no current copy
+     * of. etags: { key: etag the caller holds }. Returns Map(key -> null | {notModified} | {body, etag}).
+     */
+    async getMany(keys, etags = {}) {
+      const db = await connect();
+      const out = new Map();
+      for (let i = 0; i < keys.length; i += 500) {
+        const part = keys.slice(i, i + 500).map(check);
+        const marks = part.map(() => '?').join(', ');
+        const { rows } = await db.query(`SELECT k, etag FROM ${table} WHERE k IN (${marks})`, part);
+        const found = new Map(rows.map((r) => [r.k.toString(), r.etag]));
+        const stale = [];
+        for (const k of part) {
+          if (!found.has(k)) out.set(k, null);
+          else if (found.get(k) === etags[k]) out.set(k, { notModified: true });
+          else stale.push(k);
+        }
+        if (stale.length) {
+          const fresh = await db.query(`SELECT k, etag, body FROM ${table} WHERE k IN (${stale.map(() => '?').join(', ')})`, stale);
+          for (const r of fresh.rows) out.set(r.k.toString(), { body: Buffer.from(r.body), etag: r.etag });
+          for (const k of stale) if (!out.has(k)) out.set(k, null); // removed between the two queries
+        }
+      }
+      return out;
     },
     async put(key, body, { ifMatch, onlyIfNew } = {}) {
       const db = await connect();

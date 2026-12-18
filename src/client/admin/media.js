@@ -7,7 +7,7 @@ import { mediaUi } from './pages.js';
 import { me } from './session.js';
 import { viewMedia } from './viewer.js';
 import { api } from '../shared/api.js';
-import { BASE } from '../shared/env.js';
+import { BASE, thumbnail } from '../shared/env.js';
 import { button, confirmBox, el, field, modal } from '../shared/ui.js';
 import { apiUpload, upload } from '../shared/upload.js';
 
@@ -149,7 +149,7 @@ export const mediaViews = {
     // A tile's picture: the picture itself, a video's first frame, or the file's type.
     const thumb = (m) =>
       isPic(m)
-        ? el('img', { src: `${m.url}`, alt: m.alt || m.name, loading: 'lazy' })
+        ? el('img', { src: thumbnail(m), alt: m.alt || m.name, loading: 'lazy', decoding: 'async' })
         : isVideo(m)
           ? el('video', { src: `${m.url}#t=0.1`, preload: 'metadata', muted: true, ariaHidden: 'true' })
           : el('span', { textContent: typeLabel(m) });
@@ -216,9 +216,14 @@ export const mediaViews = {
       if (!list.length)
         grid.append(el('div', { className: 'list empty', textContent: items.length ? 'No files match.' : 'Nothing uploaded yet.' }));
     };
+    // Drawn once typing pauses, not on every key (a big library redraws hundreds of tiles).
+    let typing;
     search.oninput = () => {
-      ui.search = search.value;
-      drawGrid();
+      clearTimeout(typing);
+      typing = setTimeout(() => {
+        ui.search = search.value;
+        drawGrid();
+      }, 150);
     };
     sort.onchange = () => {
       ui.sort = sort.value;

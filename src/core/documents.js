@@ -34,7 +34,10 @@ export function setupDocuments(ctx) {
   async function getContent(keys, { draft = false } = {}) {
     const age = draft ? 0 : publicAge;
     const rows = keys
-      ? await Promise.all([...new Set(keys)].map((k) => records.read(entryPath(s.checkKey(k)), age)))
+      ? await records.readMany(
+          [...new Set(keys)].map((k) => entryPath(s.checkKey(k))),
+          age,
+        )
       : await records.list('entries/', age);
     const out = {};
     for (const row of rows.filter(exists)) {
@@ -104,7 +107,7 @@ export function setupDocuments(ctx) {
 
   route('GET', '/entries', forTokens('editor'), async ({ url, user }) => {
     const keys = url.searchParams.get('keys')?.split(',').filter(Boolean).slice(0, 50);
-    const rows = keys ? await Promise.all(keys.map((k) => records.read(entryPath(s.checkKey(k))))) : await records.list('entries/');
+    const rows = keys ? await records.readMany(keys.map((k) => entryPath(s.checkKey(k)))) : await records.list('entries/');
     return json(
       rows
         .filter(exists)

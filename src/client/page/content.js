@@ -309,11 +309,29 @@ export async function load(path, use) {
   const found = await Promise.all(parts.map((part) => api(`${path}?keys=${encodeURIComponent(part.join(','))}${extra}`)));
   found.forEach(use);
 }
-export const watch = (run) =>
-  new MutationObserver(() => run().catch((e) => console.warn('[contentment]', e.message))).observe(document.body, {
-    childList: true,
-    subtree: true,
-  });
+// What the page code acts on. A change that adds none of these (a carousel turning, a ticker) is ignored.
+const WATCHED = [
+  '[data-cms]',
+  '[data-cms-collection]',
+  '[data-cms-item]',
+  '[data-cms-form]',
+  '[data-cms-search]',
+  '[data-cms-synced]',
+  '[data-cms-comments]',
+].join(',');
+const addsWatched = (records) =>
+  records.some((r) => [...r.addedNodes].some((n) => n.nodeType === 1 && (n.matches(WATCHED) || n.querySelector(WATCHED))));
+/** Runs run() after the page adds elements it acts on, once per burst of changes (a framework drawing a list). */
+export function watch(run) {
+  let soon = 0;
+  new MutationObserver((records) => {
+    if (soon || !addsWatched(records)) return;
+    soon = setTimeout(() => {
+      soon = 0;
+      run().catch((e) => console.warn('[contentment]', e.message));
+    }, 50);
+  }).observe(document.body, { childList: true, subtree: true });
+}
 
 /** The size an editor chose to see and edit (null: the window's own). */
 export function setChosenSize(size) {

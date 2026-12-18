@@ -89,3 +89,14 @@ test('derived options are checked, and scan knows the derived names', () => {
   assert.equal(scan('posts').ok, true, JSON.stringify(scan('posts').problems));
   assert.equal(scan('links').ok, false);
 });
+
+test('derived values are worked out once per stored value', async () => {
+  const { withDerived } = await import('../src/derived.js');
+  const c = defineCollections({ posts: { fields: { title: 'text', body: 'rich' } } }).get('posts');
+  const value = { title: 'T', body: `<p>${words(300)}</p>` };
+  const first = withDerived(c, value);
+  assert.ok(first.readingTime >= 1 && first.excerpt.startsWith('word0'));
+  assert.equal(withDerived(c, value), first, 'the same value gives the same result, without working it out again');
+  assert.notEqual(withDerived(c, { ...value }), first);
+  assert.equal(value.excerpt, undefined, 'the stored value is left as it was');
+});

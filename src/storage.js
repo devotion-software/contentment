@@ -2,7 +2,7 @@
  * A storage driver has: get(key, {ifNoneMatch, ifStamp?}) -> null | {notModified} | {body, etag},
  * put(key, body, {type, ifMatch, onlyIfNew}) -> etag (throws Conflict), delete(key),
  * list(prefix) -> [{key, etag?, modified}], verify(). Optional: stream(key, {range, ifNoneMatch}) (see byteRange): without
- * it, createStorage reads the whole object with get.
+ * it, createStorage reads the whole object with get. Optional: getMany(keys, etags) (records only, never media).
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, writeFile, rename, unlink, open, stat, link } from 'node:fs/promises';
@@ -374,6 +374,7 @@ export function createStorage(config = { type: 'file' }) {
   const at = (key) => (key.startsWith('media/') ? media : main);
   return {
     stream: (key, options) => at(key).stream(key, options),
+    ...(main.getMany && { getMany: (keys, etags) => main.getMany(keys, etags) }),
     index: main.index,
     presign: media.presign?.bind(media),
     presignOrigin: media.presignOrigin,

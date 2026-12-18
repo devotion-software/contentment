@@ -49,6 +49,16 @@ export function showDate(v) {
   return Number.isFinite(d.getTime()) ? d.toLocaleDateString(undefined, { timeZone: day ? 'UTC' : undefined }) : String(v);
 }
 
+/**
+ * A small copy of one of our own uploads for a thumbnail (the smallest size the server makes), or the file itself
+ * when there is none or the picture is no wider than that already.
+ */
+export function thumbnail(m) {
+  const w = WIDTHS.length ? Math.min(...WIDTHS) : 0;
+  const ours = w && /\/media\/[\w-]+\.(png|jpg|webp)$/.test(m.url) && (!m.width || m.width > w);
+  return ours ? `${m.url}?w=${w}` : m.url;
+}
+
 /** Smaller copies for our own uploads, if the server can make them. */
 export function picture(img, value) {
   if (!value.src) return;

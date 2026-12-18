@@ -158,10 +158,20 @@ export function setupItems(ctx) {
   // Only the published fields: never drafts or who wrote them. A preview link ({ by }) shows its maker's drafts.
   // In another language (lang), the published translation (tr, its row) takes the place of the fields it fills in,
   // and its own slug the item's once it is published.
+  // An item merged with its translation, kept per (value, translation) pair so its derived values are reused too.
+  const merged = new WeakMap();
   const publicItem = (row, draft = false, c = null, lang = null, tr = null) => {
     if (!exists(row)) return null;
     const translated = lang ? translationValue(tr, draft) : null;
-    const inLang = (value) => (translated ? mergeTranslation(c, value, translated) : value);
+    const inLang = (value) => {
+      if (!translated) return value;
+      if (!value || typeof value !== 'object' || typeof translated !== 'object') return mergeTranslation(c, value, translated);
+      let pairs = merged.get(value);
+      if (!pairs) merged.set(value, (pairs = new WeakMap()));
+      let out = pairs.get(translated);
+      if (!out) pairs.set(translated, (out = mergeTranslation(c, value, translated)));
+      return out;
+    };
     const slug = translated && tr.slug ? tr.slug : row.slug;
     const language = lang ? { lang } : {};
     if (draft) {
@@ -238,6 +248,18 @@ export function setupItems(ctx) {
     return doc;
   }
 
+  /**
+   * Every published item of a collection (or what a preview shows), in no particular order, from one listing: for
+   * counting and the site search, which need all of them and no sorting.
+   */
+  async function allPublished(c, { draft = false, lang = null } = {}) {
+    const other = otherLang(lang);
+    const age = draft ? 0 : publicAge;
+    const trs = other ? await translationsOf(c, other, age) : null;
+    const rows = await records.list(`items/${c.name}/`, age);
+    return rows.map((r) => publicItem(r, draft, c, other, trs?.get(r.id))).filter(Boolean);
+  }
+
   async function search(c, options, { draft = false, counts = true } = {}) {
     const q = parseQuery(c, options);
     const lang = otherLang(options.lang);
@@ -290,7 +312,7 @@ export function setupItems(ctx) {
       );
     }
     // The record itself decides what is published, so a stale index cannot leak a draft.
-    const rows = listed ? found.keys.map((k) => listed.get(k)) : await Promise.all(found.keys.map((k) => records.read(k, age)));
+    const rows = listed ? found.keys.map((k) => listed.get(k)) : await records.readMany(found.keys, age);
     const items = await expandItems(
       c,
       rows.map((r) => r && publicItem(r, draft, c, lang, trs?.get(r.id))).filter(Boolean),
@@ -325,10 +347,18 @@ export function setupItems(ctx) {
   }
 
   /** Each language's slug for an item, for addresses in other languages (hreflang, the sitemap). */
-  async function slugsOf(c, row, age = publicAge) {
+  /** Every translation record of a collection in each other language: Map(lang -> Map(id -> record)), one listing each. */
+  async function translationTable(c, age = publicAge) {
+    const langs = languages?.others ?? [];
+    const lists = await Promise.all(langs.map((lang) => records.list(`translations/${lang}/${c.name}/`, age)));
+    return new Map(langs.map((lang, i) => [lang, new Map(lists[i].map((r) => [r.id, r]))]));
+  }
+
+  /** An item's slug in each language. table: from translationTable, to look many items up without a read each. */
+  async function slugsOf(c, row, age = publicAge, table = null) {
     const out = languages ? { [languages.default]: row.slug } : {};
     for (const lang of languages?.others ?? []) {
-      const tr = await records.read(translationPath(c.name, lang, row.id), age);
+      const tr = table ? table.get(lang)?.get(row.id) : await records.read(translationPath(c.name, lang, row.id), age);
       out[lang] = tr?.slug && liveOf(tr) ? tr.slug : row.slug;
     }
     return out;
@@ -447,7 +477,7 @@ export function setupItems(ctx) {
       // No search: order by last change using the listing alone and read only the rows on this page.
       const names = (await records.keys(`items/${c.name}/`)).slice().sort((a, b) => b.modified - a.modified || (a.key < b.key ? 1 : -1));
       // Items nobody has published and whose drafts are not shared with this person stay out of sight.
-      const page = (await Promise.all(names.slice(offset, offset + PAGE).map(({ key }) => records.read(key)))).filter(exists);
+      const page = (await records.readMany(names.slice(offset, offset + PAGE).map(({ key }) => key))).filter(exists);
       const seen = page.filter((r) => visibleTo(r, user));
       return json({
         total: names.length - (page.length - seen.length),
@@ -463,7 +493,7 @@ export function setupItems(ctx) {
     let candidates;
     if (term && storage.index && !/["\\[\]{},:]/.test(term)) {
       await prepare(c);
-      candidates = (await Promise.all((await storage.index.dashboard(c.name, term)).map((k) => records.read(k)))).filter(Boolean);
+      candidates = (await records.readMany(await storage.index.dashboard(c.name, term))).filter(Boolean);
     }
     const rows = (candidates ?? (await records.list(`items/${c.name}/`)))
       .filter((r) => exists(r) && visibleTo(r, user) && theirs(r))
@@ -586,6 +616,40 @@ export function setupItems(ctx) {
     const row = await records.read(doc.path);
     return json(describeTranslation(doc, exists(row) ? row : null, user));
   });
+  // Several items at once, for the page editor (a list of cards would otherwise be a request each): what GET of each
+  // item (and its translation, with lang) gives, or null for one this person may not see. The same checks as there.
+  route(
+    'GET',
+    '/collections/([a-z][a-z0-9_-]*)/items-by-id',
+    forTokens('editor', COLLECTION_SCOPE),
+    async ({ url, user, params: [name] }) => {
+      const c = collectionFor(name);
+      const ids = [...new Set((url.searchParams.get('ids') ?? '').split(',').filter(Boolean))];
+      if (!ids.length || ids.length > 100 || ids.some((id) => !/^[\w-]{1,64}$/.test(id)))
+        throw new HttpError(400, 'Give between 1 and 100 item ids');
+      const lang = url.searchParams.get('lang');
+      const docs = lang ? ids.map((id) => translationDoc(c.name, id, lang)) : null;
+      const limited = user.role !== 'admin' && limitsItems(user.scope, c.name);
+      const rows = await records.readMany(ids.map((id) => itemPath(c.name, id)));
+      const trs = docs ? await records.readMany(docs.map((d) => d.path)) : [];
+      const items = {};
+      ids.forEach((id, i) => {
+        const row = rows[i];
+        // As the router checks one item: only a well-formed id names one of theirs.
+        const allowed = !limited || allowsItem(user.scope, c.name, id, /^[a-f0-9]{24}$/.test(id) ? row : null, ownerOf(user));
+        if (!exists(row) || !visibleTo(row, user) || !allowed) {
+          items[id] = null;
+          return;
+        }
+        items[id] = {
+          item: describeFor(row, user),
+          ...(docs && { translation: describeTranslation(docs[i], exists(trs[i]) ? trs[i] : null, user) }),
+        };
+      });
+      return json({ items });
+    },
+  );
+
   // Saving changes the person's own draft of the translation. Its slug is chosen the first time one is given (or
   // the title is translated) and then kept for good, like the item's own.
   route('PUT', TRANSLATION, forTokens('editor', ITEM_SCOPE), async ({ req, user, params: [name, id, lang] }) => {
@@ -884,6 +948,7 @@ export function setupItems(ctx) {
 
   return {
     collectionFor,
+    allPublished,
     reindex,
     reindexAll,
     search,
@@ -892,6 +957,7 @@ export function setupItems(ctx) {
     itemDoc,
     translationDoc,
     slugsOf,
+    translationTable,
     itemSlugs,
     richSets,
     tree,

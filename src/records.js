@@ -95,6 +95,38 @@ export function createRecords(storage, shared, invalidation = null) {
   }
   const read = async (key, maxAge = 0) => (await readEntry(key, maxAge)).data;
 
+  /** Many records at once, in the order asked: one round trip on a database, a few reads at a time elsewhere. */
+  async function readMany(keys, maxAge = 0) {
+    if (!storage.getMany) {
+      const out = [];
+      for (let i = 0; i < keys.length; i += 32) out.push(...(await Promise.all(keys.slice(i, i + 32).map((k) => read(k, maxAge)))));
+      return out;
+    }
+    const now = Date.now();
+    const hits = new Map();
+    const stale = [];
+    for (const k of new Set(keys)) {
+      const hit = await cache.get(k);
+      hits.set(k, hit);
+      if (!(hit && now - hit.at < maxAge)) stale.push(k);
+    }
+    const data = new Map([...hits].map(([k, hit]) => [k, hit?.data ?? null]));
+    if (stale.length) {
+      const found = await storage.getMany(stale, Object.fromEntries(stale.map((k) => [k, hits.get(k)?.etag]).filter(([, e]) => e)));
+      for (const k of stale) {
+        const f = found.get(k);
+        const hit = hits.get(k);
+        const entry = f?.notModified
+          ? await remember(k, hit.data, hit.etag, now)
+          : f
+            ? await remember(k, JSON.parse(f.body), f.etag, now)
+            : await remember(k, null, undefined, now);
+        data.set(k, entry.data);
+      }
+    }
+    return keys.map((k) => data.get(k));
+  }
+
   /** Every record under a prefix. Unchanged ones come from the cache. */
   async function list(prefix, maxAge = 0) {
     let listing = lists.get(prefix);
@@ -196,5 +228,5 @@ export function createRecords(storage, shared, invalidation = null) {
     if (typeof stop === 'function') await stop();
   };
 
-  return { read, list, keys, update, create, remove, watch, onForget, close };
+  return { read, readMany, list, keys, update, create, remove, watch, onForget, close };
 }

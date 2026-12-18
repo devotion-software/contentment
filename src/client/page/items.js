@@ -37,18 +37,53 @@ export async function itemEditing({ say, changed, embeds }) {
     return empty(own) && doc.path !== doc.base ? doc.baseValue[name] : own;
   };
 
-  async function load(doc) {
-    try {
-      doc.item = await api(doc.path);
-      if (doc.path !== doc.base) {
-        const base = await api(doc.base);
-        doc.baseValue = base.value ?? base.shared?.[0]?.value ?? {};
-      }
-      // Never published and no draft of their own (only someone else's, shared with them): edited in the dashboard.
-      if (doc.item.value === null && doc.path === doc.base) doc.item = null;
-    } catch {
-      doc.item = null; // not theirs to edit (limited access, or gone): the page stays as it is
+  /** Loads items (and, on a page in another language, their translations) a collection at a time, up to 100 a request. */
+  async function loadMany(list) {
+    const groups = new Map();
+    for (const doc of list) groups.set(doc.name, [...(groups.get(doc.name) ?? []), doc]);
+    const parts = [];
+    for (const [name, group] of groups) for (let i = 0; i < group.length; i += 100) parts.push([name, group.slice(i, i + 100)]);
+    await Promise.all(
+      parts.map(async ([name, group]) => {
+        const query = `ids=${group.map((d) => encodeURIComponent(d.id)).join(',')}${here.lang ? `&lang=${encodeURIComponent(here.lang)}` : ''}`;
+        let found = {};
+        try {
+          found = (await api(`/collections/${encodeURIComponent(name)}/items-by-id?${query}`)).items ?? {};
+        } catch {
+          // not theirs to edit (limited access): the page stays as it is
+        }
+        for (const doc of group) {
+          const got = found[doc.id];
+          if (!got) {
+            doc.item = null; // not theirs to edit (limited access, or gone)
+            continue;
+          }
+          if (doc.path !== doc.base) {
+            doc.item = got.translation ?? null;
+            doc.baseValue = got.item.value ?? got.item.shared?.[0]?.value ?? {};
+          } else {
+            // Never published and no draft of their own (only someone else's, shared with them): edited in the dashboard.
+            doc.item = got.item.value === null ? null : got.item;
+          }
+        }
+      }),
+    );
+  }
+  // Items found in one look over the page are loaded together.
+  let waiting = null;
+  function load(doc) {
+    if (!waiting) {
+      const list = [];
+      waiting = {
+        list,
+        done: Promise.resolve().then(() => {
+          waiting = null;
+          return loadMany(list);
+        }),
+      };
     }
+    waiting.list.push(doc);
+    return waiting.done;
   }
   function docFor(node) {
     const name = node.dataset.cmsOf || node.dataset.cmsItem;
@@ -308,7 +343,9 @@ export async function itemEditing({ say, changed, embeds }) {
   }
   /** Loads every item again (after publishing, undoing or sending for review). */
   async function reload() {
-    await Promise.all([...docs.values()].map(async (d) => (await load(d), show(d))));
+    const all = [...docs.values()];
+    await loadMany(all);
+    all.forEach(show);
     changed();
   }
   /** Waits for every save; throws if one failed. */

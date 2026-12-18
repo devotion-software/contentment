@@ -1,8 +1,23 @@
 // Dialogs for choosing a picture (and its focal point), editing sections and links, and picking a time.
 import { api } from './api.js';
+import { thumbnail } from './env.js';
 import { richTools } from './rich.js';
 import { button, el, field, modal } from './ui.js';
 import { upload } from './upload.js';
+
+// The media library's list, shared by every picker opened within a short while (and changing folders), so it is not
+// fetched again each time. An upload from a picker asks again.
+let mediaCache = null;
+function mediaList(fresh = false) {
+  if (fresh || !mediaCache || Date.now() - mediaCache.at > 30000) {
+    const list = api('/media');
+    mediaCache = { at: Date.now(), list };
+    list.catch(() => {
+      if (mediaCache?.list === list) mediaCache = null;
+    });
+  }
+  return mediaCache.list;
+}
 
 /**
  * Chooses a picture. With { focus: true }, also its focal point: the part kept in view when the page crops the
@@ -59,8 +74,8 @@ export function pickImage(current, { focus: withFocus = false } = {}) {
       wanted = folderPick.value;
       show().catch((e) => (msg.textContent = e.message));
     };
-    const show = async () => {
-      const all = (await api('/media')).filter((m) => m.mime.startsWith('image/'));
+    const show = async ({ fresh = false } = {}) => {
+      const all = (await mediaList(fresh)).filter((m) => m.mime.startsWith('image/'));
       const folders = [...new Set(all.map((m) => m.folder).filter(Boolean))].sort();
       folderPick.hidden = !folders.length;
       folderPick.replaceChildren(
@@ -79,7 +94,8 @@ export function pickImage(current, { focus: withFocus = false } = {}) {
             if (withFocus) drawFocus();
           });
           // The name beside it names the button, so the thumbnail itself is decorative.
-          b.append(el('img', { src: m.url, alt: '' }), m.name);
+          // A small copy, loaded once it scrolls into view: a library can hold hundreds of large pictures.
+          b.append(el('img', { src: thumbnail(m), alt: '', loading: 'lazy', decoding: 'async' }), m.name);
           return b;
         }),
       );
@@ -91,7 +107,7 @@ export function pickImage(current, { focus: withFocus = false } = {}) {
         src.value = (await upload(file.files[0])).url;
         focus = null;
         if (withFocus) drawFocus();
-        await show();
+        await show({ fresh: true });
       } catch (e) {
         msg.textContent = e.message;
       }

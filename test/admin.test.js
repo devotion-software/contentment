@@ -211,6 +211,13 @@ test('scopes limit people to some items and to their own uploads', async (t) => 
     [],
   );
   assert.equal((await chosen('GET', '/me')).data.user.scope.items.posts.ids[0], a.id);
+  // Several at once (the page editor): the same answer as asking for each, and null for the ones they cannot see.
+  const many = (await chosen('GET', `/collections/posts/items-by-id?ids=${a.id},${b.id},nope`)).data.items;
+  assert.deepEqual(many[a.id].item, (await chosen('GET', `/collections/posts/items/${a.id}`)).data);
+  assert.equal(many[b.id], null);
+  assert.equal(many.nope, null);
+  assert.equal((await api('GET', `/collections/posts/items-by-id?ids=${a.id},${b.id}`)).data.items[b.id].item.id, b.id);
+  assert.equal((await chosen('GET', '/collections/posts/items-by-id?ids=')).status, 400);
 
   // Their own: they can add items, and change only those they added.
   const own = await as({ id: 'o', email: 'o@x.test', role: 'editor', scope: { items: { posts: 'own' } } });

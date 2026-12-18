@@ -90,6 +90,28 @@ export function setupPages(ctx) {
   const reserved = (path) => path === base || path.startsWith(`${base}/`) || path === adminUrl || path.startsWith(`${adminUrl}/`);
 
   const rows = async (age) => (await records.list(`items/${PAGES}/`, age)).filter(exists);
+
+  // Published pages by address, for the lookup every page-like request does. Rebuilt after a write here, a change
+  // another server announces, when a scheduled version comes due, and at least every FRESH_MS.
+  const FRESH_MS = 2000;
+  let byPath = null;
+  const forgetPages = () => {
+    byPath = null;
+  };
+  const pagesKey = new RegExp(`^items/${PAGES}/`);
+  records.watch(pagesKey, forgetPages);
+  records.onForget(pagesKey, forgetPages);
+  async function pageAt(path) {
+    const now = Date.now();
+    if (!byPath || now - byPath.at >= Math.max(publicAge, FRESH_MS) || now >= byPath.nextAt) {
+      const map = new Map();
+      let nextAt = Infinity;
+      for (const page of await livePages()) if (!map.has(page.path)) map.set(page.path, page);
+      for (const row of await rows(publicAge)) for (const r of row.releases) if (r.publishAt > now) nextAt = Math.min(nextAt, r.publishAt);
+      byPath = { at: now, map, nextAt };
+    }
+    return byPath.map.get(path) ?? null;
+  }
   /** Published pages: [{ path, row, value, at }]. */
   async function livePages(age = publicAge) {
     const out = [];
@@ -119,7 +141,7 @@ export function setupPages(ctx) {
         if (value?.path === path) found = { row, value };
       }
     if (!found) {
-      const live = (await livePages()).find((p) => p.path === path);
+      const live = await pageAt(path);
       found = live ? { row: live.row, value: live.value, at: live.at } : null;
     }
     // Under a language's prefix, the page as it reads in that language (its address stays the same).

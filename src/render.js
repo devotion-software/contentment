@@ -200,9 +200,22 @@ export async function renderHtml(html, data, meta) {
   // next element's start tag; it ends after its own content instead.
   const endOf = (n) => {
     const raw = html.slice(n.startIndex, n.endIndex + 1);
-    if (!n.children?.length || new RegExp(`</${n.name}\\s*>$`, 'i').test(raw)) return n.endIndex + 1;
+    if (!n.children?.length || closingTag(n.name).test(raw)) return n.endIndex + 1;
     return endOf(n.children.at(-1));
   };
+
+  // Every list and single item the page shows, asked for all at once (each is still used where it stands).
+  const pending = new Map();
+  for (const root of roots)
+    for (const n of within(root)) {
+      let p;
+      if (has(n, 'data-cms-collection')) p = n.children.some((c) => c.name === 'template') ? data.listItems(n) : null;
+      else if (has(n, 'data-cms-item')) p = data.item(n);
+      if (p) {
+        p.catch(() => {}); // a failure is thrown where the result is used
+        pending.set(n, p);
+      }
+    }
 
   for (const root of roots) {
     const end = endOf(root); // measured before filling replaces the children
@@ -210,7 +223,7 @@ export async function renderHtml(html, data, meta) {
     for (const n of within(root)) {
       if (has(n, 'data-cms-collection')) {
         const template = n.children.find((c) => c.name === 'template');
-        const items = template && (await data.listItems(n));
+        const items = template && (await pending.get(n));
         if (!items) continue;
         for (const item of items) {
           for (const child of template.children) {
@@ -226,7 +239,7 @@ export async function renderHtml(html, data, meta) {
         }
         n.attribs['data-cms-rendered'] = '';
       } else if (has(n, 'data-cms-item')) {
-        const item = await data.item(n);
+        const item = await pending.get(n);
         if (item) {
           fill(within(n), item, data.locale, data.srcset, data.richPaths?.(n.attribs['data-cms-item']), '', data.langPath);
           n.attribs['data-cms-rendered'] = '';
@@ -308,26 +321,85 @@ export async function renderHtml(html, data, meta) {
     }
   }
 
-  return edits.sort((a, b) => b[0] - a[0]).reduce((out, [start, end, text]) => out.slice(0, start) + text + out.slice(end), html);
+  // Applied in one pass. At the same position, the edit made later goes first (an insertion before a replacement).
+  const ordered = edits.map((e, i) => [...e, i]).sort((a, b) => a[0] - b[0] || b[3] - a[3]);
+  const out = [];
+  let at = 0;
+  for (const [start, end, text] of ordered) {
+    if (start < at) continue; // overlaps an edit already made
+    out.push(html.slice(at, start), text);
+    at = end;
+  }
+  out.push(html.slice(at));
+  return out.join('');
 }
 
+const closings = new Map();
+const closingTag = (name) => {
+  let re = closings.get(name);
+  if (!re) closings.set(name, (re = new RegExp(`</${name}\\s*>$`, 'i')));
+  return re;
+};
+
 /** A date as the visitor reads it. A plain YYYY-MM-DD is that calendar day anywhere; anything else unreadable is shown as stored. */
+const dateFormats = new Map();
 function showDate(v, locale) {
   const day = /^\d{4}-\d{2}-\d{2}$/.test(String(v));
   const d = new Date(day ? `${v}T12:00Z` : v);
-  return Number.isFinite(d.getTime()) ? d.toLocaleDateString(locale, { timeZone: day ? 'UTC' : undefined }) : String(v);
+  if (!Number.isFinite(d.getTime())) return String(v);
+  const key = `${locale}|${day}`;
+  let format = dateFormats.get(key);
+  if (!format) {
+    if (dateFormats.size > 100) dateFormats.clear();
+    try {
+      format = new Intl.DateTimeFormat(locale, { timeZone: day ? 'UTC' : undefined });
+    } catch {
+      return d.toLocaleDateString(locale, { timeZone: day ? 'UTC' : undefined }); // an odd locale: as before
+    }
+    dateFormats.set(key, format);
+  }
+  return format.format(d);
 }
 
-/** The data-cms keys a page uses (templates included). */
-export function contentKeys(html) {
-  return [...new Set(findAll((n) => has(n, 'data-cms'), parse(html).children).map((n) => n.attribs['data-cms']))];
-}
-
-/** The page's own <title> and description, used when nothing better is set. */
-export function pageDefaults(html) {
+/*
+ * What renderPage needs to know about a page before filling it, from one parse. Sites usually pass the same template
+ * on every request, so the answer is kept for recent pages (by their HTML, up to a few megabytes in all).
+ */
+const outlines = new Map();
+let outlinesSize = 0;
+function outline(html) {
+  const known = outlines.get(html);
+  if (known) return known;
   const doc = parse(html);
   const title = findOne((n) => n.name === 'title', doc.children);
   const description = findOne((n) => n.name === 'meta' && n.attribs.name === 'description', doc.children);
   const root = findOne((n) => n.name === 'html', doc.children);
-  return { title: title ? textContent(title).trim() : '', description: description?.attribs.content ?? '', lang: root?.attribs.lang };
+  const found = Object.freeze({
+    keys: Object.freeze([...new Set(findAll((n) => has(n, 'data-cms'), doc.children).map((n) => n.attribs['data-cms']))]),
+    defaults: Object.freeze({
+      title: title ? textContent(title).trim() : '',
+      description: description?.attribs.content ?? '',
+      lang: root?.attribs.lang,
+    }),
+  });
+  if (html.length < 1024 * 1024) {
+    while (outlines.size && outlinesSize + html.length > 8 * 1024 * 1024) {
+      const [oldest] = outlines.keys();
+      outlinesSize -= oldest.length;
+      outlines.delete(oldest);
+    }
+    outlines.set(html, found);
+    outlinesSize += html.length;
+  }
+  return found;
+}
+
+/** The data-cms keys a page uses (templates included). */
+export function contentKeys(html) {
+  return [...outline(html).keys];
+}
+
+/** The page's own <title> and description, used when nothing better is set. */
+export function pageDefaults(html) {
+  return { ...outline(html).defaults };
 }

@@ -58,10 +58,22 @@ const cut = (list, n) =>
         .join(' ')
         .replace(/[,;:.!?–—-]+$/, '')}…`;
 
+// Worked out once per value: stored values are never changed in place (the record cache hands out the same objects),
+// so the value itself is the key. Callers copy the result, never change it.
+const known = new WeakMap();
+
 /** Adds excerpt and readingTime to a published value (fields of the item's own with those names win). */
 export function withDerived(c, value) {
   const d = c?.derived;
-  if (!d || !value) return value;
+  if (!d || !value || typeof value !== 'object') return value;
+  const hit = known.get(value);
+  if (hit?.c === c) return hit.out;
+  const out = derive(c, d, value);
+  known.set(value, { c, out });
+  return out;
+}
+
+function derive(c, d, value) {
   const text = [];
   for (const name of d.body) words(c.fields.get(name).type, value[name], text);
   const all = split(text.join(' '));
