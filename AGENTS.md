@@ -67,6 +67,8 @@ Contentment serves them itself (`pages: { template }`, an HTML page with a `data
 your routes). Frameworks set `pages: { serve: false }` and add a catch-all route that renders `cms.findPage(path, { draft })`.
 Publishers can also hide the site's own pages (Pages → Hide from visitors): `cms.handle` answers 404 there to visitors, so it must
 run before your routes. Do not hide or show pages unless asked.
+New page starts from layouts (`pages: { starters: [{ name, description, body }] }` replaces the built-in ones) or
+templates publishers saved (`/cms/api/page-starters`); do not save or delete templates unless asked.
 Admins change the site name, dashboard colour and logo, favicon, robots.txt, search-engine listing and maintenance /
 coming-soon mode on the Settings screen (`GET/PUT /api/settings`, admin sessions only, never tokens): do not change them
 unless asked, and keep security settings in code. Maintenance mode answers visitors with a 503 page from `cms.handle`

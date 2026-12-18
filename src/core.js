@@ -35,6 +35,7 @@ import { setupSiteSearch, defineSearch } from './core/sitesearch.js';
 import { setupSynced } from './core/synced.js';
 import { setupComments, defineComments } from './core/comments.js';
 import { setupNotFound } from './core/notfound.js';
+import { setupStarters } from './core/starters.js';
 import { defineBreakpoints } from './sizes.js';
 import { defineMail } from './mail.js';
 
@@ -105,6 +106,7 @@ const STATIC = {
   '/client/admin/bin.js': [join(HERE, 'client/admin/bin.js'), 'text/javascript'],
   '/client/admin/blocks.js': [join(HERE, 'client/admin/blocks.js'), 'text/javascript'],
   '/client/admin/comments.js': [join(HERE, 'client/admin/comments.js'), 'text/javascript'],
+  '/client/admin/starters.js': [join(HERE, 'client/admin/starters.js'), 'text/javascript'],
   '/client/admin/base.js': [join(HERE, 'client/admin/base.js'), 'text/javascript'],
   '/client/admin/code.js': [join(HERE, 'client/admin/code.js'), 'text/javascript'],
   '/client/admin/content-views.js': [join(HERE, 'client/admin/content-views.js'), 'text/javascript'],
@@ -348,6 +350,7 @@ export function createCMS({
     setupSynced,
     setupComments,
     setupNotFound,
+    setupStarters,
   ])
     Object.assign(ctx, setup(ctx));
   ctx.handle = handle;

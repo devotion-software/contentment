@@ -517,6 +517,8 @@ export interface CMSOptions {
     | boolean
     | {
         serve?: boolean;
+        /** Layouts New page offers, in place of the built-in ones (false: none). body is section blocks. */
+        starters?: false | { name: string; description?: string; body: unknown[] }[];
         template?:
           | string
           | URL

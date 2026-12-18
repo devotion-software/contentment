@@ -427,6 +427,17 @@ address such as `/visit/hours`, a description for search engines and the content
 history. Pages have drafts, review, scheduling, history and preview links like any item, appear in the sitemap and,
 with `languages`, also answer under `/fr/...`. `pages: false` turns them off.
 
+**Starting points.** New page asks what the page starts with: a blank page, a layout (text page, about, landing page,
+questions and answers), or a template a publisher saved. Publishers save any page's sections as a template with **Save as
+template…** in its editor; templates are kept for everyone (up to 100), cleaned like page content, deleted from the same
+New page window, and included in exports. A layout only fills the new page's sections: nothing is saved until the
+person saves, and pages made from a template do not change when it does. Give your own layouts in place of the
+built-in ones (or `false` for none) in code:
+
+```js
+createCMS({ pages: { starters: [{ name: 'Shop', description: 'Opening times and a map', body: [/* section blocks */] }] } });
+```
+
 **Plain sites (Contentment does the routing).** `cms.handle` / `toNode(cms)` answers at each published page's address,
 inside a template. Mount it before your own routes: it answers only for published page addresses (never `/cms/...`,
 nor anything with a dot such as `/style.css`) and passes everything else on. A page published at an address your site

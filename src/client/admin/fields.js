@@ -216,5 +216,10 @@ export function fieldsForm(fields, value, inner = false) {
     readers[f.name] = () => control.value;
     box.append(field(label, control));
   }
-  return { box, read: () => Object.fromEntries(Object.entries(readers).map(([k, read]) => [k, read()])) };
+  return {
+    box,
+    read: () => Object.fromEntries(Object.entries(readers).map(([k, read]) => [k, read()])),
+    /** One field's value, whatever the others hold. */
+    readField: (name) => readers[name]?.(),
+  };
 }

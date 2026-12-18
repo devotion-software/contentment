@@ -16,6 +16,7 @@ import {
   unsavedChanges,
 } from './items.js';
 import { SCAN_KEY } from './pages.js';
+import { saveAsTemplate } from './starters.js';
 import { me } from './session.js';
 import { api } from '../shared/api.js';
 import { afterPause, stash, stashed, unstash } from '../shared/autosave.js';
@@ -237,7 +238,10 @@ export async function itemEditor(c, id, lang = null, { restore = null } = {}) {
           await previewLink(prefix + (c.served ? original.path : c.url.replace('{slug}', slug)));
         })
       : null,
-    c.served && item?.status !== 'unpublished' ? act('View page', () => window.open(prefix + original.path, '_blank', 'noopener')) : null,
+    c.served && canPublish && !lang ? act('Save as template…', () => saveAsTemplate(form.readField('body') ?? [])) : null,
+    c.served && item && item.status !== 'unpublished'
+      ? act('View page', () => window.open(prefix + original.path, '_blank', 'noopener'))
+      : null,
     doc && started
       ? act('History', async () => {
           if (await history(doc, docPath, named, (v) => titleOf(c, v), { kind: 'item', fields: c.fields })) await redraw();

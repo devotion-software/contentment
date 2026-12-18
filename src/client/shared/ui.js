@@ -130,6 +130,13 @@ export const UI_CSS = `
     .row.start { justify-content: flex-start; align-items: center; margin-top: 0; }
     .sec-head .row { margin: 0; gap: 4px; }
     .muted { color: #5d6573; margin: 0; }
+    .starters { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; margin: 8px 0 16px; }
+    .starter { display: flex; flex-direction: column; gap: 4px; }
+    .starter-pick { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; text-align: left; padding: 12px; border: 1px solid #d5dbe3; border-radius: 10px; background: #fff; color: #17202a; font: inherit; cursor: pointer; height: 100%; }
+    .starter-pick:hover, .starter-pick:focus-visible { border-color: #2456d6; }
+    .starter-pick span { color: #3d4652; }
+    .starter-pick small { color: #5b6573; }
+    .starter .linklike { font: inherit; font-size: 13px; padding: 0; border: 0; background: none; color: #b42318; cursor: pointer; align-self: flex-start; text-decoration: underline; }
     dialog { font: 14px/1.4 system-ui, sans-serif; color: #17202a; background: #fff; border: 0; border-radius: 12px; padding: 18px; width: min(560px, 90vw); max-height: 85vh; box-shadow: 0 20px 60px #0006; }
     dialog::backdrop { background: #0007; }
     dialog h2 { margin: 0 0 12px; font-size: 17px; }

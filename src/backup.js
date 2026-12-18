@@ -63,6 +63,7 @@ export async function* exportLines({ storage, collections, languages = [], users
   yield* dump(await keysOf('hidden/'));
   yield* dump(await keysOf('settings/'));
   yield* dump(await keysOf('trees/'));
+  yield* dump(await keysOf('starters/'));
   // Forms, and what visitors sent with them (personal details: keep exports private).
   yield* dump(await keysOf('forms/'));
   for (const [, form] of seen.slice()) if (form.id) yield* dump(await keysOf(`submissions/${form.id}/`));
@@ -276,6 +277,10 @@ export function checkLine(o, deps, state) {
     case 'submissions':
       need(FORM_ID.test(second ?? '') && FORM_ID.test(row.id ?? '') && `${row.id}.json` === third, 'bad form response');
       out = cleaned(() => deps.cleanResponse(second, row));
+      break;
+    case 'starters':
+      need(`${row.id}.json` === second && key.split('/').length === 2, 'bad template');
+      out = cleaned(() => deps.cleanStarter(row));
       break;
     case 'comments': {
       need(deps.collections.has(second), `unknown collection "${second}" (add it to your configuration first)`);

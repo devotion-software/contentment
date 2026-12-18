@@ -1,11 +1,11 @@
 // The Pages screen: finding the site's pages (its sitemap and links), and the page list and filters.
 import { contentProblems, readContent } from '../shared/health.js';
 import { canHide, view } from './access.js';
-import { openItem } from './app.js';
 import { ago, guard, head, icon, input, itemValue, toast } from './base.js';
 import { collections } from './data.js';
 import { linksMap } from './links-map.js';
 import { brokenLinks, contentHealth, pageDetail } from './page-detail.js';
+import { startNewPage } from './starters.js';
 import { allItems, madePages, pageTree, redrawPages, sitePages } from './page-list.js';
 import { me } from './session.js';
 import { api } from '../shared/api.js';
@@ -288,7 +288,7 @@ export async function pagesView(rescan = false) {
       ? (() => {
           const b = button(
             '',
-            guard(() => openItem(madeIn, null)),
+            guard(() => startNewPage(madeIn)),
             'primary',
           );
           b.append(icon('plus', 16), 'New page');

@@ -400,12 +400,13 @@ export async function open(name, { push = true } = {}) {
   return true;
 }
 /** Shows one collection item (id null: a new one). */
-export async function openItem(c, id, { push = true, lang = null } = {}) {
+/** Opens an item's editor. start: values a new item begins with (a page's starter layout), not yet saved. */
+export async function openItem(c, id, { push = true, lang = null, start = null } = {}) {
   if (!(await leaveOk())) return false;
   mark(c.served ? 'Pages' : `collection:${c.name}`);
   // A translation is the item's address with ?lang=fr.
   remember(hashFor(`collection:${c.name}`, id ?? 'new') + (lang && id ? `?lang=${encodeURIComponent(lang)}` : ''), push);
-  view.replaceChildren(...(await itemEditor(c, id, lang)));
+  view.replaceChildren(...(await itemEditor(c, id, lang, start && !id ? { restore: { value: start } } : {})));
   scrollTo(0, 0);
   return true;
 }
