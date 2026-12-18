@@ -316,7 +316,7 @@ export function createTools(site, { uploadDir } = {}) {
   tool(
     'editor',
     'delete_item',
-    'Permanently deletes a collection item and its history. Editors can only delete items that were never published. Ask the user first.',
+    "Deletes a collection item: it goes to the bin (restorable in the dashboard for the bin option's days, 30 by default), or is erased at once when the site has no bin. Editors can only delete items that were never published. Ask the user first.",
     { collection: COLLECTION, id: ID },
     ['collection', 'id'],
     async ({ collection, id }) => {
@@ -429,7 +429,7 @@ export function createTools(site, { uploadDir } = {}) {
   tool(
     'publisher',
     'delete_media',
-    'Permanently deletes an uploaded file. Pages that use it will show a broken file. Ask the user first, and check with list_media that it is the right one.',
+    "Deletes an uploaded file: it goes to the bin (no longer served, restorable in the dashboard for the bin option's days), or is erased at once when the site has no bin. Pages that use it will show a broken file meanwhile. Ask the user first, and check with list_media that it is the right one.",
     { id: { type: 'string', description: 'Media id from list_media' } },
     ['id'],
     async ({ id }) => site.call('DELETE', `/media/${encodeURIComponent(id)}`),

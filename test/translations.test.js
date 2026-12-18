@@ -166,6 +166,9 @@ test('scheduling a translation, and deleting the item with its translations', as
     rev: (await api('GET', `/collections/posts/items/${post.id}`)).data.rev,
   });
   assert.equal(gone.status, 200, JSON.stringify(gone.data));
+  // In the bin, its translations wait with it; emptied from the bin, they go too.
+  assert.equal((await cms.find('posts', { lang: 'fr' })).items.length, 0);
+  assert.equal((await api('DELETE', `/bin/items/posts/${post.id}`)).status, 200);
   const { createStorage } = await import('../src/storage.js');
   const store = createStorage(storage);
   assert.deepEqual(await store.list('translations/fr/posts/'), []);

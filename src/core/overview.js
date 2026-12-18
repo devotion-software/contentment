@@ -76,7 +76,7 @@ export function setupOverview(ctx) {
       }
       counts.push({ name: c.name, label: c.label, live, all });
     }
-    const media = (await records.list('meta/')).filter((m) => !m.pending).length;
+    const media = (await records.list('meta/')).filter((m) => !m.pending && !m.binned).length;
     const recent = (list) => list.sort((a, b) => b.at - a.at).slice(0, LIST);
     const update = admin ? await latestVersion() : null;
     return json({

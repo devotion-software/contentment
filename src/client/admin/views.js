@@ -2,7 +2,8 @@
 import { contentViews } from './content-views.js';
 import { mediaViews } from './media.js';
 import { reviewViews } from './review-views.js';
+import { binViews } from './bin.js';
 import { settingsViews } from './settings.js';
 import { peopleViews } from './people.js';
 
-export const views = { ...contentViews, ...mediaViews, ...reviewViews, ...settingsViews, ...peopleViews };
+export const views = { ...contentViews, ...mediaViews, ...reviewViews, ...settingsViews, ...peopleViews, ...binViews };

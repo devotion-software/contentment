@@ -82,10 +82,12 @@ test('renaming, describing and giving a file a readable address', async (t) => {
   assert.deepEqual([own.status, own.data.length], [200, PNG.length]);
   assert.equal((await call('/media/nothing/here.png')).status, 404);
 
-  // Deleting the file frees its addresses.
+  // Deleting the file stops it being served; in the bin it keeps its addresses, and erasing it frees them.
   const pub = await login('publisher');
   assert.equal((await call(`/api/media/${id}`, { method: 'DELETE', as: pub })).status, 200);
   assert.equal((await call('/media/dogs/biscuit.png')).status, 404);
+  assert.equal((await call(`/api/media/${other.data.id}`, { method: 'PATCH', as: ed, body: { path: 'dogs/biscuit.png' } })).status, 409);
+  assert.equal((await call(`/api/bin/media/${id}`, { method: 'DELETE', as: pub })).status, 200);
   assert.equal((await call(`/api/media/${other.data.id}`, { method: 'PATCH', as: ed, body: { path: 'dogs/biscuit.png' } })).status, 200);
 });
 

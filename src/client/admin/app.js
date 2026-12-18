@@ -110,12 +110,13 @@ export const allowed = (t) =>
     ? !['Users', 'Account'].includes(t) && (t !== 'Code' || role === 'admin')
     : (!['Users', 'Activity', 'Backup', 'Settings', 'Code'].includes(t) || role === 'admin') &&
       (t !== 'Redirects' || canPublish) &&
-      (t !== 'Review' || canPublish);
+      (t !== 'Review' || canPublish) &&
+      (t !== 'Bin' || !!me.bin);
 export const GROUPS = [
   ['', ['Home']],
   // Pages made in the dashboard are managed on the Pages screen, not as a collection of their own.
   ['Content', ['Pages', 'Content', ...collections.filter((c) => !c.served).map((c) => `collection:${c.name}`), 'Forms', 'Media', 'SEO']],
-  ['Publishing', ['Review', 'Redirects']],
+  ['Publishing', ['Review', 'Redirects', 'Bin']],
   ['Site', ['Users', 'Activity', 'Backup', 'Settings', 'Code']],
 ];
 export const ICON_OF = {
@@ -126,6 +127,7 @@ export const ICON_OF = {
   SEO: 'seo',
   Review: 'review',
   Redirects: 'redirects',
+  Bin: 'bin',
   Users: 'people',
   Activity: 'activity',
   Backup: 'backup',
@@ -213,6 +215,7 @@ export const SLUGS = {
   Media: 'media',
   Review: 'review',
   Redirects: 'redirects',
+  Bin: 'bin',
   Users: 'people',
   Activity: 'activity',
   Backup: 'backup',

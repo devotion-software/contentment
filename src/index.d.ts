@@ -408,6 +408,11 @@ export interface CMSOptions {
   /** Default 10 MB. */
   maxUploadBytes?: number;
   /**
+   * Deleted items, pages and files wait in the bin for this many days (1 to 365, default 30) and can be restored;
+   * then they are erased. false: deleting erases at once.
+   */
+  bin?: { days?: number } | boolean;
+  /**
    * Which kinds of file can be uploaded (default: all). images: PNG, JPEG, GIF, WebP; pdf; text: .txt, .csv and .md
    * (clean UTF-8 only, always served as plain text); video: MP4 and WebM.
    */

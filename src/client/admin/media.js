@@ -4,6 +4,7 @@ import { open } from './app.js';
 import { ago, guard, head, input, toast } from './base.js';
 import { when } from './drafts.js';
 import { mediaUi } from './pages.js';
+import { me } from './session.js';
 import { viewMedia } from './viewer.js';
 import { api } from '../shared/api.js';
 import { BASE } from '../shared/env.js';
@@ -211,7 +212,9 @@ export const mediaViews = {
               guard(async () => {
                 if (
                   !(await confirmBox(
-                    `Delete ${picked.length} files? Pages using them will show broken files. This cannot be undone.`,
+                    me.bin
+                      ? `Delete ${picked.length} files? They go to the bin for ${me.bin} days; pages using them show broken files until they are restored.`
+                      : `Delete ${picked.length} files? Pages using them will show broken files. This cannot be undone.`,
                     'Delete',
                   ))
                 )
@@ -219,7 +222,7 @@ export const mediaViews = {
                 for (const m of picked) await api('/media/' + m.id, { method: 'DELETE' });
                 ui.selected.clear();
                 await redraw();
-                toast(`Deleted ${picked.length} files.`);
+                toast(me.bin ? `Moved ${picked.length} files to the bin.` : `Deleted ${picked.length} files.`);
               }),
               'danger',
             )
@@ -617,12 +620,14 @@ export const mediaViews = {
             ? button(
                 'Delete',
                 guard(async () => {
-                  if (!(await confirmBox(`Delete ${m.name}? Pages using it will show a broken file. This cannot be undone.`, 'Delete')))
-                    return;
+                  const ask = me.bin
+                    ? `Delete ${m.name}? It goes to the bin for ${me.bin} days; pages using it show a broken file until it is restored.`
+                    : `Delete ${m.name}? Pages using it will show a broken file. This cannot be undone.`;
+                  if (!(await confirmBox(ask, 'Delete'))) return;
                   await api('/media/' + m.id, { method: 'DELETE' });
                   ui.selected.delete(m.id);
                   await redraw();
-                  toast('Deleted.');
+                  toast(me.bin ? 'Moved to the bin.' : 'Deleted.');
                 }),
                 'danger',
               )

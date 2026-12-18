@@ -28,9 +28,17 @@ import { setupSignIn } from './core/signin.js';
 import { setupOverview } from './core/overview.js';
 import { setupCode, defineCustomCode } from './core/code.js';
 import { setupForms } from './core/forms.js';
+import { setupBin } from './core/bin.js';
 import { defineBreakpoints } from './sizes.js';
 import { defineMail } from './mail.js';
 
+/** The bin option: how many days deleted things are kept (1 to 365), or null when deleting erases at once (bin: false). */
+function defineBin(option) {
+  if (option === false || option === null) return null;
+  const days = option === true || option === undefined ? 30 : option?.days;
+  if (!Number.isInteger(days) || days < 1 || days > 365) throw new TypeError('bin.days must be a whole number of days from 1 to 365');
+  return days;
+}
 /** The uploadTypes option: a non-empty list of upload families (images, pdf, text, video). */
 function checkUploadTypes(list) {
   if (!Array.isArray(list) || !list.length || list.some((t) => !s.UPLOAD_GROUPS.includes(t)))
@@ -66,6 +74,7 @@ const SCREENS = new Set([
   'media',
   'review',
   'redirects',
+  'bin',
   'people',
   'activity',
   'backup',
@@ -85,6 +94,7 @@ const STATIC = {
   '/client/config.js': [join(HERE, 'client/config.js'), 'text/javascript'],
   '/client/admin/access.js': [join(HERE, 'client/admin/access.js'), 'text/javascript'],
   '/client/admin/app.js': [join(HERE, 'client/admin/app.js'), 'text/javascript'],
+  '/client/admin/bin.js': [join(HERE, 'client/admin/bin.js'), 'text/javascript'],
   '/client/admin/base.js': [join(HERE, 'client/admin/base.js'), 'text/javascript'],
   '/client/admin/code.js': [join(HERE, 'client/admin/code.js'), 'text/javascript'],
   '/client/admin/content-views.js': [join(HERE, 'client/admin/content-views.js'), 'text/javascript'],
@@ -147,6 +157,7 @@ export function createCMS({
   secureCookies = true,
   maxUploadBytes = 10 * 1024 * 1024,
   uploadTypes = s.UPLOAD_GROUPS,
+  bin: binOption = { days: 30 },
   passwords,
   updateCheck = false,
   customCode: customCodeOption,
@@ -244,6 +255,7 @@ export function createCMS({
     branding,
     secureCookies,
     maxUploadBytes,
+    binDays: defineBin(binOption),
     uploadTypes: checkUploadTypes(uploadTypes),
     passwordRules: s.passwordRules(passwords),
     updateCheck: !!updateCheck,
@@ -306,6 +318,7 @@ export function createCMS({
     setupOverview,
     setupCode,
     setupForms,
+    setupBin,
   ])
     Object.assign(ctx, setup(ctx));
   ctx.handle = handle;
@@ -407,6 +420,7 @@ export function createCMS({
   async function handle(req, { ip, context } = {}) {
     const url = new URL(req.url);
     hooks.nudge();
+    ctx.purgeSoon();
     ip = s.clientAddress(req.headers, ip, trustProxy);
     if (ip === 'unknown' && !warnedIp && req.method === 'POST' && /\/(api\/(login|password|sso)|oauth\/)/.test(url.pathname)) {
       warnedIp = true;

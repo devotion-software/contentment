@@ -73,7 +73,8 @@ export function setupBundle(ctx) {
         if (!o.end) state.hash.update(text + '\n');
         if (write && out) {
           await storage.put(out.key, out.body, { type: out.type });
-          if (/^items\//.test(out.key) && o.json && !o.json.deleted) items.push([out.key.split('/')[1], o.json]);
+          // Items in the bin keep their address too, for when they come back.
+          if (/^items\//.test(out.key) && o.json && (!o.json.deleted || o.json.binned)) items.push([out.key.split('/')[1], o.json]);
           if (/^translations\//.test(out.key) && o.json?.slug && !o.json.deleted)
             items.push([out.key.split('/')[2], o.json, out.key.split('/')[1]]);
         }

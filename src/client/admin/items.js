@@ -4,6 +4,7 @@ import { openItem } from './app.js';
 import { badge, guard, input, itemValue, toast } from './base.js';
 import { titleOf } from './fields.js';
 import { SCAN_KEY } from './pages.js';
+import { me } from './session.js';
 import { api } from '../shared/api.js';
 import { button, confirmBox, el, field, modal } from '../shared/ui.js';
 
@@ -74,11 +75,14 @@ export async function archive(c, item) {
 /** Deletes an item and its history for good. True when done. */
 export async function removeItem(c, item) {
   const others = item.shared?.length || item.otherDrafts ? ' Everyone’s drafts of it go too.' : '';
-  if (!(await confirmBox(`Delete "${titleOf(c, itemValue(item))}" and its history?${others} This cannot be undone.`, 'Delete')))
-    return false;
+  const name = titleOf(c, itemValue(item));
+  const ask = me.bin
+    ? `Delete "${name}"? It goes to the bin, where it can be restored for ${me.bin} days.${others}`
+    : `Delete "${name}" and its history?${others} This cannot be undone.`;
+  if (!(await confirmBox(ask, 'Delete'))) return false;
   await api(`/collections/${c.name}/items/${item.id}`, { method: 'DELETE', body: { rev: item.rev } });
   if (c.served) sessionStorage.removeItem(SCAN_KEY);
-  toast('Deleted.');
+  toast(me.bin ? 'Moved to the bin.' : 'Deleted.');
   return true;
 }
 

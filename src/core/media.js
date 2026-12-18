@@ -40,7 +40,7 @@ export function setupMedia(ctx) {
   });
   const found = async (id) => {
     const m = await records.read(`meta/${id}.json`);
-    if (!m || m.pending) throw new HttpError(404, 'No such file');
+    if (!m || m.pending || m.binned) throw new HttpError(404, 'No such file');
     return m;
   };
   const extOf = (m) => m.file.split('.').pop();
@@ -95,7 +95,7 @@ export function setupMedia(ctx) {
   route('GET', '/media', forTokens('editor'), async () =>
     json(
       (await records.list('meta/'))
-        .filter((m) => !m.pending)
+        .filter((m) => !m.pending && !m.binned)
         .sort((a, b) => b.createdAt - a.createdAt)
         .map(mediaRow),
     ),
@@ -352,15 +352,36 @@ export function setupMedia(ctx) {
     return json(mediaRow(copy), 201);
   });
 
-  route('DELETE', '/media/([\\w-]+)', forTokens('publisher', MEDIA_SCOPE), async ({ params: [id] }) => {
+  // Deleting puts a file in the bin (the bin option): no longer served or listed, and it keeps its addresses for when it
+  // comes back. Without a bin, or when the bin is emptied, it is erased.
+  route('DELETE', '/media/([\\w-]+)', forTokens('publisher', MEDIA_SCOPE), async ({ user, params: [id] }) => {
     const gone = await records.read(`meta/${id}.json`);
-    if (!gone) throw new HttpError(404, 'No such file');
-    await records.remove(`meta/${id}.json`);
-    await storage.delete(`media/${gone.file}`);
-    // Smaller copies, if any were made.
-    for (const w of (await imagesReady)?.widths ?? []) await storage.delete(`media/${id}-${w}.webp`);
+    if (!gone || gone.pending || gone.binned) throw new HttpError(404, 'No such file');
+    if (ctx.binDays) {
+      await records.update(`meta/${id}.json`, (row) => row && { ...row, binned: { at: Date.now(), by: user.email } });
+      return json({ ok: true, binned: true });
+    }
+    await eraseMedia(id);
     return json({ ok: true });
   });
+  /** Removes a file for good, with its smaller copies. */
+  async function eraseMedia(id) {
+    const gone = await records.read(`meta/${id}.json`);
+    if (!gone) return;
+    await records.remove(`meta/${id}.json`);
+    await storage.delete(`media/${gone.file}`);
+    for (const w of (await imagesReady)?.widths ?? []) await storage.delete(`media/${id}-${w}.webp`).catch(() => {});
+  }
+  /** Takes a file out of the bin. */
+  async function unbinMedia(id) {
+    const m = await records.read(`meta/${id}.json`);
+    if (!m?.binned) throw new HttpError(404, 'That is not in the bin');
+    return records.update(`meta/${id}.json`, (row) => {
+      if (!row?.binned) throw new HttpError(409, 'That is not in the bin any more');
+      const { binned: _, ...rest } = row;
+      return rest;
+    });
+  }
 
   /** GET <base>/media/<file>: the response, or null when the address is not a media file. */
   async function serveMedia(req, url, path) {
@@ -372,8 +393,8 @@ export function setupMedia(ctx) {
     let m = media && (await records.read(`meta/${media[1].split('.')[0]}.json`, publicAge));
     if (m && m.file !== media[1]) m = null;
     const wanted = media ? media[1] : chosen[1];
-    if (!m && PATH.test(wanted)) m = (await records.list('meta/', publicAge)).find((o) => o.paths?.includes(wanted)) ?? null;
-    const object = m && !m.pending && (await storage.get(`media/${m.file}`));
+    if (!m && PATH.test(wanted)) m = (await records.list('meta/', publicAge)).find((o) => !o.binned && o.paths?.includes(wanted)) ?? null;
+    const object = m && !m.pending && !m.binned && (await storage.get(`media/${m.file}`));
     if (!object) throw new HttpError(404, 'Not found');
     let { body, mime } = { body: object.body, mime: m.mime };
     // ?w=640 gives a smaller copy, made once and kept. Only the listed widths are allowed, and never an enlargement.
@@ -420,5 +441,5 @@ export function setupMedia(ctx) {
     return new Response(body, { headers });
   }
 
-  return { serveMedia };
+  return { serveMedia, eraseMedia, unbinMedia, mediaRow };
 }

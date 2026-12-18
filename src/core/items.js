@@ -593,6 +593,8 @@ export function setupItems(ctx) {
     return json(describeFor(row, user));
   });
 
+  // Deleting puts an item in the bin (the bin option): gone from visitors and lists, its history, translations and address
+  // kept so it can come back as it was. Without a bin, or when the bin is emptied, it is erased.
   route('DELETE', `${ITEMS}/([\\w-]+)`, forTokens('editor', ITEM_SCOPE), async ({ req, user, params: [name, id] }) => {
     const doc = itemDoc(name, id);
     const { rev } = await readJson(req);
@@ -607,23 +609,51 @@ export function setupItems(ctx) {
       if (RANK[user.role] < RANK.publisher && Object.keys(draftsOf(row)).some((o) => o !== ownerOf(user)))
         throw new HttpError(403, 'Others have drafts of this, so only a publisher can delete it');
       slug = row.slug;
+      if (ctx.binDays) return { ...row, deleted: true, binned: { at: Date.now(), by: user.email }, rev: row.rev + 1 };
       return { deleted: true, rev: row.rev };
     });
-    for (const { key } of await storage.list(doc.history)) await records.remove(key);
-    await records.remove(slugKey(doc.c, slug));
+    if (!ctx.binDays) await eraseItem(doc.c, id, slug);
+    if (wasLive) await hooks.emit({ event: 'deleted', ...doc.identify({ slug }), by: user.email });
+    return json({ removed: true, binned: !!ctx.binDays });
+  });
+
+  /** Removes an item for good: its record, history, address and translations. */
+  async function eraseItem(c, id, slug = null) {
+    const path = itemPath(c.name, id);
+    for (const { key } of await storage.list(`history/${s.sha256(path)}/`)) await records.remove(key);
+    const row = await records.read(path);
+    slug ??= row?.slug;
+    // Its address, unless another item has taken it meanwhile.
+    if (slug && (await records.read(slugKey(c, slug)))?.id === id) await records.remove(slugKey(c, slug));
     // Its translations go with it: their drafts, history and slugs.
     for (const lang of languages?.others ?? []) {
-      const path = translationPath(doc.c.name, lang, id);
-      const tr = await records.read(path);
+      const tpath = translationPath(c.name, lang, id);
+      const tr = await records.read(tpath);
       if (!tr) continue;
-      for (const { key } of await storage.list(`history/${s.sha256(path)}/`)) await records.remove(key);
-      if (tr.slug) await records.remove(slugKey(doc.c, tr.slug, lang));
-      await records.remove(path);
+      for (const { key } of await storage.list(`history/${s.sha256(tpath)}/`)) await records.remove(key);
+      if (tr.slug && (await records.read(slugKey(c, tr.slug, lang)))?.id === id) await records.remove(slugKey(c, tr.slug, lang));
+      await records.remove(tpath);
     }
-    await records.remove(doc.path);
-    if (wasLive) await hooks.emit({ event: 'deleted', ...doc.identify({ slug }), by: user.email });
-    return json({ removed: true });
-  });
+    await records.remove(path);
+  }
+
+  /** Takes an item out of the bin, as it was (live again if it was live). */
+  async function unbinItem(c, id, user) {
+    const path = itemPath(c.name, id);
+    const row = await records.read(path);
+    if (!row?.binned) throw new HttpError(404, 'That is not in the bin');
+    if (row.firstPublished && RANK[user.role] < RANK.publisher) throw new HttpError(403, 'Only a publisher can bring this back');
+    const live = liveOf(row);
+    // A page made on the Pages screen needs its address to be free still.
+    if (c.name === 'site-pages' && live && ctx.checkPagePath) await ctx.checkPagePath(id, live.value);
+    const restored = await records.update(path, (r) => {
+      if (!r?.binned) throw new HttpError(409, 'That is not in the bin any more');
+      const { binned: _, deleted: __, ...rest } = r;
+      return { ...rest, rev: r.rev + 1 };
+    });
+    if (live) await hooks.emit({ event: 'published', ...itemDoc(c.name, id).identify(restored), by: user.email });
+    return restored;
+  }
 
   route('GET', '/public/([a-z][a-z0-9_-]*)', null, async ({ url, params: [name] }) => {
     const options = {};
@@ -723,5 +753,20 @@ export function setupItems(ctx) {
     return exists(row) ? slugsOf(c, row) : null;
   };
 
-  return { collectionFor, reindex, reindexAll, search, find, findBySlug, itemDoc, translationDoc, slugsOf, itemSlugs, richSets, tree };
+  return {
+    collectionFor,
+    reindex,
+    reindexAll,
+    search,
+    find,
+    findBySlug,
+    itemDoc,
+    translationDoc,
+    slugsOf,
+    itemSlugs,
+    richSets,
+    tree,
+    eraseItem,
+    unbinItem,
+  };
 }

@@ -82,7 +82,7 @@ export async function* exportLines({ storage, collections, languages = [], users
   for (const [, row] of seen.slice()) if (row.key) yield* historyOf(row.key)();
   for (const name of collections) {
     yield* dump(await keysOf(`items/${name}/`));
-    for (const [key, row] of seen.slice()) if (!row.deleted) yield* historyOf(key)();
+    for (const [key, row] of seen.slice()) if (!row.deleted || row.binned) yield* historyOf(key)();
   }
   // Translations of items (languages other than the default), each with its history.
   for (const lang of languages)
@@ -186,9 +186,14 @@ export function checkLine(o, deps, state) {
       break;
     case 'items':
       need(deps.collections.has(second), `unknown collection "${second}" (add it to your configuration first)`);
-      if (!row.deleted) {
+      // Items in the bin keep their content, so they are checked and cleaned like any other: they can come back.
+      if (!row.deleted || row.binned) {
         need(ID.test(row.id ?? '') && `${row.id}.json` === third && /^[a-z0-9-]{1,200}$/.test(row.slug ?? ''), 'bad item');
         out = cleaned(() => deps.cleanItem(second, row));
+        if (row.binned) {
+          need(Number.isFinite(row.binned.at) && typeof row.binned.by === 'string', 'bad bin entry');
+          out = { ...out, deleted: true, binned: { at: row.binned.at, by: row.binned.by.slice(0, 254) } };
+        }
       }
       break;
     case 'translations': {

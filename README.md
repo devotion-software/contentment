@@ -981,6 +981,24 @@ by type and sort it; tick several files to copy their addresses, duplicate or de
   `sharp` installed), as a copy or in place;
 - duplicate or delete it.
 
+### The bin
+
+Deleting a collection item, a page made on the Pages screen or a file puts it in the **bin** (Publishing → Bin) instead of
+erasing it. While there it is gone for visitors, lists and searches, but keeps its history, translations and address
+(a file keeps its readable addresses; pages using it show a broken file until it comes back). **Restore** brings it back
+as it was, live again if it was live (a `published` webhook is sent). After the bin's days (30 by default) it is erased
+for good, checked at most hourly while the site is running and whenever the bin is opened.
+
+```js
+createCMS({ bin: { days: 14 } }); // 1 to 365 days; bin: false erases at once
+```
+
+Editors see what they may delete and restore what was never published; only publishers bring back published items,
+handle files, **Delete forever** one thing or **Empty bin**. The bin goes with exports and backups, checked and cleaned
+on import like everything else. API: `GET /cms/api/bin`, `POST /cms/api/bin/items/<collection>/<id>/restore`,
+`POST /cms/api/bin/media/<id>/restore`, `DELETE /cms/api/bin/items/<collection>/<id>`, `DELETE /cms/api/bin/media/<id>`
+and `DELETE /cms/api/bin` (empty).
+
 **From a web address** downloads a file on the server and checks it like any upload. Only public internet addresses
 on the standard ports are fetched: the server refuses its own and private network addresses (checked again after every
 redirect), and the size limit applies.
@@ -1039,7 +1057,7 @@ The API: `PATCH /api/media/<id>` (`name`, `alt`, `path`), `PUT /api/media/<id>/f
 `storage`, `cacheMs` (how stale visitors' content may be: 5000 on S3, 0 on files), `basePath` (`/cms`),
 `branding` (`{ name, logo, color, message }` for the sign-in screen and dashboard: `logo` is an https:// address or a path on your site, `color` a hex colour dark enough for white text, the default accent colour that each person can change for themselves under **Account**, `message` a line under the sign-in heading; `name` defaults to `seo.siteName`),
 `adminPath` (the dashboard's address, default `/cms/admin`: for example `/editor`; the old address then answers 404), `origin`, `secureCookies` (`true`),
-`maxUploadBytes` (10 MB), `uploadTypes` (see above), `passwords` (rules for new passwords, see below), `signIn` (ways in: password, email codes, passkeys, see below), `trustProxy` (proxies in front of the site, for visitor addresses), `auth`, `richText` (`{ embeds: true }` lets editors add YouTube and Vimeo videos),
+`maxUploadBytes` (10 MB), `bin` (`{ days: 30 }` by default, or `false`; see The bin), `uploadTypes` (see above), `passwords` (rules for new passwords, see below), `signIn` (ways in: password, email codes, passkeys, see below), `trustProxy` (proxies in front of the site, for visitor addresses), `auth`, `richText` (`{ embeds: true }` lets editors add YouTube and Vimeo videos),
 `images` (`false` turns picture handling off), `languages` (`['en', 'fr']`), `webhooks`, `onPublish`, `audit`, `sso`,
 `mcp` (`true` offers the hosted MCP address), `cache` (a shared cache for several instances), `updateCheck` (`true`
 shows admins on the home page when a newer Contentment is out; asks npm twice a day), `customCode` (code snippets:
