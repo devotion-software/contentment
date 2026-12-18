@@ -320,7 +320,8 @@ export function setupSeo(ctx) {
     ); // the preview secret is in the address: never send it on
     // Custom CSS and the code snippets admins added for this address.
     // Forms editors built in the dashboard, where the page (or a sections area) has data-cms-form.
-    const withCode = insertCode(await ctx.fillForms(out), await ctx.siteCode(at.path, { nonce }));
+    const synced = await ctx.fillSynced(out, { lang, draft });
+    const withCode = insertCode(await ctx.fillForms(synced), await ctx.siteCode(at.path, { nonce }));
     return { html: withCode, status: meta.status, preview: !!draft };
   }
 

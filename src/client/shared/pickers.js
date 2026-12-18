@@ -138,7 +138,50 @@ export const SECTION_LABELS = {
   divider: 'Divider',
   html: 'HTML',
   form: 'Form',
+  synced: 'Synced block',
 };
+const SYNCED_NAME = /^[a-z0-9][a-z0-9-]{0,59}$/;
+/**
+ * Saves sections as a new synced block (the page key block:<name>) and publishes it where this person may: it shows
+ * nowhere until a page that places it is published. Resolves to the name, or null if cancelled.
+ */
+export async function makeSynced(blocks) {
+  const name = await modal('Make a synced block', (done) => {
+    const box = el('input', { placeholder: 'e.g. opening-hours', maxLength: 60, spellcheck: false });
+    const msg = el('p', { className: 'msg error' });
+    const ok = () => {
+      const v = box.value
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '');
+      if (!SYNCED_NAME.test(v)) return (msg.textContent = 'Use letters, digits and dashes.');
+      done(v);
+    };
+    setTimeout(() => box.focus());
+    return [
+      el('p', {
+        className: 'muted',
+        textContent: 'A synced block is saved once and placed on many pages. Changing it changes every page that shows it.',
+      }),
+      field('Name', box),
+      msg,
+      el(
+        'div',
+        { className: 'row' },
+        button('Cancel', () => done(null)),
+        button('Make synced block', ok, 'primary'),
+      ),
+    ];
+  });
+  if (!name) return null;
+  const key = `block:${name}`;
+  const saved = await api(`/entries/${encodeURIComponent(key)}`, { method: 'PUT', body: { type: 'sections', value: blocks, rev: 0 } });
+  await api(`/entries/${encodeURIComponent(key)}/publish`, { method: 'POST', body: { rev: saved.rev } }).catch(() => {
+    /* editors cannot publish: it waits for a publisher on the Blocks screen */
+  });
+  return name;
+}
 export function editSections(start, { embeds = false, ok = 'Save draft' } = {}) {
   const blocks = structuredClone(start);
   let lastBox = null;
@@ -263,6 +306,32 @@ export function editSections(start, { embeds = false, ok = 'Save draft' } = {}) 
           pick.onchange = () => (b.form = pick.value);
           return [pick, el('p', { className: 'muted', textContent: 'Change its questions on the dashboard’s Forms screen.' })];
         }
+        case 'synced': {
+          const pick = el('select', { ariaLabel: 'Synced block' });
+          pick.append(el('option', { value: b.block ?? '', textContent: b.block || 'Loading…' }));
+          api('/synced-blocks')
+            .then((list) => {
+              pick.replaceChildren(
+                el('option', { value: '', textContent: list.length ? 'Choose a synced block…' : 'No synced blocks yet' }),
+                ...list.map((x) =>
+                  el('option', {
+                    value: x.name,
+                    textContent: `${x.name}${x.status === 'unpublished' ? ' (not published)' : ''}`,
+                    selected: x.name === b.block,
+                  }),
+                ),
+              );
+            })
+            .catch(() => {});
+          pick.onchange = () => (b.block = pick.value);
+          return [
+            pick,
+            el('p', {
+              className: 'muted',
+              textContent: 'The same content everywhere it is placed. Change it on the dashboard’s Blocks screen.',
+            }),
+          ];
+        }
         default:
           return [el('p', { className: 'muted', textContent: 'A line between sections.' })];
       }
@@ -276,6 +345,19 @@ export function editSections(start, { embeds = false, ok = 'Save draft' } = {}) 
             blocks.splice(i, 1);
             draw();
           });
+          // Saving a block once to place it on other pages too.
+          const reuse =
+            b.type === 'synced'
+              ? null
+              : button('Make synced…', async () => {
+                  try {
+                    const name = await makeSynced([b]);
+                    if (name) blocks.splice(i, 1, { type: 'synced', block: name });
+                  } catch (e) {
+                    alert(e.message);
+                  }
+                  draw();
+                });
           up.disabled = i === 0;
           down.disabled = i === blocks.length - 1;
           up.ariaLabel = `Move ${SECTION_LABELS[b.type]} up`;
@@ -307,7 +389,7 @@ export function editSections(start, { embeds = false, ok = 'Save draft' } = {}) 
               { className: 'sec-head' },
               el('span', { textContent: `${i + 1}. ${SECTION_LABELS[b.type]}` }),
               showOn,
-              el('span', { className: 'row' }, up, down, remove),
+              el('span', { className: 'row' }, up, down, reuse, remove),
             ),
             ...body(b),
           );
@@ -340,6 +422,7 @@ export function editSections(start, { embeds = false, ok = 'Save draft' } = {}) 
         add('Divider', () => ({ type: 'divider' })),
         add('HTML', () => ({ type: 'html', html: '' })),
         add('Form', () => ({ type: 'form', form: '' })),
+        add('Synced block', () => ({ type: 'synced', block: '' })),
       ),
       el(
         'div',

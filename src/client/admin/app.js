@@ -242,7 +242,10 @@ export const allowed = (t) =>
 export const GROUPS = [
   ['', ['Home']],
   // Pages made in the dashboard are managed on the Pages screen, not as a collection of their own.
-  ['Content', ['Pages', 'Content', ...collections.filter((c) => !c.served).map((c) => `collection:${c.name}`), 'Forms', 'Media', 'SEO']],
+  [
+    'Content',
+    ['Pages', 'Content', 'Blocks', ...collections.filter((c) => !c.served).map((c) => `collection:${c.name}`), 'Forms', 'Media', 'SEO'],
+  ],
   ['Publishing', ['Review', 'Redirects', 'Bin']],
   ['Site', ['Users', 'Activity', 'Backup', 'Settings', 'Code']],
 ];
@@ -250,6 +253,7 @@ export const ICON_OF = {
   Home: 'home',
   Pages: 'pages',
   Content: 'text',
+  Blocks: 'box',
   Media: 'media',
   SEO: 'seo',
   Review: 'review',
@@ -338,6 +342,7 @@ export const SLUGS = {
   Home: 'home',
   Pages: 'pages',
   Content: 'text',
+  Blocks: 'blocks',
   SEO: 'seo',
   Media: 'media',
   Review: 'review',

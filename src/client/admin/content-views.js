@@ -32,7 +32,7 @@ export const contentViews = {
   async Content() {
     return entryList(
       'Content',
-      (e) => !isSeo(e) && e.type !== 'image',
+      (e) => !isSeo(e) && e.type !== 'image' && !e.key.startsWith('block:'),
       'Nothing yet. Text appears here once someone changes it: open a page and choose “Edit page”.',
       [
         head(

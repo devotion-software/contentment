@@ -13,14 +13,25 @@ export function focusCss(focus) {
   return f ? `object-position: ${f.x}% ${f.y}%` : '';
 }
 
-export const SECTION_TYPES = ['text', 'image', 'columns', 'button', 'quote', 'divider', 'html', 'form'];
+export const SECTION_TYPES = ['text', 'image', 'columns', 'button', 'quote', 'divider', 'html', 'form', 'synced'];
 
-/** HTML for a stored (already cleaned) list of sections. Rich text in it was sanitised when it was saved. */
-export function sectionsHtml(blocks) {
+/**
+ * HTML for a stored (already cleaned) list of sections. Rich text in it was sanitised when it was saved.
+ * synced: the published synced blocks by name ({ footer-cta: [...] }, from cms.syncedBlocks()); a synced block not in
+ * it is left as an empty placeholder that renderPage and the page script fill. Synced blocks never hold others.
+ */
+export function sectionsHtml(blocks, { synced, inSynced = false } = {}) {
   if (!Array.isArray(blocks)) return '';
   return blocks
     .map((b) => {
-      const html = blockHtml(b);
+      const html =
+        b?.type === 'synced'
+          ? inSynced
+            ? ''
+            : `<div class="cms-block cms-synced" data-cms-synced="${escapeHtml(b.block)}">${
+                synced && Object.hasOwn(synced, b.block) ? sectionsHtml(synced[b.block], { inSynced: true }) : ''
+              }</div>`
+          : blockHtml(b);
       // A block for some screen sizes only: cms-show cms-on-phone… (the size rules hide it elsewhere).
       return html && Array.isArray(b.show) ? html.replace(/^<(\w+) class="/, `<$1 class="cms-show ${onClasses(b.show)} `) : html;
     })

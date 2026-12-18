@@ -32,6 +32,7 @@ import { setupBin } from './core/bin.js';
 import { setupArchives } from './core/archives.js';
 import { setupWordPress } from './core/wordpress.js';
 import { setupSiteSearch, defineSearch } from './core/sitesearch.js';
+import { setupSynced } from './core/synced.js';
 import { defineBreakpoints } from './sizes.js';
 import { defineMail } from './mail.js';
 
@@ -73,6 +74,7 @@ const SCREENS = new Set([
   'forms',
   'pages',
   'text',
+  'blocks',
   'seo',
   'media',
   'review',
@@ -98,6 +100,7 @@ const STATIC = {
   '/client/admin/access.js': [join(HERE, 'client/admin/access.js'), 'text/javascript'],
   '/client/admin/app.js': [join(HERE, 'client/admin/app.js'), 'text/javascript'],
   '/client/admin/bin.js': [join(HERE, 'client/admin/bin.js'), 'text/javascript'],
+  '/client/admin/blocks.js': [join(HERE, 'client/admin/blocks.js'), 'text/javascript'],
   '/client/admin/base.js': [join(HERE, 'client/admin/base.js'), 'text/javascript'],
   '/client/admin/code.js': [join(HERE, 'client/admin/code.js'), 'text/javascript'],
   '/client/admin/content-views.js': [join(HERE, 'client/admin/content-views.js'), 'text/javascript'],
@@ -330,6 +333,7 @@ export function createCMS({
     setupArchives,
     setupWordPress,
     setupSiteSearch,
+    setupSynced,
   ])
     Object.assign(ctx, setup(ctx));
   ctx.handle = handle;
@@ -536,6 +540,8 @@ export function createCMS({
     terms: (name, options) => ctx.terms(name, options),
     /** Visitor search (the search option): published pages and items matching every word, best first. */
     searchSite: (q, options) => ctx.searchSite(q, options),
+    /** The published synced blocks by name, for sectionsHtml(value, { synced }). */
+    syncedBlocks: (options) => ctx.syncedBlocks(options),
     createUser: ctx.createUser,
     checkStorage,
     exportBundle: ctx.exportBundle,

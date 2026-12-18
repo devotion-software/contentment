@@ -5,5 +5,6 @@ import { reviewViews } from './review-views.js';
 import { binViews } from './bin.js';
 import { settingsViews } from './settings.js';
 import { peopleViews } from './people.js';
+import { blockViews } from './blocks.js';
 
-export const views = { ...contentViews, ...mediaViews, ...reviewViews, ...settingsViews, ...peopleViews, ...binViews };
+export const views = { ...contentViews, ...blockViews, ...mediaViews, ...reviewViews, ...settingsViews, ...peopleViews, ...binViews };

@@ -86,9 +86,12 @@ type SectionBlock =
   /** Hand-written HTML, cleaned on save: layout, classes, styles and some embeds, never scripts or forms. */
   | { type: 'html'; html: string }
   /** A form built on the dashboard's Forms screen, by its short name. */
-  | { type: 'form'; form: string };
+  | { type: 'form'; form: string }
+  /** A synced block: the sections saved as the page key block:<name>, the same everywhere it is placed. */
+  | { type: 'synced'; block: string };
 /** HTML for a sections value (classes cms-block, cms-text, cms-columns cms-cols-2…; default styles at basePath + '/sections.css'). */
-export function sectionsHtml(sections: Section[]): string;
+/** synced: cms.syncedBlocks(), to draw synced blocks; without it they are placeholders that renderPage and the page script fill. */
+export function sectionsHtml(sections: Section[], options?: { synced?: Record<string, Section[]> }): string;
 /** CSS for a picture's focal point ("object-position: 30% 20%"), or '' without one. For frameworks drawing pictures with object-fit: cover. */
 export function focusCss(focus: Focus | undefined): string;
 
@@ -609,6 +612,8 @@ export interface CMS {
     prev: string | null;
     next: string | null;
   } | null>;
+  /** The published synced blocks (page keys block:<name>) by name, for sectionsHtml(value, { synced }). */
+  syncedBlocks(options?: { lang?: string }): Promise<Record<string, Section[]>>;
   /** Visitor search: published pages and items matching every word of q, best first. Show title and snippet as text. */
   searchSite(
     q: string,

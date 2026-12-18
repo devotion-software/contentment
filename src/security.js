@@ -477,6 +477,8 @@ function cleanShow(show) {
 }
 
 /** One block of a sections value. Unknown keys are dropped; every type keeps only what it needs. */
+/** A synced block's name: its content is the page key block:<name>. */
+export const SYNCED_NAME = /^[a-z0-9][a-z0-9-]{0,59}$/;
 function cleanSection(b, opts) {
   const block = cleanBlock(b, opts);
   const show = cleanShow(b.show);
@@ -509,6 +511,10 @@ function cleanBlock(b, opts) {
       // A form built on the dashboard's Forms screen, by its short name.
       if (typeof b.form !== 'string' || !/^[a-z0-9][a-z0-9-]{0,59}$/.test(b.form)) fail('Choose a form');
       return { type: 'form', form: b.form };
+    case 'synced':
+      // A reusable block: the sections saved once under the page key block:<name>, shown wherever it is placed.
+      if (typeof b.block !== 'string' || !SYNCED_NAME.test(b.block)) fail('Choose a synced block');
+      return { type: 'synced', block: b.block };
     default:
       return fail('Unknown section type');
   }

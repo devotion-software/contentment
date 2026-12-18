@@ -41,7 +41,7 @@ export function itemFor(key, size = shownSize()) {
 }
 export const typeOf = (n) => n.dataset.cmsType || (n.tagName === 'IMG' ? 'image' : n.tagName === 'A' ? 'link' : 'text');
 /** Page sections as elements. Text in them was sanitised by the server when it was saved. */
-export function sectionNodes(blocks) {
+export function sectionNodes(blocks, { inSynced = false } = {}) {
   const html = (tag, className, h) => {
     const n = el(tag, { className });
     n.innerHTML = h; // sanitised by the server
@@ -96,6 +96,13 @@ export function sectionNodes(blocks) {
       case 'form': {
         const n = el('div', { className: 'cms-block cms-form-block' });
         n.dataset.cmsForm = b.form;
+        return n;
+      }
+      case 'synced': {
+        // Filled with the published block by fillSynced (synced blocks never hold others).
+        if (inSynced) return null;
+        const n = el('div', { className: 'cms-block cms-synced' });
+        n.dataset.cmsSynced = b.block;
         return n;
       }
       default:
@@ -210,4 +217,27 @@ export const watch = (run) =>
 /** The size an editor chose to see and edit (null: the window's own). */
 export function setChosenSize(size) {
   chosenSize = size;
+}
+
+/** Fills empty synced-block placeholders with the published blocks (in this page's language when translated). */
+const syncedAsked = new Map();
+export async function fillSynced() {
+  const spots = [...document.querySelectorAll('[data-cms-synced]')].filter(
+    (n) => !n.childElementCount && /^[a-z0-9][a-z0-9-]{0,59}$/.test(n.dataset.cmsSynced),
+  );
+  const names = [...new Set(spots.map((n) => n.dataset.cmsSynced))].filter((n) => !syncedAsked.has(n));
+  for (let i = 0; i < names.length; i += 25) {
+    const part = names.slice(i, i + 25);
+    const keys = part.flatMap((n) => [`block:${n}`, ...(here.lang ? [`block:${n}@${here.lang}`] : [])]);
+    const extra = PREVIEW ? `&preview=${PREVIEW}` : '';
+    const found = await api(`/content?keys=${encodeURIComponent(keys.join(','))}${extra}`);
+    for (const n of part) syncedAsked.set(n, (here.lang && found[`block:${n}@${here.lang}`]) || found[`block:${n}`] || null);
+  }
+  for (const n of spots) {
+    const v = syncedAsked.get(n.dataset.cmsSynced);
+    if (v?.type === 'sections' && !n.childElementCount) {
+      sectionsStyle();
+      n.replaceChildren(...sectionNodes(v.value, { inSynced: true }));
+    }
+  }
 }

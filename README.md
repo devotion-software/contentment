@@ -347,6 +347,19 @@ With a **database**, these run as SQL against two indexed tables (`contentment_i
 they run in memory, which suits smaller collections. The index rebuilds itself when fields change;
 `cms.reindex()` forces it.
 
+### Synced blocks: the same sections on many pages
+
+A **synced block** is a group of sections saved once and placed on many pages: opening hours, a call to action, a
+notice. Make one on the dashboard's **Blocks** screen, or choose **Make synced…** on a block while editing sections;
+place it with **Synced block** in any sections area (page text, Pages-screen pages, sections fields of items). It is
+the page text `block:<name>`, so it is drafted, reviewed, published and kept in the history like any other: when a
+publisher publishes a change, every page that shows it changes. The Blocks screen lists where each block is placed,
+and says so again before it is edited or deleted. A synced block cannot hold another one.
+
+Pages show `<div class="cms-block cms-synced" data-cms-synced="<name>">`, which `renderPage` fills with the published
+block (the page script fills it on pages that do not pass through `renderPage`). Frameworks rendering sections
+themselves pass the blocks: `sectionsHtml(value, { synced: await cms.syncedBlocks({ lang }) })`.
+
 ### Pages that editors create
 
 Built in, nothing to turn on: on the dashboard's **Pages** screen, editors press **New page**, give it a title, an

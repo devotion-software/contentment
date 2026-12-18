@@ -1,6 +1,7 @@
 /* Contentment page sections: a plain default. Override any of it in your own stylesheet. */
 .cms-block { margin: 0 0 1.5em; }
 .cms-block:last-child { margin-bottom: 0; }
+.cms-synced:empty { display: none; }
 .cms-text > :first-child { margin-top: 0; }
 .cms-columns { display: grid; gap: 1.5em; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .cms-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
