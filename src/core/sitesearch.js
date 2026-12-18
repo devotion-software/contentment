@@ -85,16 +85,26 @@ export function setupSiteSearch(ctx) {
   const template = option && loadTemplate(option.template, base, SLOT, 'search.template');
   const perIp = s.rateLimiter(60 * 1000);
 
-  // What can be found, per language: rebuilt at most as often as published content is re-read.
+  // What can be found, per language. Looked at most as often as published content is re-read, and built again only
+  // when a record it comes from changed (the record cache gives the same objects while nothing does) or a scheduled
+  // version came due.
   const corpora = new Map();
+  const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
   async function corpus(lang) {
     const known = corpora.get(lang ?? '');
-    if (known && Date.now() - known.at < Math.max(publicAge, 1000)) return known.entries;
+    const now = Date.now();
+    if (known && now - known.at < Math.max(publicAge, 1000)) return known.entries;
+    const names = option.collections;
+    const sources = await Promise.all(names.map((name) => ctx.publishedSource(collections.get(name), { lang })));
+    if (known && now < known.nextAt && sources.every((src, i) => same(src.parts, known.parts[i]))) {
+      known.at = now;
+      return known.entries;
+    }
     const entries = [];
-    for (const name of option.collections) {
-      const c = collections.get(name);
-      // One listing per collection (results are ranked later, so no sorting or paging here).
-      for (const it of await ctx.allPublished(c, { lang })) {
+    sources.forEach((src, i) => {
+      const c = collections.get(names[i]);
+      // Results are ranked later, so no sorting or paging here.
+      for (const it of src.items()) {
         const url =
           c.name === PAGES ? (it.path ? prefixPath(languages, lang, it.path) : null) : prefixPath(languages, lang, itemUrl(c, it.slug));
         if (!url) continue;
@@ -102,8 +112,13 @@ export function setupSiteSearch(ctx) {
         const text = wordsOf(c.fields, it).join(' ').replace(/\s+/g, ' ').trim();
         entries.push({ title, url, text, low: `${title}\n${text}`.toLowerCase(), collection: c.name, at: it.publishedAt ?? 0 });
       }
-    }
-    corpora.set(lang ?? '', { at: Date.now(), entries });
+    });
+    corpora.set(lang ?? '', {
+      at: now,
+      entries,
+      parts: sources.map((src) => src.parts),
+      nextAt: Math.min(...sources.map((src) => src.nextAt)),
+    });
     return entries;
   }
 

@@ -508,7 +508,7 @@ export async function startEditor(me) {
         refresh(
           await api(`/entries/${encodeURIComponent(e.key)}/review`, { method: 'POST', body: { rev: e.rev, note }, busy: 'Sending…' }),
         );
-    await items.reload();
+    await items.reload(todo); // only the items just sent
     syncPublish();
     say('');
     toast(`Sent ${changes(todo.length)} for review`);
@@ -525,7 +525,7 @@ export async function startEditor(me) {
             busy: at ? 'Scheduling…' : 'Publishing…',
           }),
         );
-    await items.reload();
+    await items.reload(todo); // only the items just published
     syncPublish();
     say('');
     // Done: back to viewing the page as visitors will.

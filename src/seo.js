@@ -144,20 +144,29 @@ export function parseUrl(url) {
   return { path: trim(u.pathname), query: u.searchParams };
 }
 
+// Each collection's address pattern, worked out once (collections are fixed when the CMS starts).
+const itemPatterns = new WeakMap();
+function itemPattern(c) {
+  let known = itemPatterns.get(c);
+  if (known) return known;
+  const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const [pathPattern, queryPattern] = c.seo.url.split('?');
+  if (pathPattern.includes('{slug}')) {
+    const [before, after] = pathPattern.split('{slug}');
+    known = { re: new RegExp(`^${escape(before)}([a-z0-9-]+)${escape(trim(after) === '/' ? '' : after)}$`) };
+  } else {
+    known = { path: trim(pathPattern), name: [...new URLSearchParams(queryPattern)].find(([, v]) => v === '{slug}')?.[0] };
+  }
+  itemPatterns.set(c, known);
+  return known;
+}
+
 /** Which collection item, if any, lives at this address. */
 export function matchItem(collections, { path, query }) {
-  const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   for (const c of collections.values()) {
     if (!c.seo) continue;
-    const [pathPattern, queryPattern] = c.seo.url.split('?');
-    let slug;
-    if (pathPattern.includes('{slug}')) {
-      const [before, after] = pathPattern.split('{slug}');
-      slug = new RegExp(`^${escape(before)}([a-z0-9-]+)${escape(trim(after) === '/' ? '' : after)}$`).exec(path)?.[1];
-    } else if (path === trim(pathPattern)) {
-      const name = [...new URLSearchParams(queryPattern)].find(([, v]) => v === '{slug}')?.[0];
-      slug = name && query.get(name);
-    }
+    const p = itemPattern(c);
+    const slug = p.re ? p.re.exec(path)?.[1] : path === p.path && p.name ? query.get(p.name) : undefined;
     if (slug && /^[a-z0-9-]+$/.test(slug)) return { collection: c, slug };
   }
   return null;

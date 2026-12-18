@@ -341,11 +341,14 @@ export async function itemEditing({ say, changed, embeds }) {
   async function act(e, what, body, busy) {
     return api(`${e.doc.path}/${what}`, { method: 'POST', body, busy });
   }
-  /** Loads every item again (after publishing, undoing or sending for review). */
-  async function reload() {
-    const all = [...docs.values()];
-    await loadMany(all);
-    all.forEach(show);
+  /**
+   * Loads items again: those of the changes given (after publishing them or sending them for review), or every item
+   * on the page (after the page's changes were all undone or restored).
+   */
+  async function reload(touched = null) {
+    const list = touched ? [...new Set(touched.filter((e) => e.item).map((e) => e.doc))] : [...docs.values()];
+    if (list.length) await loadMany(list);
+    list.forEach(show);
     changed();
   }
   /** Waits for every save; throws if one failed. */

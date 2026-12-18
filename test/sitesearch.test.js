@@ -72,3 +72,27 @@ test('search is off unless asked for, and its options are checked', async (t) =>
   await assert.rejects(site(t, { collections: ['notes'] }), /has no seo.url/);
   await assert.rejects(site(t, { path: 'search' }), /plain address/);
 });
+
+test('the index is built again only when something in it changed, or a scheduled version comes due', async (t) => {
+  const { cms, api, publish } = await site(t);
+  const first = await publish('posts', { title: 'Rye bread', body: '<p>A dark loaf.</p>' });
+  assert.equal((await cms.searchSite('loaf')).total, 1);
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  await wait(1100);
+  // Nothing changed: the same results without building again.
+  assert.equal((await cms.searchSite('loaf')).total, 1);
+  // A change shows once the short re-read window has passed.
+  const edited = (
+    await api('PUT', `/collections/posts/items/${first.id}`, { value: { title: 'Rye bread', body: '<p>A pale bun.</p>' }, rev: first.rev })
+  ).data;
+  await api('POST', `/collections/posts/items/${first.id}/publish`, { rev: edited.rev });
+  // A version scheduled to appear shortly.
+  const later = (await api('POST', '/collections/posts/items', { value: { title: 'Seeded', body: '<p>Sunflower seeds.</p>' } })).data;
+  await api('POST', `/collections/posts/items/${later.id}/publish`, { rev: later.rev, at: Date.now() + 1500 });
+  await wait(1100);
+  assert.equal((await cms.searchSite('loaf')).total, 0);
+  assert.equal((await cms.searchSite('bun')).total, 1);
+  assert.equal((await cms.searchSite('sunflower')).total, 0, 'not yet');
+  await wait(1600);
+  assert.equal((await cms.searchSite('sunflower')).total, 1, 'once its time has come');
+});

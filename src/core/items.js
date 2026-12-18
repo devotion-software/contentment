@@ -249,16 +249,28 @@ export function setupItems(ctx) {
   }
 
   /**
-   * Every published item of a collection (or what a preview shows), in no particular order, from one listing: for
-   * counting and the site search, which need all of them and no sorting.
+   * What a collection's published items are made from, from one listing: the records (items, and translations in
+   * another language), when a scheduled version next comes due, and items() to build the published items. The
+   * record cache hands out the same objects while nothing changes, so a caller can tell an unchanged collection.
    */
-  async function allPublished(c, { draft = false, lang = null } = {}) {
+  async function publishedSource(c, { draft = false, lang = null } = {}) {
     const other = otherLang(lang);
     const age = draft ? 0 : publicAge;
     const trs = other ? await translationsOf(c, other, age) : null;
     const rows = await records.list(`items/${c.name}/`, age);
-    return rows.map((r) => publicItem(r, draft, c, other, trs?.get(r.id))).filter(Boolean);
+    const parts = trs ? [...rows, ...trs.values()] : rows;
+    const now = Date.now();
+    let nextAt = Infinity;
+    for (const r of parts) for (const v of r.releases ?? []) if (v.publishAt > now && v.publishAt < nextAt) nextAt = v.publishAt;
+    const items = () => rows.map((r) => publicItem(r, draft, c, other, trs?.get(r.id))).filter(Boolean);
+    return { parts, nextAt, items };
   }
+
+  /**
+   * Every published item of a collection (or what a preview shows), in no particular order, from one listing: for
+   * counting and the site search, which need all of them and no sorting.
+   */
+  const allPublished = async (c, options) => (await publishedSource(c, options)).items();
 
   async function search(c, options, { draft = false, counts = true } = {}) {
     const q = parseQuery(c, options);
@@ -949,6 +961,7 @@ export function setupItems(ctx) {
   return {
     collectionFor,
     allPublished,
+    publishedSource,
     reindex,
     reindexAll,
     search,
