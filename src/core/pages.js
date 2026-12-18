@@ -53,7 +53,7 @@ function loadTemplate(option, base) {
 }
 
 /** Nodes from a small piece of HTML whose values are already escaped. */
-const nodes = (html) => parseDocument(html).children;
+const nodes = (html) => [...parseDocument(html).children]; // a copy: appending takes a node out of its list
 
 /** The template with the page's title, description and content markup put in (filled by renderPage afterwards). */
 function pageHtml(template, row, value, siteName) {

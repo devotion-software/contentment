@@ -274,7 +274,12 @@ export function setupSeo(ctx) {
           const a = node.attribs;
           if (!collections.has(a['data-cms-collection'])) return null;
           const where = whereFrom(new URLSearchParams(a['data-cms-where'] ?? ''), '');
-          const options = clean({ sort: a['data-cms-sort'], limit: a['data-cms-limit'], search: a['data-cms-search'] });
+          const options = clean({
+            sort: a['data-cms-sort'],
+            limit: a['data-cms-limit'],
+            offset: a['data-cms-offset'],
+            search: a['data-cms-search'],
+          });
           try {
             return (
               await ctx.search(

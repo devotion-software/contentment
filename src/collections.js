@@ -99,6 +99,7 @@ export function defineCollections(config = {}) {
       feed: defineFeed(name, c.feed),
       previewUrl: c.previewUrl,
       nested,
+      archive: c.archive ?? null, // checked below, once every collection is known
     });
   }
   for (const c of out.values()) {
@@ -106,7 +107,43 @@ export function defineCollections(config = {}) {
       if (f.type === 'relation' && !out.has(f.collection))
         throw new TypeError(`Field "${f.name}" points to unknown collection "${f.collection}"`);
   }
+  for (const c of out.values()) {
+    if (!c.archive) continue;
+    c.archive = defineArchive(c, out);
+    // An archive page is a page about a group of items, not an article.
+    if (c.seo && !c.seo.schemaType) c.seo = { ...c.seo, schemaType: 'WebPage' };
+  }
   return out;
+}
+
+/**
+ * A taxonomy (categories, tags): a collection whose items group another's through a relation field, each with an
+ * archive page listing them. { of: 'posts', field: 'category', perPage: 10, sort, serve, template }.
+ */
+function defineArchive(c, all) {
+  const a = c.archive === true ? {} : c.archive;
+  const say = (m) => {
+    throw new TypeError(`Collection "${c.name}": archive${m}`);
+  };
+  if (!a || typeof a !== 'object') say(' must be { of, field, perPage }');
+  const of = all.get(a.of);
+  if (!of) say('.of must name another collection');
+  if (of.name === c.name || of.archive) say('.of must be a collection of content, not a taxonomy');
+  const f = of.fields.get(a.field);
+  if (f?.type !== 'relation' || f.collection !== c.name) say(`.field must be a relation field of "${of.name}" pointing to "${c.name}"`);
+  const perPage = a.perPage ?? 10;
+  if (!Number.isInteger(perPage) || perPage < 1 || perPage > 100) say('.perPage must be a whole number from 1 to 100');
+  if (a.sort !== undefined)
+    try {
+      parseQuery(of, { sort: a.sort });
+    } catch (e) {
+      say(`.sort: ${e.message}`);
+    }
+  if (a.serve !== undefined && typeof a.serve !== 'boolean') say('.serve must be true or false');
+  const t = a.template;
+  if (t !== undefined && typeof t !== 'function' && typeof t !== 'string' && !(t instanceof URL))
+    say('.template must be HTML, a path or file URL of an HTML file, or a function');
+  return { of: of.name, field: f.name, perPage, sort: a.sort ?? of.sort, serve: a.serve !== false, template: t };
 }
 
 /**

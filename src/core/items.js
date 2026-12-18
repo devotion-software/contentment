@@ -227,7 +227,7 @@ export function setupItems(ctx) {
     return doc;
   }
 
-  async function search(c, options, { draft = false } = {}) {
+  async function search(c, options, { draft = false, counts = true } = {}) {
     const q = parseQuery(c, options);
     const lang = otherLang(options.lang);
     const age = draft ? 0 : publicAge;
@@ -283,7 +283,9 @@ export function setupItems(ctx) {
       draft,
       lang,
     );
-    return { items, total: found.total, limit: q.limit, offset: q.offset };
+    // A taxonomy's terms say where their archive is and how many items each holds.
+    const out = c.archive && counts ? await ctx.termCounts(c, items, { draft, lang }) : items;
+    return { items: out, total: found.total, limit: q.limit, offset: q.offset };
   }
 
   /** Published items: find('posts', { where, search, sort, limit, offset, expand }). */

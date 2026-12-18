@@ -73,6 +73,8 @@ export function defineSeo(config, collections) {
     if (c.seo?.author && !c.fields.has(c.seo.author)) throw new TypeError(`Collection "${c.name}": seo.author is not one of its fields`);
     if (c.seo) checkSchemaFields(c);
     if (c.feed && !c.seo) throw new TypeError(`Collection "${c.name}": a feed needs seo.url, the address of each item`);
+    if (c.archive && !c.seo) throw new TypeError(`Collection "${c.name}": an archive needs seo.url, the address of each archive page`);
+    if (c.archive && c.seo.url.includes('?')) throw new TypeError(`Collection "${c.name}": an archive's seo.url must be a plain path`);
   }
   const feeds = [...collections.values()].filter((c) => c.feed);
   if (feeds.length && !config) throw new TypeError('Feeds need the seo option with siteUrl');

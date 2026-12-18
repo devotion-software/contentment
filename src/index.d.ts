@@ -171,6 +171,19 @@ export interface CollectionConfig {
    * page links to them. limit: 1 to 100, default 20. Summaries are plain text.
    */
   feed?: boolean | { path?: string; title?: string; description?: string; limit?: number };
+  /**
+   * Makes this collection a taxonomy (categories, tags): each published item gets an archive page at seo.url listing the
+   * items of `of` whose relation `field` points to it, perPage at a time (1 to 100, default 10). serve: false leaves the
+   * page to the site (cms.archive). template: HTML with a data-cms-archive element, a path or file URL, or a function.
+   */
+  archive?: {
+    of: string;
+    field: string;
+    perPage?: number;
+    sort?: string;
+    serve?: boolean;
+    template?: string | URL | ((term: Record<string, unknown>) => string | Promise<string>);
+  };
   seo?: {
     /** Item page address, with {slug} once, e.g. '/blog/{slug}'. Puts items in the sitemap. */
     url: string;
@@ -566,6 +579,25 @@ export interface CMS {
   sitemap(): Promise<string>;
   /** A collection's feed at a site address ('/feed/posts.xml', '/fr/feed/posts.atom'): its XML and content type, or null. */
   feed(path: string): Promise<{ body: string; type: string } | null>;
+  /** A taxonomy's archive page at an address ('/category/news'), or null (no such term, or past the last page). */
+  archive(
+    path: string,
+    options?: { page?: number; draft?: unknown },
+  ): Promise<{
+    collection: string;
+    of: string;
+    term: Item & { count: number; url: string };
+    items: Item[];
+    total: number;
+    page: number;
+    pages: number;
+    perPage: number;
+    url: string;
+    prev: string | null;
+    next: string | null;
+  } | null>;
+  /** A taxonomy's published terms, each with its archive's url and count (published items). */
+  terms(name: string, options?: { lang?: string }): Promise<(Item & { count: number; url: string })[]>;
   /** Where an old address should go, if a redirect was set up in the dashboard. */
   redirect(url: string): Promise<{ to: string; status: 301 | 302 | 307 | 308 } | null>;
   /** Returns the new person's id. */

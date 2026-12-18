@@ -476,6 +476,52 @@ text or sections field) and the author (`seo.author`). Nothing in a feed is HTML
 addresses. `renderPage` and `headTags` add `<link rel="alternate" type="application/rss+xml">` for every feed to every
 page, so feed readers find them. Frameworks can also call `await cms.feed('/feed/posts.xml')` for `{ body, type }`.
 
+### Categories and tags (taxonomies)
+
+A taxonomy is a collection of terms that another collection points to with a relation field. Give the terms' collection
+an address (`seo.url`) and `archive`, and each published term gets an archive page listing its items:
+
+```js
+collections: {
+  categories: { fields: { name: 'text', description: 'rich' }, seo: { url: '/category/{slug}' }, archive: { of: 'posts', field: 'category' } },
+  tags: { fields: { name: 'text' }, seo: { url: '/tag/{slug}' }, archive: { of: 'posts', field: 'tags', perPage: 20 } },
+  posts: {
+    fields: {
+      title: 'text',
+      category: { type: 'relation', collection: 'categories' },
+      tags: { type: 'relation', collection: 'tags', many: true },
+    },
+    seo: { url: '/blog/{slug}' },
+  },
+}
+```
+
+`archive` options: `of` and `field` (a relation field of `of` pointing at the terms, one or `many`), `perPage` (1 to 100,
+default 10), `sort` (default: `of`'s sort), `serve` (default true) and `template`. Editors add terms like any other item,
+and pick them on each post.
+
+Contentment serves `/category/news` itself (mount `toNode(cms)` before your routes): the term's heading and description,
+then its published items a page at a time (`?page=2`, with Newer and Older links), inside `template`: HTML, a path or file
+URL of an HTML file, or a function of the term returning HTML, with an element marked `data-cms-archive` where the list
+goes. Markup already inside that element is used as it is: a `data-cms-item="categories"` element is filled with the term,
+a `data-cms-collection="posts"` list gets the filter and page (`data-cms-where`, `data-cms-limit`, `data-cms-offset`) set
+for it, and a `data-cms-pager` element holds the page links. The page's title, description and canonical address come
+from the term through `renderPage`, and archive pages are in the sitemap. A page made on the Pages screen at the same
+address wins.
+
+Frameworks set `serve: false` and render `await cms.archive(pathname, { page })` themselves: `{ term, items, total, page,
+pages, perPage, url, prev, next }`, or `null` (no such term, or past the last page: answer 404). `await cms.terms('tags')`
+lists the published terms with `url` and `count` (how many published items each holds), for a category menu or a tag
+cloud; terms read through `cms.find`, `/cms/api/public/<name>` and page lists carry `url` and `count` too:
+
+```html
+<ul data-cms-collection="tags" data-cms-sort="name">
+  <template><li><a data-cms-href="{url}" data-field="name"></a> (<span data-field="count"></span>)</li></template>
+</ul>
+```
+
+Any list can skip items with `data-cms-offset="20"` (`offset` in the API).
+
 ### Custom CSS and code snippets (admins)
 
 The dashboard's **Code** screen (`/cms/admin/code`, admins only) has two parts.

@@ -29,6 +29,7 @@ import { setupOverview } from './core/overview.js';
 import { setupCode, defineCustomCode } from './core/code.js';
 import { setupForms } from './core/forms.js';
 import { setupBin } from './core/bin.js';
+import { setupArchives } from './core/archives.js';
 import { defineBreakpoints } from './sizes.js';
 import { defineMail } from './mail.js';
 
@@ -319,6 +320,7 @@ export function createCMS({
     setupCode,
     setupForms,
     setupBin,
+    setupArchives,
   ])
     Object.assign(ctx, setup(ctx));
   ctx.handle = handle;
@@ -461,7 +463,7 @@ export function createCMS({
           auth ? await ctx.externalSession(req, context) : await ctx.session(req, ip),
         );
         if (hidden) return hidden;
-        return await ctx.servePage(req, url);
+        return (await ctx.servePage(req, url)) ?? (await ctx.serveArchive(req, url));
       } catch (e) {
         console.error('[contentment] could not show a page:', e);
         return null;
@@ -519,6 +521,10 @@ export function createCMS({
     sitemap: ctx.sitemap,
     /** A collection's feed at a site address ('/feed/posts.xml', '/fr/feed/posts.atom'): { body, type } or null. */
     feed: (path) => ctx.feedAt(path),
+    /** A taxonomy's archive page at an address ('/category/news', page 2): { term, items, total, page, pages, prev, next } or null. */
+    archive: (path, options) => ctx.archive(path, options),
+    /** A taxonomy's published terms, each with url and count (its published items). */
+    terms: (name, options) => ctx.terms(name, options),
     createUser: ctx.createUser,
     checkStorage,
     exportBundle: ctx.exportBundle,

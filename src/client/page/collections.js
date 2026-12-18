@@ -74,6 +74,7 @@ export async function renderCollections() {
       for (const [attr, value] of Object.entries(n.dataset)) {
         if (attr === 'cmsSort') query.set('sort', value);
         if (attr === 'cmsLimit') query.set('limit', value);
+        if (attr === 'cmsOffset') query.set('offset', value);
         if (attr === 'cmsSearch') query.set('search', value);
         if (attr === 'cmsExpand') query.set('expand', value);
       }

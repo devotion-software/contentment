@@ -71,6 +71,9 @@ Admins change the site name, dashboard colour and logo, favicon, robots.txt and 
 (`GET/PUT /api/settings`, admin sessions only, never tokens): do not change them unless asked, and keep security settings in code.
 Reserved field names: `id slug createdAt publishedAt modifiedAt lang`. Names: collection `[a-z][a-z0-9_-]*`, field `[a-z]\w*`.
 `nested: true` (or `{ maxDepth }`) lets items sit inside each other (menus): read with `cms.tree(name)`; publishers arrange them in the dashboard (Arrange). Do not arrange items unless asked.
+Categories and tags: a collection with `seo: { url: '/category/{slug}' }` and `archive: { of: 'posts', field: 'category' }` (a relation
+field of posts) gets archive pages, served by Contentment (`?page=2`) or by frameworks with `cms.archive(path, { page })`
+(`archive.serve: false`); `cms.terms(name)` lists terms with `url` and `count`. Do not hand-build archive pages when this fits.
 Changing fields later is safe: the index rebuilds itself. Removing a field does not delete stored data.
 Query on the server with `await cms.find(name, { where, search, sort, limit, offset })` and `cms.findBySlug(name, slug)`.
 
