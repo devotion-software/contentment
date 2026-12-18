@@ -604,6 +604,17 @@ Pages get both through `renderPage` (or `headTags`, which includes the CSS and t
 `hooks.server.js`. With a strict Content-Security-Policy, pass the page's nonce (`renderPage(html, { url, nonce })`,
 `headTags(url, {}, { nonce })`, `siteCode(url, { nonce })`) and every `<script>` and `<style>` gets it.
 
+**Cookie consent.** Each snippet is **Necessary** (the default), **Analytics** or **Marketing**. Switch on the cookie
+consent banner on the Code screen (saved, guarded and approved like the snippets) and analytics and marketing snippets
+no longer run on their own: they are sent inside inert `<template>` elements, and a banner asks the visitor first.
+Declining is the default: until the visitor accepts, those snippets never load. **Accept all**, **Reject
+all** or **Choose** (one box per kind of snippet on that page) is remembered for six months in a `cms_consent` cookie,
+and an accepted snippet is then put in its place on every page. Pages whose snippets are all necessary show no banner.
+The banner's text, its button labels and a link to your privacy page are set on the Code screen; every word is escaped.
+Let visitors change their mind with a link to `#cookie-settings` (or any element with `data-cms-cookie-settings`),
+for example in the footer: it opens the banner again, and withdrawing consent reloads the page so the snippet stops.
+The banner comes with `siteCode().bodyEnd`, so frameworks get it where they already put that.
+
 ### The dashboard's home page
 
 The dashboard opens on **Home**: widgets that say what needs doing. Changes waiting for review (publishers), your drafts

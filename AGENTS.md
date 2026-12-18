@@ -98,6 +98,8 @@ serves RSS at `/feed/<name>.xml` and Atom at `.atom` (route them to `cms.handle`
 - Do not add upload types, remove CSRF/origin checks, or widen the media CSP.
 - Custom CSS and code snippets (dashboard → Code) are admin-session only, never tokens: keep it that way. Do not add,
   change or switch on snippets unless asked, and never weaken the CSS or HTML-block cleaning (`cleanCss`, `cleanBlockHtml`).
+  Snippets have a `category` (necessary/analytics/marketing); with the consent banner on, the others wait for the visitor's
+  consent: never mark a tracking snippet necessary to get round it, and do not switch the banner off unless asked.
   Frameworks put `cms.siteCode(path)` `.bodyStart`/`.bodyEnd` into `<body>`; `headTags` already has the head part.
 - `auth.getUser` must return `null` when unsure; it must read cookies/headers only (it never receives the body).
 - Keep the storage bucket/database private; it holds password hashes. Never print or commit credentials.

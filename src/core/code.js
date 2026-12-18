@@ -22,6 +22,16 @@ const MAX_SNIPPETS = 30;
 const MAX_CODE = 50000;
 const HISTORY = 20;
 export const PLACES = ['head', 'bodyStart', 'bodyEnd'];
+/** What a snippet is for. Necessary ones always run; the others wait for the visitor's consent when the banner is on. */
+export const CATEGORIES = ['necessary', 'analytics', 'marketing'];
+export const DEFAULT_CONSENT = {
+  on: false,
+  text: 'We use cookies for analytics and marketing only if you agree. Necessary cookies keep the site working.',
+  accept: 'Accept all',
+  reject: 'Reject all',
+  choose: 'Choose',
+  policy: '',
+};
 const PAGE = /^\/[\w.~/-]{0,300}\*?$/;
 const NONCE = /^[\w+/=-]{8,200}$/;
 
@@ -60,9 +70,61 @@ export function cleanSnippets(list) {
     const pages = x.pages ?? [];
     if (!Array.isArray(pages) || pages.length > 50 || !pages.every((p) => typeof p === 'string' && PAGE.test(p)))
       throw new HttpError(400, `${name}: pages are addresses like /contact or /blog/* (at most 50); leave empty for every page`);
-    return { id, name, place: x.place, pages: [...new Set(pages)], code: x.code.replace(/\r\n?/g, '\n'), on: x.on !== false };
+    const category = x.category ?? 'necessary';
+    if (!CATEGORIES.includes(category)) throw new HttpError(400, `${name}: the category is necessary, analytics or marketing`);
+    return { id, name, place: x.place, pages: [...new Set(pages)], code: x.code.replace(/\r\n?/g, '\n'), on: x.on !== false, category };
   });
 }
+
+/** The consent banner's settings: whether it is on, its words and the privacy page's address. */
+export function cleanConsent(c) {
+  if (c === undefined || c === null) return { ...DEFAULT_CONSENT };
+  if (typeof c !== 'object') throw new HttpError(400, 'consent must be an object');
+  const words = (k, max) => {
+    const v = c[k] === undefined ? DEFAULT_CONSENT[k] : c[k];
+    if (typeof v !== 'string' || !v.trim() || v.length > max)
+      throw new HttpError(400, `The banner's ${k} must be text of at most ${max} characters`);
+    return v.trim().replace(/\s+/g, ' ');
+  };
+  const policy = typeof c.policy === 'string' && c.policy.trim() ? s.safeUrl(c.policy.trim(), { links: true }) : '';
+  return {
+    on: c.on === true,
+    text: words('text', 600),
+    accept: words('accept', 40),
+    reject: words('reject', 40),
+    choose: words('choose', 40),
+    policy,
+  };
+}
+
+const CATEGORY_NAMES = {
+  analytics: 'Analytics: counting visits and how the site is used',
+  marketing: 'Marketing: adverts and following visits across sites',
+};
+
+/**
+ * The banner and the script that keeps snippets waiting until the visitor agrees. The visitor's choice is a cookie
+ * (cms_consent=analytics,marketing or none) for six months; any element with data-cms-cookie-settings, or a link to
+ * #cookie-settings, opens the banner again. Every word is escaped; the script and style carry the page's nonce.
+ */
+export function consentHtml(consent, categories, nonce) {
+  const n = nonce ? ` nonce="${escapeHtml(nonce)}"` : '';
+  const boxes = categories.map((c) => `<label><input type="checkbox" value="${c}"> ${escapeHtml(CATEGORY_NAMES[c])}</label>`).join('');
+  const policy = consent.policy ? ` <a href="${escapeHtml(consent.policy)}">Privacy and cookies</a>` : '';
+  return `<div id="cms-consent" role="dialog" aria-label="Cookies" aria-live="polite" hidden><p>${escapeHtml(consent.text)}${policy}</p><div class="cms-consent-choose" hidden><label><input type="checkbox" checked disabled> Necessary: keeps the site working</label>${boxes}</div><div class="cms-consent-buttons"><button type="button" data-do="reject">${escapeHtml(consent.reject)}</button><button type="button" data-do="choose">${escapeHtml(consent.choose)}</button><button type="button" data-do="accept">${escapeHtml(consent.accept)}</button></div></div>
+<style${n}>#cms-consent{position:fixed;z-index:2147483000;left:16px;right:16px;bottom:16px;max-width:640px;margin:0 auto;padding:16px 18px;background:#fff;color:#1d232b;border-radius:12px;box-shadow:0 8px 30px rgba(16,24,40,.25);font:15px/1.5 system-ui,sans-serif}#cms-consent[hidden],#cms-consent [hidden]{display:none}#cms-consent p{margin:0 0 12px}#cms-consent a{color:inherit}#cms-consent label{display:block;margin:4px 0}.cms-consent-choose{margin:0 0 12px}.cms-consent-buttons{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}#cms-consent button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid #c5cbd3;background:#fff;color:#1d232b;cursor:pointer}#cms-consent button[data-do=accept]{background:#1d232b;color:#fff;border-color:#1d232b}</style>
+<script${n}>${CONSENT_SCRIPT}</script>`;
+}
+
+const CONSENT_SCRIPT = `(()=>{const box=document.getElementById('cms-consent');if(!box)return;const nonce=document.currentScript&&document.currentScript.nonce;const ran=new Set();
+const read=()=>{const m=document.cookie.match(/(?:^|; )cms_consent=([^;]*)/);return m?decodeURIComponent(m[1]).split(',').filter((c)=>c&&c!=='none'):null};
+const run=(cats)=>{for(const t of [...document.querySelectorAll('template[data-cms-consent]')]){const cat=t.dataset.cmsConsent;if(!cats.includes(cat))continue;ran.add(cat);const frag=t.content.cloneNode(true);for(const old of [...frag.querySelectorAll('script')]){const s=document.createElement('script');for(const a of old.attributes)s.setAttribute(a.name,a.value);if(nonce)s.nonce=nonce;s.text=old.text;old.replaceWith(s)}const place=t.dataset.cmsPlace;if(place==='head')document.head.append(frag);else if(place==='bodyStart')document.body.prepend(frag);else document.body.append(frag);t.remove()}};
+const boxes=()=>[...box.querySelectorAll('.cms-consent-choose input:not([disabled])')];
+const save=(cats)=>{document.cookie='cms_consent='+encodeURIComponent(cats.join(',')||'none')+'; path=/; max-age=15552000; samesite=lax'+(location.protocol==='https:'?'; secure':'');box.hidden=true;if([...ran].some((c)=>!cats.includes(c)))location.reload();else run(cats)};
+const show=()=>{const now=read()||[];for(const b of boxes())b.checked=now.includes(b.value);box.hidden=false;box.querySelector('button').focus()};
+box.addEventListener('click',(e)=>{const d=e.target.closest('button')?.dataset.do;if(d==='accept')save(boxes().map((b)=>b.value));else if(d==='reject')save([]);else if(d==='choose'){const panel=box.querySelector('.cms-consent-choose');if(panel.hidden){panel.hidden=false;e.target.textContent='Save choices'}else save(boxes().filter((b)=>b.checked).map((b)=>b.value))}});
+document.addEventListener('click',(e)=>{const a=e.target.closest('[data-cms-cookie-settings],a[href="#cookie-settings"]');if(a){e.preventDefault();show()}});
+const now=read();if(now)run(now);else box.hidden=false})();`;
 
 /** Whether a snippet's page list covers a path. Empty: every page. "/blog/*" covers /blog and everything under it. */
 export function coversPath(pages, path) {
@@ -116,8 +178,24 @@ export function setupCode(ctx) {
     if (!customCode) return out;
     const code = await stored();
     if (code.off) return out;
-    for (const snip of code.snippets)
-      if (snip.on && coversPath(snip.pages, path)) out[snip.place] += `${out[snip.place] ? '\n' : ''}${withNonce(snip.code, nonce)}`;
+    const consent = code.consent?.on ? code.consent : null;
+    const held = new Set();
+    for (const snip of code.snippets) {
+      if (!snip.on || !coversPath(snip.pages, path)) continue;
+      const category = snip.category ?? 'necessary';
+      if (consent && category !== 'necessary') {
+        // Inert until the visitor agrees: a template's content is never run or loaded.
+        held.add(category);
+        out.bodyEnd += `${out.bodyEnd ? '\n' : ''}<template data-cms-consent="${category}" data-cms-place="${snip.place}">${withNonce(snip.code, nonce)}</template>`;
+      } else out[snip.place] += `${out[snip.place] ? '\n' : ''}${withNonce(snip.code, nonce)}`;
+    }
+    // The banner only appears on pages with something to ask about.
+    if (held.size)
+      out.bodyEnd += `\n${consentHtml(
+        consent,
+        CATEGORIES.filter((c) => held.has(c)),
+        nonce,
+      )}`;
     return out;
   }
 
@@ -149,9 +227,13 @@ export function setupCode(ctx) {
       ).catch((e) => console.error('[contentment] could not send mail:', e.message));
   }
 
-  const summary = (list) => (list.length ? list.map((x) => `- ${x.name} (${x.on ? x.place : 'switched off'})`).join('\n') : '(none)');
+  const summary = (list) =>
+    list.length
+      ? list.map((x) => `- ${x.name} (${x.on ? `${x.place}, ${x.category ?? 'necessary'}` : 'switched off'})`).join('\n')
+      : '(none)';
   const view = (c) => ({
-    snippets: c.snippets,
+    snippets: c.snippets.map((x) => ({ ...x, category: x.category ?? 'necessary' })),
+    consent: cleanConsent(c.consent),
     rev: c.rev,
     off: !!c.off,
     offBy: c.offBy ?? null,
@@ -167,20 +249,22 @@ export function setupCode(ctx) {
 
   route('PUT', '/code', 'admin', async ({ req, user }) => {
     needOn();
-    const { snippets, rev, password } = await readJson(req);
+    const { snippets, rev, password, consent: wanted } = await readJson(req);
     await needFresh(user, password);
     const list = cleanSnippets(snippets);
+    const consent = wanted === undefined ? undefined : cleanConsent(wanted);
     const approval = customCode.approval;
     const saved = await records.update(KEY, (old) => {
       const c = old ?? { snippets: [], rev: 0 };
       if (rev !== c.rev) throw new HttpError(409, 'Someone else changed the snippets meanwhile. Reload to see them.');
-      if (approval) return { ...c, pending: { snippets: list, by: user.email, at: Date.now(), rev: c.rev } };
-      return live(c, list, user.email);
+      if (approval) return { ...c, pending: { snippets: list, consent, by: user.email, at: Date.now(), rev: c.rev } };
+      return live(c, list, user.email, consent);
     });
     forgetCode();
     await tellAdmins(user, approval ? 'Code snippets wait for approval' : 'Code snippets changed', [
       `${user.email} ${approval ? 'asked to change' : 'changed'} the code that runs on every page of the site. Snippets now:`,
       summary(list),
+      ...(consent ? [`Cookie consent banner: ${consent.on ? 'on' : 'off'}`] : []),
     ]);
     return json(view(saved));
   });
@@ -194,7 +278,7 @@ export function setupCode(ctx) {
       if (!p) throw new HttpError(404, 'Nothing waits for approval');
       if (p.by === user.email) throw new HttpError(403, 'Another admin has to approve your change');
       if (rev !== old.rev || p.rev !== old.rev) throw new HttpError(409, 'The snippets changed meanwhile. Reload to see them.');
-      const { pending: _, ...rest } = live(old, p.snippets, p.by);
+      const { pending: _, ...rest } = live(old, p.snippets, p.by, p.consent);
       return { ...rest, approvedBy: user.email };
     });
     forgetCode();
@@ -231,11 +315,19 @@ export function setupCode(ctx) {
     return json(view(saved));
   });
 
-  function live(c, list, by) {
+  function live(c, list, by, consent) {
     const history = [{ snippets: c.snippets, by: c.by ?? null, at: c.updatedAt ?? 0 }, ...(c.history ?? [])].filter(
       (h) => h.snippets.length || h.at,
     );
-    return { ...c, snippets: list, rev: c.rev + 1, updatedAt: Date.now(), by, history: history.slice(0, HISTORY) };
+    return {
+      ...c,
+      snippets: list,
+      ...(consent && { consent }),
+      rev: c.rev + 1,
+      updatedAt: Date.now(),
+      by,
+      history: history.slice(0, HISTORY),
+    };
   }
 
   /** Switches every snippet off (the command line's `contentment disable-code`). */
@@ -248,6 +340,7 @@ export function setupCode(ctx) {
   function cleanCodeRecord(row) {
     return {
       snippets: cleanSnippets(row?.snippets ?? []),
+      ...(row?.consent && { consent: cleanConsent(row.consent) }),
       rev: Number.isInteger(row?.rev) ? row.rev : 0,
       off: true,
       offBy: 'restored from a backup',

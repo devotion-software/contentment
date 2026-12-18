@@ -154,3 +154,47 @@ test('helpers: pages, insertion and checks', () => {
     'a{color:red !important;margin:0 !important} @media (x){.b{display:none !important}} @keyframes k{from{opacity:0}} @font-face{font-family:x} .x{&:hover{color:blue !important}}',
   );
 });
+
+test('cookie consent: analytics and marketing snippets wait for the visitor, necessary ones run', async (t) => {
+  const { cms, api } = await setup(t, {}, 'admin');
+  const snippets = [
+    snippet({ id: 'a', name: 'Stats', category: 'analytics' }),
+    snippet({ id: 'b', name: 'Fonts', place: 'head', code: '<link rel="preconnect" href="https://fonts.test">' }),
+    snippet({ id: 'c', name: 'Ads', category: 'marketing', place: 'head', code: '<script>ads()</script>' }),
+  ];
+  assert.equal((await api('PUT', '/code', { snippets: [snippet({ category: 'spying' })], rev: 0 })).status, 400);
+  assert.equal((await api('PUT', '/code', { snippets, rev: 0, consent: { on: true, accept: '' } })).status, 400);
+  // Without the banner, every snippet runs as before.
+  let saved = await api('PUT', '/code', { snippets, rev: 0 });
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  assert.equal(saved.data.consent.on, false);
+  assert.match((await cms.renderPage(PAGE, { url: '/' })).html, /<script>ads\(\)<\/script>\n<\/head>/);
+
+  saved = await api('PUT', '/code', {
+    snippets,
+    rev: 1,
+    consent: { on: true, text: 'Cookies <b>please</b>', policy: '/privacy', accept: 'Yes', reject: 'No', choose: 'Pick' },
+  });
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  const html = (await cms.renderPage(PAGE, { url: '/', nonce: 'n0nce-value' })).html;
+  // Necessary code runs; the rest is held in inert templates until the visitor agrees.
+  assert.match(html, /<link rel="preconnect" href="https:\/\/fonts.test">\n<\/head>/);
+  assert.doesNotMatch(html, /<script nonce="n0nce-value">ads\(\)<\/script>\n<\/head>/);
+  assert.match(
+    html,
+    /<template data-cms-consent="analytics" data-cms-place="bodyEnd"><script nonce="n0nce-value" src="https:\/\/stats.test/,
+  );
+  assert.match(
+    html,
+    /<template data-cms-consent="marketing" data-cms-place="head"><script nonce="n0nce-value">ads\(\)<\/script><\/template>/,
+  );
+  // The banner: escaped words, the privacy link, one box per category in use, and a script with the page's nonce.
+  assert.match(html, /Cookies &#60;b&#62;please&#60;\/b&#62; <a href="\/privacy">/);
+  assert.match(html, /value="analytics"[\s\S]*value="marketing"/);
+  assert.match(html, /<script nonce="n0nce-value">\(\(\)=>\{const box=document.getElementById\('cms-consent'\)/);
+
+  // A page whose snippets are all necessary gets no banner.
+  await api('PUT', '/code', { snippets: [snippets[1]], rev: 2 });
+  assert.doesNotMatch((await cms.renderPage(PAGE, { url: '/' })).html, /cms-consent/);
+  assert.equal((await api('GET', '/code')).data.consent.on, true);
+});

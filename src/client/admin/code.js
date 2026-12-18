@@ -74,6 +74,8 @@ export async function codeView() {
 
   // Snippets.
   let list = structuredClone(code.snippets);
+  const consent = structuredClone(code.consent);
+  const CATEGORY_NAMES = { necessary: 'Necessary (always runs)', analytics: 'Analytics', marketing: 'Marketing' };
   const snipBox = el('div', { className: 'snippets' });
   const drawSnippets = () => {
     snipBox.replaceChildren(
@@ -83,6 +85,13 @@ export async function codeView() {
         const place = el('select', { ariaLabel: 'Where it goes' });
         place.append(...Object.entries(PLACE_NAMES).map(([v, t]) => el('option', { value: v, textContent: t, selected: x.place === v })));
         place.onchange = () => (x.place = place.value);
+        const category = el('select', { ariaLabel: 'Kind of code' });
+        category.append(
+          ...Object.entries(CATEGORY_NAMES).map(([v, t]) =>
+            el('option', { value: v, textContent: t, selected: (x.category ?? 'necessary') === v }),
+          ),
+        );
+        category.onchange = () => (x.category = category.value);
         const pages = input({ value: x.pages.join(', '), placeholder: 'Every page', ariaLabel: 'Pages' });
         pages.oninput = () => (x.pages = pages.value.split(/[\s,]+/).filter(Boolean));
         const body = el('textarea', {
@@ -104,6 +113,7 @@ export async function codeView() {
             { className: 'snippet-head' },
             name,
             place,
+            category,
             el('label', { className: 'check' }, on, ' On'),
             button('Remove', () => {
               list.splice(i, 1);
@@ -123,8 +133,39 @@ export async function codeView() {
     if (!list.length) snipBox.append(el('p', { className: 'muted', textContent: 'No snippets yet.' }));
   };
   drawSnippets();
-  const first = JSON.stringify(list);
-  setUnsavedChanges(() => JSON.stringify(list) !== first || css.value !== cssFirst);
+  const first = JSON.stringify([list, consent]);
+  setUnsavedChanges(() => JSON.stringify([list, consent]) !== first || css.value !== cssFirst);
+
+  // The cookie banner: analytics and marketing snippets wait until each visitor agrees.
+  const consentOn = input({ type: 'checkbox', checked: consent.on });
+  consentOn.onchange = () => (consent.on = consentOn.checked);
+  const words = (k, label, max, area = false) => {
+    const box = area ? el('textarea', { value: consent[k], rows: 2, maxLength: max }) : input({ value: consent[k], maxLength: max });
+    box.oninput = () => (consent[k] = box.value);
+    return field(label, box);
+  };
+  const policy = input({ value: consent.policy, placeholder: '/privacy', ariaLabel: 'Privacy page' });
+  policy.oninput = () => (consent.policy = policy.value.trim());
+  const consentBox = el(
+    'details',
+    { className: 'consent-settings', open: consent.on },
+    el('summary', { textContent: `Cookie consent banner: ${consent.on ? 'on' : 'off'}` }),
+    el('label', { className: 'check' }, consentOn, ' Ask visitors before running analytics and marketing snippets'),
+    el('p', {
+      className: 'hint',
+      textContent:
+        'Nothing marked Analytics or Marketing runs until the visitor accepts it, and their choice is kept for six months. Pages without such snippets show no banner. Put a link to #cookie-settings (or any element with data-cms-cookie-settings) in your footer so visitors can change their mind.',
+    }),
+    words('text', 'Banner text', 600, true),
+    el(
+      'div',
+      { className: 'row start' },
+      words('accept', 'Accept button', 40),
+      words('reject', 'Reject button', 40),
+      words('choose', 'Choose button', 40),
+    ),
+    field('Privacy page address (optional)', policy),
+  );
 
   const redraw = async (msg) => {
     setUnsavedChanges(() => false);
@@ -134,7 +175,7 @@ export async function codeView() {
   const saveSnippets = guard(async () => {
     const sent = list.map((x) => ({ ...x, name: x.name.trim() }));
     const r = await withFreshSignIn((extra) =>
-      api('/code', { method: 'PUT', body: { snippets: sent, rev: code.rev, ...extra }, busy: true }),
+      api('/code', { method: 'PUT', body: { snippets: sent, consent, rev: code.rev, ...extra }, busy: true }),
     );
     if (r)
       await redraw(code.approval ? 'Saved. It goes live when another admin approves it.' : 'Snippets saved. They are on the site now.');
@@ -228,12 +269,21 @@ export async function codeView() {
             (code.approval ? ' A change goes live only when another admin approves it.' : ''),
         }),
         status,
+        consentBox,
         snipBox,
         el(
           'div',
           { className: 'row' },
           button('Add a snippet', () => {
-            list.push({ id: Math.random().toString(36).slice(2, 12), name: '', place: 'bodyEnd', pages: [], code: '', on: true });
+            list.push({
+              id: Math.random().toString(36).slice(2, 12),
+              name: '',
+              place: 'bodyEnd',
+              pages: [],
+              code: '',
+              on: true,
+              category: 'necessary',
+            });
             drawSnippets();
           }),
           button(code.approval ? 'Ask for approval' : 'Save snippets', saveSnippets, 'primary'),
