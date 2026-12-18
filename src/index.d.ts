@@ -423,6 +423,8 @@ export interface CMSOptions {
   secureCookies?: boolean;
   /** Default 10 MB. */
   maxUploadBytes?: number;
+  /** Visitor comments (default off): true for every collection with seo.url. moderation (default true): publishers approve each one. */
+  comments?: boolean | { collections?: string[]; moderation?: boolean; notify?: boolean; maxLength?: number };
   /**
    * A search page for visitors (default off). true: /search over the Pages screen's pages and every collection with
    * seo.url. collections must have seo.url; perPage 1 to 50 (default 10); template has a data-cms-search element.
@@ -612,6 +614,8 @@ export interface CMS {
     prev: string | null;
     next: string | null;
   } | null>;
+  /** Visitor comments: an item's approved comments and the comment form, as HTML (every value escaped). '' when there is no such published item. */
+  commentsHtml(collection: string, slug: string, options?: { back?: string }): Promise<string>;
   /** The published synced blocks (page keys block:<name>) by name, for sectionsHtml(value, { synced }). */
   syncedBlocks(options?: { lang?: string }): Promise<Record<string, Section[]>>;
   /** Visitor search: published pages and items matching every word of q, best first. Show title and snippet as text. */

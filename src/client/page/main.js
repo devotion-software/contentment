@@ -5,6 +5,7 @@ import { renderCollections } from './collections.js';
 import { fillSynced, load, paintAll, putContent, watch } from './content.js';
 import { showForms } from './forms.js';
 import { showSearch } from './search.js';
+import { showComments } from './comments.js';
 import { api, setCsrf } from '../shared/api.js';
 
 export async function init() {
@@ -21,8 +22,13 @@ export async function init() {
   search();
   const synced = () => fillSynced().catch((e) => console.warn('[contentment]', e.message));
   synced();
+  const comments = () => showComments().catch((e) => console.warn('[contentment]', e.message));
+  comments();
   // Lists, and forms in sections, that are drawn after load.
-  new MutationObserver(() => (showCollections(), forms(), search(), synced())).observe(document.body, { childList: true, subtree: true });
+  new MutationObserver(() => (showCollections(), forms(), search(), synced(), comments())).observe(document.body, {
+    childList: true,
+    subtree: true,
+  });
   if (me.user) return (await import('./editor.js')).startEditor(me);
   const visit = async () => {
     await load('/content', (found) => {

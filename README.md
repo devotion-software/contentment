@@ -358,6 +358,31 @@ With a **database**, these run as SQL against two indexed tables (`contentment_i
 they run in memory, which suits smaller collections. The index rebuilds itself when fields change;
 `cms.reindex()` forces it.
 
+### Comments from visitors
+
+```js
+createCMS({ comments: { collections: ['posts'] } }); // or comments: true for every collection with seo.url
+```
+
+```html
+<section data-cms-comments="posts"></section>   <!-- on the post's page: its approved comments and a form -->
+```
+
+Visitors give a name, an email address (never shown) and their comment. The same spam checks as forms stop bots: a
+hidden box, a signed start time (a person takes a few seconds) and attempt limits shared through storage (5 comments an
+hour from one address, 60 an hour on one item). Each comment waits on the dashboard's **Comments** screen until a
+publisher approves it (`moderation: false` shows them at once); publishers can also mark one as spam, hide it again or
+delete it. `notify: true` emails publishers when one arrives (never what it says or who wrote it); `maxLength` (default
+3000) limits its length.
+
+The element finds its item like `data-cms-item`: `data-cms-slug`, the page's address (`seo.url`), or `?slug=`.
+`renderPage` fills it (every value escaped, line breaks kept) and the page script sends the form without leaving the
+page; without the page script the form still works and the visitor gets a short page back. Frameworks put
+`await cms.commentsHtml('posts', slug)` in their own page. Style `.cms-comments`, `.cms-comment`, `.cms-comment-form`.
+
+Comments hold personal details: they are read and moderated in the dashboard by publishers and admins only, never with
+API tokens or over MCP, and they go into exports (keep exports private).
+
 ### Synced blocks: the same sections on many pages
 
 A **synced block** is a group of sections saved once and placed on many pages: opening hours, a call to action, a

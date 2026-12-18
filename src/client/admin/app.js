@@ -234,10 +234,11 @@ for (const c of collections) {
 
 export const allowed = (t) =>
   me.external
-    ? !['Users', 'Account'].includes(t) && (t !== 'Code' || role === 'admin')
+    ? !['Users', 'Account'].includes(t) && (t !== 'Code' || role === 'admin') && (t !== 'Comments' || (canPublish && !!me.comments))
     : (!['Users', 'Activity', 'Backup', 'Settings', 'Code'].includes(t) || role === 'admin') &&
       (t !== 'Redirects' || canPublish) &&
       (t !== 'Review' || canPublish) &&
+      (t !== 'Comments' || (canPublish && !!me.comments)) &&
       (t !== 'Bin' || !!me.bin);
 export const GROUPS = [
   ['', ['Home']],
@@ -246,7 +247,7 @@ export const GROUPS = [
     'Content',
     ['Pages', 'Content', 'Blocks', ...collections.filter((c) => !c.served).map((c) => `collection:${c.name}`), 'Forms', 'Media', 'SEO'],
   ],
-  ['Publishing', ['Review', 'Redirects', 'Bin']],
+  ['Publishing', ['Review', 'Comments', 'Redirects', 'Bin']],
   ['Site', ['Users', 'Activity', 'Backup', 'Settings', 'Code']],
 ];
 export const ICON_OF = {
@@ -254,6 +255,7 @@ export const ICON_OF = {
   Pages: 'pages',
   Content: 'text',
   Blocks: 'box',
+  Comments: 'review',
   Media: 'media',
   SEO: 'seo',
   Review: 'review',
@@ -343,6 +345,7 @@ export const SLUGS = {
   Pages: 'pages',
   Content: 'text',
   Blocks: 'blocks',
+  Comments: 'comments',
   SEO: 'seo',
   Media: 'media',
   Review: 'review',

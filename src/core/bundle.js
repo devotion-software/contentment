@@ -6,6 +6,7 @@ import { exportLines, checkLine } from '../backup.js';
 import { VERSION } from '../version.js';
 import { cleanItem, cleanTranslation } from '../collections.js';
 import { RANK, BASE_HEADERS, entryPath } from './shared.js';
+import { cleanCommentRecord } from './comments.js';
 
 export function setupBundle(ctx) {
   const { route, storage, collections, richOpts, languages } = ctx;
@@ -33,6 +34,7 @@ export function setupBundle(ctx) {
     cleanCodeRecord: (row) => ctx.cleanCodeRecord(row),
     cleanForm: (row) => ctx.cleanFormRecord(row),
     cleanResponse: (formId, row) => ctx.cleanResponseRecord(formId, row),
+    cleanComment: (row, name) => cleanCommentRecord(row, name),
   });
   const cleanVersions = (row, clean) => ({
     ...row,

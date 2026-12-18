@@ -11,6 +11,7 @@ const cms = createCMS({
   ...(process.env.CONTENTMENT_MCP && { mcp: true, origin: `http://localhost:${port}` }),
   seo: { siteUrl: `http://localhost:${port}`, siteName: 'Example bakery', pages: ['/'], organization: { name: 'Example bakery' } },
   search: true, // a search page for visitors at /search
+  comments: { collections: ['posts'] }, // visitors comment on blog posts; publishers approve them (Comments screen)
   languages: ['en', 'fr'], // pages also work under /fr/ ; editors translate by editing the French page
   richText: { embeds: true }, // lets editors add YouTube and Vimeo videos
   // Pages editors create in the dashboard (Pages, then New page) are built in. Contentment answers at each page's own

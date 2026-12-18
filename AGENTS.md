@@ -148,6 +148,14 @@ responses unless asked, and never weaken the spam checks (`cms_hp`, `cms_t`) or 
 `formfiles/` and are checked like media uploads: never serve them publicly, copy them into the media library, or widen
 the kinds or sizes they may be.
 
+## Comments
+
+`comments: { collections: ['posts'] }` lets visitors comment; `<section data-cms-comments="posts">` shows approved ones
+and the form (frameworks: `await cms.commentsHtml('posts', slug)`). Comments hold names and email addresses: they are
+moderated on the dashboard's Comments screen by publishers only, never through tokens, the MCP server or scripts. Do not
+approve, delete or export comments unless asked, never show the email address, and never weaken the spam checks
+(`cms_hp`, `cms_t`) or the limits.
+
 ## Known gaps (do not promise these to users)
 
 collection items are click-to-edit through their own `data-field` elements (as drafts of the item), but related

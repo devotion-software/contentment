@@ -33,6 +33,7 @@ import { setupArchives } from './core/archives.js';
 import { setupWordPress } from './core/wordpress.js';
 import { setupSiteSearch, defineSearch } from './core/sitesearch.js';
 import { setupSynced } from './core/synced.js';
+import { setupComments, defineComments } from './core/comments.js';
 import { defineBreakpoints } from './sizes.js';
 import { defineMail } from './mail.js';
 
@@ -75,6 +76,7 @@ const SCREENS = new Set([
   'pages',
   'text',
   'blocks',
+  'comments',
   'seo',
   'media',
   'review',
@@ -101,6 +103,7 @@ const STATIC = {
   '/client/admin/app.js': [join(HERE, 'client/admin/app.js'), 'text/javascript'],
   '/client/admin/bin.js': [join(HERE, 'client/admin/bin.js'), 'text/javascript'],
   '/client/admin/blocks.js': [join(HERE, 'client/admin/blocks.js'), 'text/javascript'],
+  '/client/admin/comments.js': [join(HERE, 'client/admin/comments.js'), 'text/javascript'],
   '/client/admin/base.js': [join(HERE, 'client/admin/base.js'), 'text/javascript'],
   '/client/admin/code.js': [join(HERE, 'client/admin/code.js'), 'text/javascript'],
   '/client/admin/content-views.js': [join(HERE, 'client/admin/content-views.js'), 'text/javascript'],
@@ -128,6 +131,7 @@ const STATIC = {
   '/client/admin/views.js': [join(HERE, 'client/admin/views.js'), 'text/javascript'],
   '/client/page/collections.js': [join(HERE, 'client/page/collections.js'), 'text/javascript'],
   '/client/page/search.js': [join(HERE, 'client/page/search.js'), 'text/javascript'],
+  '/client/page/comments.js': [join(HERE, 'client/page/comments.js'), 'text/javascript'],
   '/client/shared/seocheck.js': [join(HERE, 'client/shared/seocheck.js'), 'text/javascript'],
   '/client/page/content.js': [join(HERE, 'client/page/content.js'), 'text/javascript'],
   '/client/page/editor.js': [join(HERE, 'client/page/editor.js'), 'text/javascript'],
@@ -168,6 +172,7 @@ export function createCMS({
   uploadTypes = s.UPLOAD_GROUPS,
   bin: binOption = { days: 30 },
   search: searchOption = false,
+  comments: commentsOption = false,
   passwords,
   updateCheck = false,
   customCode: customCodeOption,
@@ -267,6 +272,7 @@ export function createCMS({
     maxUploadBytes,
     binDays: defineBin(binOption),
     searchOption: defineSearch(searchOption, collections),
+    commentsOption: defineComments(commentsOption, collections),
     uploadTypes: checkUploadTypes(uploadTypes),
     passwordRules: s.passwordRules(passwords),
     updateCheck: !!updateCheck,
@@ -334,6 +340,7 @@ export function createCMS({
     setupWordPress,
     setupSiteSearch,
     setupSynced,
+    setupComments,
   ])
     Object.assign(ctx, setup(ctx));
   ctx.handle = handle;
@@ -542,6 +549,8 @@ export function createCMS({
     searchSite: (q, options) => ctx.searchSite(q, options),
     /** The published synced blocks by name, for sectionsHtml(value, { synced }). */
     syncedBlocks: (options) => ctx.syncedBlocks(options),
+    /** Visitor comments: the approved comments and the comment form for an item, as HTML (every value escaped). */
+    commentsHtml: (collection, slug, options) => ctx.commentsHtml(collection, slug, options),
     createUser: ctx.createUser,
     checkStorage,
     exportBundle: ctx.exportBundle,

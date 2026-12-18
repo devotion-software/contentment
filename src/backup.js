@@ -78,6 +78,8 @@ export async function* exportLines({ storage, collections, languages = [], users
       }
     }
   }
+  // Visitors' comments (names and email addresses: personal details too).
+  for (const name of collections) yield* dump(await keysOf(`comments/${name}/`));
   yield* dump(await keysOf('entries/'));
   for (const [, row] of seen.slice()) if (row.key) yield* historyOf(row.key)();
   for (const name of collections) {
@@ -275,6 +277,12 @@ export function checkLine(o, deps, state) {
       need(FORM_ID.test(second ?? '') && FORM_ID.test(row.id ?? '') && `${row.id}.json` === third, 'bad form response');
       out = cleaned(() => deps.cleanResponse(second, row));
       break;
+    case 'comments': {
+      need(deps.collections.has(second), `unknown collection "${second}" (add it to your configuration first)`);
+      need(`${row.id}.json` === third, 'bad comment');
+      out = cleaned(() => deps.cleanComment(row, second));
+      break;
+    }
     case 'meta':
       need(
         ID.test(row.id ?? '') && `${row.id}.json` === second && typeof row.file === 'string' && row.file.startsWith(`${row.id}.`),
