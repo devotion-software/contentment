@@ -297,3 +297,19 @@ test('uploadTypes limits what can be uploaded', async (t) => {
 async function cmsGet(call, path, range) {
   return call(path, { range });
 }
+
+test('folders group files without changing their addresses', async (t) => {
+  const { call, login, done } = await setup();
+  t.after(done);
+  const ed = await login('editor');
+  const up = await call('/api/media?name=dog.png', { method: 'POST', raw: PNG, as: ed, type: 'image/png' });
+  const { id, url } = up.data;
+  assert.equal(up.data.folder, null);
+  const moved = await call(`/api/media/${id}`, { method: 'PATCH', as: ed, body: { folder: '  Dogs   and  cats ' } });
+  assert.deepEqual([moved.data.folder, moved.data.url], ['Dogs and cats', url]);
+  assert.equal((await call('/api/media', { as: ed })).data[0].folder, 'Dogs and cats');
+  assert.equal((await call(new URL(url, ORIGIN).pathname.replace(/^\/cms/, ''))).status, 200);
+  assert.equal((await call(`/api/media/${id}`, { method: 'PATCH', as: ed, body: { folder: 'x'.repeat(61) } })).status, 400);
+  assert.equal((await call(`/api/media/${id}`, { method: 'PATCH', as: ed, body: { name: 'Dog' } })).data.folder, 'Dogs and cats');
+  assert.equal((await call(`/api/media/${id}`, { method: 'PATCH', as: ed, body: { folder: null } })).data.folder, null);
+});

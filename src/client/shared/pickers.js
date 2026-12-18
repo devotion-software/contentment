@@ -52,8 +52,25 @@ export function pickImage(current, { focus: withFocus = false } = {}) {
     const alt = el('input', { value: current.alt || '', placeholder: 'Describe the image' });
     const grid = el('div', { className: 'grid' });
     const msg = el('div', { className: 'msg error' });
+    // Pictures can be narrowed to one folder of the media library.
+    const folderPick = el('select', { ariaLabel: 'Folder', hidden: true });
+    let wanted = 'all';
+    folderPick.onchange = () => {
+      wanted = folderPick.value;
+      show().catch((e) => (msg.textContent = e.message));
+    };
     const show = async () => {
-      const items = (await api('/media')).filter((m) => m.mime.startsWith('image/'));
+      const all = (await api('/media')).filter((m) => m.mime.startsWith('image/'));
+      const folders = [...new Set(all.map((m) => m.folder).filter(Boolean))].sort();
+      folderPick.hidden = !folders.length;
+      folderPick.replaceChildren(
+        el('option', { value: 'all', textContent: 'All folders' }),
+        el('option', { value: '', textContent: 'Not in a folder' }),
+        ...folders.map((f) => el('option', { value: f, textContent: f })),
+      );
+      if (wanted !== 'all' && wanted !== '' && !folders.includes(wanted)) wanted = 'all';
+      folderPick.value = wanted;
+      const items = all.filter((m) => wanted === 'all' || (m.folder ?? '') === wanted);
       grid.replaceChildren(
         ...items.map((m) => {
           const b = button('', () => {
@@ -86,6 +103,7 @@ export function pickImage(current, { focus: withFocus = false } = {}) {
     return [
       field('Upload new', file),
       msg,
+      folderPick,
       grid,
       field('Image address', src),
       field('Alt text', alt),

@@ -18,6 +18,46 @@ export const mediaViews = {
     for (const id of [...ui.selected]) if (!items.some((m) => m.id === id)) ui.selected.delete(id);
     if (ui.open && !items.some((m) => m.id === ui.open)) ui.open = null;
     const redraw = () => open('Media', { push: false });
+    // Folders only group files here: a file keeps its address wherever it is filed.
+    const folders = [...new Set(items.map((m) => m.folder).filter(Boolean))].sort((a, b) =>
+      a.localeCompare(b, undefined, { numeric: true }),
+    );
+    if (ui.folder !== 'all' && ui.folder !== '' && !folders.includes(ui.folder)) ui.folder = 'all';
+    // New uploads go into the folder being looked at.
+    const fileHere = async (m) =>
+      ui.folder && ui.folder !== 'all' && m?.id ? api(`/media/${m.id}`, { method: 'PATCH', body: { folder: ui.folder } }) : m;
+    /** Asks which folder: resolves to a name, null (no folder), or undefined when cancelled. */
+    const askFolder = (title, now) =>
+      modal(title, (done) => {
+        const fresh = el('option', { value: '', textContent: 'New folder…' });
+        fresh.dataset.fresh = '';
+        const pick = el(
+          'select',
+          {},
+          el('option', { value: '', textContent: 'No folder' }),
+          ...folders.map((f) => el('option', { value: f, textContent: f })),
+          fresh,
+        );
+        pick.value = now ?? '';
+        const isNew = () => pick.selectedOptions[0] === fresh;
+        const name = input({ maxLength: 60, placeholder: 'Folder name' });
+        const named = field('New folder', name);
+        named.style.display = 'none';
+        pick.onchange = () => {
+          named.style.display = isNew() ? '' : 'none';
+          if (isNew()) name.focus();
+        };
+        return [
+          field('Folder', pick),
+          named,
+          el(
+            'div',
+            { className: 'row' },
+            button('Cancel', () => done(undefined)),
+            button('Move', () => done(isNew() ? name.value.trim() || null : pick.value || null), 'primary'),
+          ),
+        ];
+      });
 
     const file = input({
       type: 'file',
@@ -28,7 +68,7 @@ export const mediaViews = {
     file.onchange = guard(async () => {
       const n = file.files.length;
       let last;
-      for (const f of file.files) last = await upload(f);
+      for (const f of file.files) last = await fileHere(await upload(f));
       if (n === 1 && last?.id) ui.open = last.id;
       await redraw();
       toast(n === 1 ? 'Uploaded.' : `Uploaded ${n} files.`);
@@ -53,7 +93,7 @@ export const mediaViews = {
           ];
         });
         if (!got?.url) return;
-        const m = await api('/media/from-url', { method: 'POST', body: got });
+        const m = await fileHere(await api('/media/from-url', { method: 'POST', body: got }));
         ui.open = m.id;
         await redraw();
         toast('Uploaded.');
@@ -87,6 +127,15 @@ export const mediaViews = {
       ].map(([v, t]) => el('option', { value: v, textContent: t })),
     );
     kinds.value = ui.kind;
+    const inFolder = (f) => items.filter((m) => (m.folder ?? '') === f).length;
+    const folderPick = el(
+      'select',
+      { ariaLabel: 'Folder' },
+      el('option', { value: 'all', textContent: 'All folders' }),
+      el('option', { value: '', textContent: `Not in a folder (${inFolder('')})` }),
+      ...folders.map((f) => el('option', { value: f, textContent: `${f} (${inFolder(f)})` })),
+    );
+    folderPick.value = ui.folder;
     const grid = el('div', { className: 'tiles media-grid' });
     const count = el('span', { className: 'muted' });
     const selBar = el('div', { className: 'sel-bar', role: 'region', ariaLabel: 'Selected files' });
@@ -108,6 +157,7 @@ export const mediaViews = {
       const q = ui.search.trim().toLowerCase();
       return items
         .filter((m) => ui.kind === 'all' || kindOf(m) === ui.kind)
+        .filter((m) => ui.folder === 'all' || (m.folder ?? '') === ui.folder)
         .filter((m) => !q || `${m.name} ${m.alt} ${m.path ?? ''}`.toLowerCase().includes(q))
         .sort(SORTS[ui.sort][1]);
     };
@@ -143,7 +193,10 @@ export const mediaViews = {
               'div',
               { className: 'body' },
               open,
-              el('div', { className: 'hint', textContent: [dims(m), size(m)].filter(Boolean).join(' · ') }),
+              el('div', {
+                className: 'hint',
+                textContent: [ui.folder === 'all' && m.folder ? `📁 ${m.folder}` : null, dims(m), size(m)].filter(Boolean).join(' · '),
+              }),
               el('div', {
                 className: 'hint',
                 textContent: m.updatedAt > m.createdAt + 1000 ? `Edited ${ago(m.updatedAt)}` : `Uploaded ${ago(m.createdAt)}`,
@@ -175,6 +228,11 @@ export const mediaViews = {
       ui.kind = kinds.value;
       drawGrid();
     };
+    folderPick.onchange = () => {
+      ui.folder = folderPick.value;
+      drawGrid();
+      drawSel();
+    };
 
     // Several files at once.
     const drawSel = () => {
@@ -195,6 +253,17 @@ export const mediaViews = {
           guard(async () => {
             await navigator.clipboard.writeText(picked.map((m) => location.origin + m.url).join('\n'));
             toast(`Copied ${picked.length} addresses.`);
+          }),
+        ),
+        button(
+          'Move to folder…',
+          guard(async () => {
+            const to = await askFolder(`Move ${picked.length === 1 ? picked[0].name : `${picked.length} files`}`, picked[0].folder);
+            if (to === undefined) return;
+            for (const m of picked) await api(`/media/${m.id}`, { method: 'PATCH', body: { folder: to } });
+            ui.selected.clear();
+            await redraw();
+            toast(`Moved ${picked.length === 1 ? '1 file' : `${picked.length} files`} ${to ? `to ${to}` : 'out of its folder'}.`);
           }),
         ),
         button(
@@ -247,6 +316,9 @@ export const mediaViews = {
       const alt = el('textarea', { value: m.alt ?? '', rows: 2, maxLength: 500 });
       const ext = m.url.split('?')[0].split('.').pop();
       const path = input({ value: m.path ?? '', placeholder: `e.g. animals/biscuit.${ext}`, spellcheck: false });
+      const folderList = el('datalist', { id: 'cms-folders' }, ...folders.map((f) => el('option', { value: f })));
+      const folder = input({ value: m.folder ?? '', maxLength: 60, placeholder: 'No folder' });
+      folder.setAttribute('list', 'cms-folders');
       const facts = el('dl', { className: 'facts' });
       const fact = (k, v) => v && facts.append(el('dt', { textContent: k }), el('dd', { textContent: v, title: v }));
       fact('Type', m.mime.split('/')[1].toUpperCase());
@@ -259,7 +331,7 @@ export const mediaViews = {
         guard(async () => {
           const row = await api(`/media/${m.id}`, {
             method: 'PATCH',
-            body: { name: name.value, alt: alt.value, path: path.value.trim() || null },
+            body: { name: name.value, alt: alt.value, path: path.value.trim() || null, folder: folder.value.trim() || null },
           });
           replaceIn(m, row);
           drawGrid();
@@ -579,6 +651,8 @@ export const mediaViews = {
         facts,
         field('Name', name),
         isPic(m) ? field('Description for people who cannot see it (alt text)', alt) : null,
+        field('Folder', folder),
+        folderList,
         el(
           'label',
           {},
@@ -646,7 +720,7 @@ export const mediaViews = {
         uploadButton,
         fromUrl,
       ),
-      el('div', { className: 'media-bar' }, search, kinds, sort, count),
+      el('div', { className: 'media-bar' }, search, folderPick, kinds, sort, count),
       selBar,
       el('div', { className: 'media-body' }, grid, detail),
     ];

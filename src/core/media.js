@@ -15,6 +15,16 @@ const NAMES = {
 // A readable address chosen for a file: up to five lower-case folders and a name, ending in the file's own extension.
 const PATH = new RegExp(`^(?:[a-z0-9][a-z0-9._-]{0,59}/){0,4}[a-z0-9][a-z0-9._-]{0,99}\\.(${EXT})$`);
 
+/** A folder name: up to 60 characters of text on one line, or null for none. */
+export function cleanFolder(v) {
+  if (v === null || v === '') return null;
+  const name = String(v).replace(/\s+/g, ' ').trim();
+  if (!name) return null;
+  if (name.length > 60 || [...name].some((ch) => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127))
+    throw new HttpError(400, 'A folder name is at most 60 characters on one line');
+  return name;
+}
+
 export function setupMedia(ctx) {
   const { route, storage, records, base, maxUploadBytes, imagesReady, publicAge, uploadTypes } = ctx;
   const allowedText = () => {
@@ -33,6 +43,7 @@ export function setupMedia(ctx) {
     height: m.height,
     alt: m.alt,
     path: m.path ?? null,
+    folder: m.folder ?? null,
     createdAt: m.createdAt,
     updatedAt: m.updatedAt ?? m.createdAt,
     url: `${base}/media/${m.path ?? m.file}${m.v ? `?v=${m.v}` : ''}`,
@@ -223,6 +234,7 @@ export function setupMedia(ctx) {
   // Name, description (alt) and readable address. A new address keeps the old ones working, so pages never break.
   route('PATCH', '/media/([\\w-]+)', forTokens('editor', MEDIA_SCOPE), async ({ req, params: [id] }) => {
     const b = await readJson(req);
+    const folder = b.folder === undefined ? undefined : cleanFolder(b.folder);
     const m = await found(id);
     let path = m.path ?? null;
     if (b.path !== undefined) {
@@ -241,6 +253,9 @@ export function setupMedia(ctx) {
       const out = { ...row, updatedAt: Date.now() };
       if (b.name !== undefined) out.name = String(b.name).trim().slice(0, 200) || row.name;
       if (b.alt !== undefined) out.alt = String(b.alt).slice(0, 500);
+      // A folder only groups files on the Media screen: their addresses never change with it.
+      if (folder === null) delete out.folder;
+      else if (folder !== undefined) out.folder = folder;
       if (b.path !== undefined) {
         if (path) out.path = path;
         else delete out.path;

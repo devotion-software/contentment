@@ -280,6 +280,11 @@ export function checkLine(o, deps, state) {
         ID.test(row.id ?? '') && `${row.id}.json` === second && typeof row.file === 'string' && row.file.startsWith(`${row.id}.`),
         'bad upload record',
       );
+      need(
+        row.folder === undefined ||
+          (typeof row.folder === 'string' && row.folder.length <= 60 && ![...row.folder].some((ch) => ch.charCodeAt(0) < 32)),
+        'bad folder',
+      );
       break;
     case 'history':
       need(row.value !== undefined && ID.test(row.id ?? ''), 'bad history entry');

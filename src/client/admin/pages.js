@@ -150,7 +150,7 @@ export async function scanSite(progress) {
 
 // Pages: the site's pages as a tree (nested by address) or as a map of the links between them, with the chosen page's
 // layout, links and buttons beside either view. What is shown is kept between visits to the screen.
-export const mediaUi = { sort: 'new', kind: 'all', search: '', selected: new Set(), open: null };
+export const mediaUi = { sort: 'new', kind: 'all', folder: 'all', search: '', selected: new Set(), open: null };
 export const pagesUi = {
   mode: 'tree',
   selected: '/',

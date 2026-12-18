@@ -1096,7 +1096,10 @@ Item and account file names are hashes. `getContent(['home.title'])` reads only 
 ## Media library
 
 The dashboard's **Media** screen lists every upload with its size, dimensions, and upload and edit dates. Search, filter
-by type and sort it; tick several files to copy their addresses, duplicate or delete them together. Choose a file to:
+by type and sort it; tick several files to copy their addresses, move them to a folder, duplicate or delete them
+together. **Folders** (one name each, up to 60 characters) group files on the Media screen and in the picture picker,
+where a list narrows to one folder; a new upload goes into the folder being looked at. Folders never change a file's
+address, so moving files breaks nothing. Choose a file to:
 
 - rename it and describe it (alt text);
 - give it a readable **address** such as `/cms/media/animals/biscuit.jpg`. Earlier addresses keep working, so pages

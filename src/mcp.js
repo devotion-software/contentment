@@ -221,7 +221,9 @@ export function createTools(site, { uploadDir } = {}) {
     },
   );
   tool('read', 'list_media', 'Lists uploaded files with their addresses (use the url as an image src).', {}, [], async () =>
-    (await site.call('GET', '/media')).slice(0, 100).map(({ id, name, mime, size, alt, url }) => ({ id, name, mime, size, alt, url })),
+    (await site.call('GET', '/media'))
+      .slice(0, 100)
+      .map(({ id, name, mime, size, alt, url, folder }) => ({ id, name, mime, size, alt, url, folder })),
   );
   tool(
     'read',
