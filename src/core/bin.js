@@ -26,10 +26,15 @@ export function setupBin(ctx) {
     for (const { c, row } of await binnedItems()) if (purgeAt(row.binned) <= Date.now()) await ctx.eraseItem(c, row.id);
     for (const m of await binnedMedia()) if (purgeAt(m.binned) <= Date.now()) await ctx.eraseMedia(m.id);
   }
+  // Started by a request without holding it up; close() waits for it, so it never reopens storage after closing.
+  let purging = null;
   const purgeSoon = () => {
-    if (days && Date.now() - lastPurge >= 60 * 60 * 1000)
-      purgeBin().catch((e) => console.error('[contentment] could not empty old things from the bin:', e.message));
+    if (purging || !days || Date.now() - lastPurge < 60 * 60 * 1000) return;
+    purging = purgeBin()
+      .catch((e) => console.error('[contentment] could not empty old things from the bin:', e.message))
+      .finally(() => (purging = null));
   };
+  const settleBin = () => purging ?? Promise.resolve();
 
   const noBin = () => {
     if (!days) throw new HttpError(404, 'There is no bin: deleting erases at once (the bin option is off)');
@@ -108,5 +113,5 @@ export function setupBin(ctx) {
     return json({ ok: true, removed: n });
   });
 
-  return { purgeBin, purgeSoon };
+  return { purgeBin, purgeSoon, settleBin };
 }

@@ -558,6 +558,7 @@ export function createCMS({
     hooks.stop();
     await hooks.settle();
     await ctx.settleSweep();
+    await ctx.settleBin();
     await ctx.flushNotFound();
     await records.close();
     await storage.close?.();
