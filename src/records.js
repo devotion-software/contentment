@@ -151,17 +151,33 @@ export function createRecords(storage, shared, invalidation = null) {
     let listing = lists.get(prefix);
     if (!listing || Date.now() - listing.at >= maxAge) lists.set(prefix, (listing = { at: Date.now(), items: await storage.list(prefix) }));
     const out = [];
+    const missing = []; // [index in out, key]: new or changed since last read
     for (let i = 0; i < listing.items.length; i += 16) {
-      out.push(
-        ...(await Promise.all(
-          listing.items.slice(i, i + 16).map(async ({ key, etag, stamp }) => {
-            const hit = await cache.get(key);
-            // Unchanged since it was last read (same etag, or for files the same stamp): no need to read it again.
-            return (etag && hit?.etag === etag) || (stamp && hit?.stamp === stamp) ? hit.data : read(key, maxAge);
-          }),
-        )),
-      );
+      const part = listing.items.slice(i, i + 16);
+      const hits = await Promise.all(part.map(({ key }) => cache.get(key)));
+      part.forEach(({ key, etag, stamp }, j) => {
+        const hit = hits[j];
+        // Unchanged since it was last read (same etag, or for files the same stamp): no need to read it again.
+        if ((etag && hit?.etag === etag) || (stamp && hit?.stamp === stamp)) out.push(hit.data);
+        else missing.push([out.push(null) - 1, key]);
+      });
     }
+    // A database reads the rest a few hundred per query; other storage a few at a time.
+    if (storage.getMany)
+      for (let i = 0; i < missing.length; i += 500) {
+        const part = missing.slice(i, i + 500);
+        (
+          await readMany(
+            part.map(([, key]) => key),
+            maxAge,
+          )
+        ).forEach((data, j) => (out[part[j][0]] = data));
+      }
+    else
+      for (let i = 0; i < missing.length; i += 16) {
+        const part = missing.slice(i, i + 16);
+        (await Promise.all(part.map(([, key]) => read(key, maxAge)))).forEach((data, j) => (out[part[j][0]] = data));
+      }
     return out.filter(Boolean);
   }
 

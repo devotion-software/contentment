@@ -215,6 +215,11 @@ test('preview links show drafts to people without accounts', async (t) => {
   assert.equal((await call(`/public/posts?preview=nope`)).data.total, 1);
   assert.equal((await call(`/content?preview=${token}`)).data.home.value, 'Draft home');
   assert.equal((await call(`/public/posts/${post.slug}?preview=${token}`)).data.title, 'Draft title');
+  // Drafts are never kept by browsers or checked against a kept copy.
+  for (const path of [`/public/posts?preview=${token}`, `/content?preview=${token}`, `/public/posts/${post.slug}?preview=${token}`]) {
+    const res = await cms.handle(new Request(`${ORIGIN}/cms/api${path}`));
+    assert.deepEqual([res.headers.get('cache-control'), res.headers.get('etag')], ['no-store', null], path);
+  }
   as('publisher');
   await call('/previews', 'DELETE');
   as(null);

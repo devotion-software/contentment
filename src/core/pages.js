@@ -13,7 +13,7 @@ import render from 'dom-serializer';
 import { PAGE_PATH } from '../collections.js';
 import { escapeHtml, splitLang } from '../seo.js';
 import { sectionsHtml } from '../sections.js';
-import { HttpError, exists, liveOf } from './shared.js';
+import { HttpError, exists, liveOf, checkable } from './shared.js';
 import { draftsOf } from './drafts.js';
 
 export const PAGES = 'site-pages';
@@ -187,14 +187,13 @@ export function setupPages(ctx) {
     );
     const out = await ctx.renderPage(html, { url: url.pathname + url.search });
     if (out.redirect) return null; // a redirect set for this address: the site's own handling (or redirectFor) answers
-    return new Response(req.method === 'HEAD' ? null : out.html, {
-      status: out.status ?? 200,
-      headers: {
-        'content-type': 'text/html; charset=utf-8',
-        'x-content-type-options': 'nosniff',
-        'cache-control': out.preview ? 'no-store' : 'no-cache',
-      },
-    });
+    const headers = { 'content-type': 'text/html; charset=utf-8', 'x-content-type-options': 'nosniff' };
+    if (out.preview)
+      return new Response(req.method === 'HEAD' ? null : out.html, {
+        status: out.status ?? 200,
+        headers: { ...headers, 'cache-control': 'no-store' },
+      });
+    return checkable(req, out.html, { status: out.status ?? 200, headers: { ...headers, 'cache-control': 'no-cache' } });
   }
 
   return { servePage, livePages, findPage };

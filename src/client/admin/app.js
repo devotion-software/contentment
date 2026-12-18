@@ -461,4 +461,5 @@ if (canPublish && allowed('Review'))
   api('/reviews')
     .then((q) => setCount('Review', q.length))
     .catch(() => {});
-await guard(() => route())();
+// Not awaited: a screen whose code loads when first opened imports this module, which must finish loading first.
+guard(() => route())();

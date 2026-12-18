@@ -643,3 +643,28 @@ test('database index: pages come in the same order as in memory, ties and missin
         );
       }
 });
+
+test('a database listing reads the records it does not have in a few queries, not one each', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'contentment-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const db = createStorage({ type: 'sqlite', file: join(dir, 'cms.db'), table: 'cms' });
+  t.after(() => db.close?.());
+  let gets = 0;
+  let many = 0;
+  const counted = {
+    ...db,
+    get: (...a) => (gets++, db.get(...a)),
+    getMany: (...a) => (many++, db.getMany(...a)),
+  };
+  const writer = createRecords(counted);
+  for (let i = 0; i < 120; i++) await writer.create(`items/posts/p${i}.json`, { id: `p${i}`, n: i });
+  const fresh = createRecords(counted); // another server, with nothing cached
+  gets = many = 0;
+  const rows = await fresh.list('items/posts/');
+  assert.equal(rows.length, 120);
+  assert.deepEqual(
+    rows.map((r) => r.n).sort((a, b) => a - b),
+    [...Array(120).keys()],
+  );
+  assert.deepEqual([gets, many], [0, 1]);
+});

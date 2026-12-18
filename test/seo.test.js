@@ -305,3 +305,34 @@ test('past seo.sitemapSize addresses, /sitemap.xml is an index of sitemaps, one 
   assert.equal(await get('/sitemap-other-1.xml'), null);
   assert.throws(() => createCMS({ seo: { siteUrl: ORIGIN, sitemapSize: 60000 } }), /sitemapSize/);
 });
+
+test('feeds, public JSON and pages Contentment serves answer 304 when the copy asked about is current', async (t) => {
+  const { cms, post, call } = await setup(t, {
+    pages: true,
+    collections: { posts: { fields: { title: 'text' }, seo: { url: '/blog/{slug}' }, feed: true } },
+  });
+  await post({ title: 'First' });
+  const get = (path, headers = {}) => cms.handle(new Request(`${SITE}${path}`, { headers }));
+  for (const path of ['/feed/posts.xml', '/cms/api/public/posts', '/cms/api/content?keys=home.title']) {
+    const first = await get(path);
+    const etag = first.headers.get('etag');
+    assert.ok(etag, `${path} has an ETag`);
+    const again = await get(path, { 'if-none-match': `W/${etag}` });
+    assert.equal(again.status, 304, path);
+    assert.equal(await again.text(), '');
+  }
+  const feed = await get('/feed/posts.xml');
+  assert.ok(feed.headers.get('last-modified'));
+  // A change is seen at once, even though the feed is kept for a few seconds.
+  await post({ title: 'Second' });
+  const changed = await get('/feed/posts.xml', { 'if-none-match': feed.headers.get('etag') });
+  assert.equal(changed.status, 200);
+  assert.match(await changed.text(), /Second/);
+  // A page made on the Pages screen.
+  const made = (await call('/collections/site-pages/items', 'POST', { value: { title: 'About', path: '/about' } })).data;
+  await call(`/collections/site-pages/items/${made.id}/publish`, 'POST', { rev: made.rev });
+  const page = await get('/about');
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get('cache-control'), 'no-cache');
+  assert.equal((await get('/about', { 'if-none-match': page.headers.get('etag') })).status, 304);
+});

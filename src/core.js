@@ -13,7 +13,7 @@ import { allowsPage, allowsCollection, allowsItem, limitsItems, allowsNewItem, a
 import { ownerOf } from './core/drafts.js';
 import { sharedLimiter, defineLimitStore } from './limits.js';
 import { defineCollections, PAGES_COLLECTION } from './collections.js';
-import { HttpError, RANK, BASE_HEADERS, json, itemPath } from './core/shared.js';
+import { HttpError, RANK, BASE_HEADERS, json, itemPath, checkable } from './core/shared.js';
 import { setupUsers } from './core/users.js';
 import { setupSessions } from './core/sessions.js';
 import { setupDocuments } from './core/documents.js';
@@ -460,11 +460,21 @@ export function createCMS({
       'content-type': 'text/html; charset=utf-8',
       'content-security-policy': `default-src 'self'; ${connect}img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; ${richText?.embeds ? 'frame-src https://www.youtube-nocookie.com https://player.vimeo.com; ' : ''}object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`,
     };
-    adminHtml ??= Promise.all([readFile(ADMIN_HTML, 'utf8'), assets.version()]).then(([html, v]) =>
+    adminHtml ??= Promise.all([
+      readFile(ADMIN_HTML, 'utf8'),
+      assets.version(),
+      assets.graph('/client/admin/main.js'),
+      assets.graph('/client/admin/app.js'),
+    ]).then(([html, v, start, app]) =>
       html
         .replaceAll('__BASE__', base)
         .replace('/admin.css"', `/admin.css?v=${v}"`)
-        .replace('/client/admin/main.js"', `/client/admin/main.js?v=${v}"`),
+        .replace('/client/admin/main.js"', `/client/admin/main.js?v=${v}"`)
+        // The dashboard's modules, asked for at once (the app's are only imported after the session check).
+        .replace(
+          '</head>',
+          `${[...new Set([...start, ...app])].map((p) => `<link rel="modulepreload" href="${base}${p}">`).join('\n')}\n</head>`,
+        ),
     );
     const html = await adminHtml.catch((e) => {
       adminHtml = undefined;
@@ -493,10 +503,16 @@ export function createCMS({
     if (seo && req.method === 'GET' && /\.(xml|atom)$/.test(url.pathname) && !url.pathname.startsWith(`${base}/`)) {
       try {
         const feed = await ctx.feedAt(url.pathname);
-        if (feed)
-          return new Response(feed.body, {
-            headers: { ...BASE_HEADERS, 'content-type': feed.type, 'cache-control': 'public, max-age=600' },
-          });
+        if (feed) {
+          // Only the ETag decides a 304: an item taken off the feed changes it without making anything newer.
+          const headers = {
+            ...BASE_HEADERS,
+            'content-type': feed.type,
+            'cache-control': 'public, max-age=600',
+            'last-modified': new Date(feed.updated).toUTCString(),
+          };
+          return checkable(req, feed.body, { headers });
+        }
       } catch (e) {
         console.error('[contentment] could not build a feed:', e);
         return json({ error: 'Something went wrong' }, 500);

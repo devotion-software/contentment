@@ -106,8 +106,28 @@ export function setupComments(ctx) {
     return item;
   }
   const shown = (r) => ({ id: r.id, name: r.name, text: r.text, at: r.at });
-  const approvedOf = async (name, item) =>
-    (await records.list(prefix(name))).filter((r) => r.item === item.id && r.status === 'approved').sort((a, b) => a.at - b.at);
+  // Each collection's approved comments by item, oldest first, so a page view looks its own up instead of going
+  // through every comment (spam included). Built again after a write here, a change another server announces, and
+  // at least every 2 seconds.
+  const approvedByItem = new Map(); // collection -> { at, built: Promise<Map(item id -> comments)> }
+  records.watch(/^comments\//, (key) => approvedByItem.delete(key.split('/')[1]));
+  records.onForget(/^comments\//, () => approvedByItem.clear());
+  const approvedOf = async (name, item) => {
+    let kept = approvedByItem.get(name);
+    if (!kept || Date.now() - kept.at >= 2000) {
+      const built = records.list(prefix(name)).then((rows) => {
+        const byItem = new Map();
+        for (const r of rows.filter((x) => x.status === 'approved').sort((a, b) => a.at - b.at)) {
+          if (!byItem.has(r.item)) byItem.set(r.item, []);
+          byItem.get(r.item).push(r);
+        }
+        return byItem;
+      });
+      approvedByItem.set(name, (kept = { at: Date.now(), built }));
+      built.catch(() => approvedByItem.get(name)?.built === built && approvedByItem.delete(name));
+    }
+    return [...((await kept.built).get(item.id) ?? [])];
+  };
 
   // ---- Visitors ---------------------------------------------------------------------------------------
 

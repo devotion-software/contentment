@@ -116,6 +116,11 @@ test('duplicating, replacing and resizing', async (t) => {
   assert.equal(replaced.status, 200);
   assert.equal(replaced.data.width, 600);
   assert.match(replaced.data.url, /\?v=1$/);
+  // The address with the current version always shows these bytes, so browsers keep it; others are checked daily.
+  const path = replaced.data.url.replace('/cms', '');
+  assert.match((await call(path)).headers.get('cache-control'), /immutable/);
+  assert.equal((await call(path.replace(/\?v=1$/, ''))).headers.get('cache-control'), 'public, max-age=86400');
+  assert.equal((await call(path.replace(/\?v=1$/, '?v=0'))).headers.get('cache-control'), 'public, max-age=86400');
 
   // Resizing: a copy for anyone, in place for publishers, never larger.
   const small = await call(`/api/media/${id}/resize`, { method: 'POST', as: ed, body: { width: 300, copy: true } });

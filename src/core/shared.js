@@ -2,7 +2,7 @@
  * Constants and plain helpers shared by the parts of createCMS. Nothing here holds state or reads settings:
  * anything that needs the site's options lives on the context object built in ../core.js.
  */
-import { randomBytes } from 'node:crypto';
+import { randomBytes, createHash } from 'node:crypto';
 import * as s from '../security.js';
 import { newestFirst } from '../collections.js';
 
@@ -95,6 +95,32 @@ export async function readJson(req) {
   }
   throw new HttpError(400, 'Invalid JSON');
 }
+
+/** Whether an If-None-Match header names one of these ETags (or is *). */
+export function matchesEtag(header, etags) {
+  if (!header) return false;
+  if (header.trim() === '*') return true;
+  return header.split(',').some((t) => etags.includes(t.trim().replace(/^W\//, '')));
+}
+
+/**
+ * An answer that is the same for every visitor, with an ETag made from its body: a browser (or feed reader) whose copy
+ * is current gets 304 and no body. Never for previews or anything that depends on who is asking.
+ */
+export function checkable(req, body, { status = 200, headers = {} } = {}) {
+  const etag = `"${createHash('sha256').update(`${status}\0`).update(body).digest('base64url').slice(0, 27)}"`;
+  const all = { ...headers, etag };
+  if (status === 200 && matchesEtag(req.headers.get('if-none-match'), [etag])) return new Response(null, { status: 304, headers: all });
+  return new Response(req.method === 'HEAD' ? null : body, { status, headers: all });
+}
+
+/** Public JSON: checkable when it is what every visitor gets, never kept when it holds a preview's drafts. */
+export const publicJson = (req, data, draft) =>
+  draft
+    ? json(data)
+    : checkable(req, JSON.stringify(data), {
+        headers: { ...BASE_HEADERS, 'content-type': 'application/json', 'cache-control': 'no-cache' },
+      });
 
 export const json = (data, status = 200, setCookies = []) => {
   const headers = new Headers({ ...BASE_HEADERS, 'content-type': 'application/json' });

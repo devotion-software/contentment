@@ -19,9 +19,9 @@ const empty = (v) => v === undefined || v === null || v === '' || (Array.isArray
  * say(text, error): the bar's message. changed(): something to show in the bar changed. embeds: rich text may embed videos.
  * Returns what the editor needs: the editable field elements, starting and finishing edits, and each item's change.
  */
-export async function itemEditing({ say, changed, embeds }) {
+export async function itemEditing({ say, changed, embeds, collectionsReady = api('/collections').catch(() => []) }) {
   // The collections this person may work in, with their fields (others are not edited here).
-  const collections = new Map((await api('/collections').catch(() => [])).map((c) => [c.name, c]));
+  const collections = new Map((await collectionsReady).map((c) => [c.name, c]));
   const docs = new Map(); // "name/id" -> { name, id, coll, base, path, item, baseValue, ready }
   const fieldOf = new WeakMap(); // field element -> { doc, def }
   const before = new WeakMap(); // field element -> what it held when its edit began

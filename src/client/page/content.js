@@ -291,18 +291,19 @@ export function read(n) {
   }
 }
 
-/** Fetches records for keys on the page that we have not asked about yet. */
+/** Fetches records for keys on the page (and the also keys) that we have not asked about yet. */
 export const asked = new Set();
-export async function load(path, use) {
+export async function load(path, use, also = []) {
   // Each key in this page's language (and the default one), with its phone and tablet versions.
   const keys = [
-    ...new Set(
-      nodes()
+    ...new Set([
+      ...also,
+      ...nodes()
         .filter((n) => !serverFilled(n))
         .flatMap((n) =>
           (here.lang ? [n.dataset.cms, storeKey(n.dataset.cms)] : [n.dataset.cms]).flatMap((k) => [k, `${k}@phone`, `${k}@tablet`]),
         ),
-    ),
+    ]),
   ].filter((k) => !asked.has(k) && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}(@[a-z]{2,3})?(@(phone|tablet))?$/.test(k));
   keys.forEach((k) => asked.add(k));
   const extra = PREVIEW && path === '/content' ? `&preview=${PREVIEW}` : '';

@@ -15,6 +15,7 @@ import {
   checkRev,
   setDraft,
   json,
+  publicJson,
   readJson,
   forTokens,
   PAGE_SCOPE,
@@ -94,10 +95,11 @@ export function setupDocuments(ctx) {
     }
     return json(out.sort((a, b) => b.at - a.at));
   });
-  route('GET', '/content', null, async ({ url }) => {
+  route('GET', '/content', null, async ({ req, url }) => {
     const keys = url.searchParams.get('keys')?.split(',').filter(Boolean);
     if (keys?.length > 50) throw new HttpError(400, 'Ask for at most 50 keys');
-    return json(await getContent(keys, { draft: await previewOk(url.searchParams.get('preview')) }));
+    const draft = await previewOk(url.searchParams.get('preview'));
+    return publicJson(req, await getContent(keys, { draft }), draft);
   });
   route('POST', '/previews', forTokens('editor'), async ({ req, user }) => {
     // A preview link shows every draft on the site, so people limited to some content cannot make one.

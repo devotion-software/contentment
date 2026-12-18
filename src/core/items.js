@@ -32,6 +32,7 @@ import {
   exists,
   itemPath,
   json,
+  publicJson,
   readJson,
   readBody,
   forTokens,
@@ -231,15 +232,14 @@ export function setupItems(ctx) {
     let result = items;
     for (const f of fields) {
       const ids = [...new Set(result.flatMap((it) => (f.many ? (it[f.name] ?? []) : it[f.name] ? [it[f.name]] : [])))];
+      // The related items and their translations, read together.
+      const age = draft ? 0 : publicAge;
+      const read = await records.readMany(
+        [...ids.map((id) => itemPath(f.collection, id)), ...(lang ? ids.map((id) => translationPath(f.collection, lang, id)) : [])],
+        age,
+      );
       const found = new Map(
-        await Promise.all(
-          ids.map(async (id) => {
-            const age = draft ? 0 : publicAge;
-            const row = await records.read(itemPath(f.collection, id), age);
-            const tr = lang ? await records.read(translationPath(f.collection, lang, id), age) : null;
-            return [id, publicItem(row, draft, collections.get(f.collection), lang, tr)];
-          }),
-        ),
+        ids.map((id, i) => [id, publicItem(read[i], draft, collections.get(f.collection), lang, lang ? read[ids.length + i] : null)]),
       );
       result = result.map((it) => ({
         ...it,
@@ -294,7 +294,7 @@ export function setupItems(ctx) {
     const q = parseQuery(c, options);
     const lang = otherLang(options.lang);
     const age = draft ? 0 : publicAge;
-    const trs = lang ? await translationsOf(c, lang, age) : null;
+    let trs = null; // id -> translation in lang
     let found;
     // Searched in memory, the rows just listed are the records themselves: no need to read them again.
     let listed = null;
@@ -315,8 +315,16 @@ export function setupItems(ctx) {
           ),
         ),
       };
+      // Only the translations of the items on this page.
+      const ids = found.keys.map((k) => k.slice(`items/${c.name}/`.length, -'.json'.length));
+      const read = await records.readMany(
+        ids.map((id) => translationPath(c.name, lang, id)),
+        age,
+      );
+      trs = new Map(ids.map((id, i) => [id, read[i]]).filter(([, r]) => exists(r)));
     } else if (lang) {
       // In another language, what is searched and sorted is the item as it reads in that language.
+      trs = await translationsOf(c, lang, age);
       const rows = await records.list(`items/${c.name}/`, age);
       listed = new Map(rows.map((row) => [itemPath(c.name, row.id), row]));
       const now = Date.now();
@@ -483,16 +491,15 @@ export function setupItems(ctx) {
   /** For the dashboard's lists: each item's status in each other language (null: not translated). */
   async function withTranslations(c, entries, user) {
     if (!languages || !translatedFields(c).length) return entries;
-    return Promise.all(
-      entries.map(async (e) => {
-        const translations = {};
-        for (const lang of languages.others) {
-          const tr = await records.read(translationPath(c.name, lang, e.id));
-          translations[lang] = exists(tr) && visibleTo(tr, user) ? describeFor(tr, user).status : null;
-        }
-        return { ...e, translations };
-      }),
-    );
+    // Every translation of every item listed, in one go.
+    const pairs = entries.flatMap((e) => languages.others.map((lang) => [e, lang]));
+    const read = await records.readMany(pairs.map(([e, lang]) => translationPath(c.name, lang, e.id)));
+    const byItem = new Map(entries.map((e) => [e, {}]));
+    pairs.forEach(([e, lang], i) => {
+      const tr = read[i];
+      byItem.get(e)[lang] = exists(tr) && visibleTo(tr, user) ? describeFor(tr, user).status : null;
+    });
+    return entries.map((e) => ({ ...e, translations: byItem.get(e) }));
   }
 
   // The dashboard's list: drafts, newest first.
@@ -880,22 +887,24 @@ export function setupItems(ctx) {
     return restored;
   }
 
-  route('GET', '/public/([a-z][a-z0-9_-]*)', null, async ({ url, params: [name] }) => {
+  route('GET', '/public/([a-z][a-z0-9_-]*)', null, async ({ req, url, params: [name] }) => {
     const options = {};
     for (const [k, v] of url.searchParams) if (['search', 'sort', 'limit', 'offset', 'expand', 'lang'].includes(k)) options[k] = v;
     // A repeated where.<field> asks for any of its values.
     options.where = whereFrom(url.searchParams);
-    return withRich(json(await find(name, options, { draft: await ctx.previewOk(url.searchParams.get('preview')) })), name);
+    const draft = await ctx.previewOk(url.searchParams.get('preview'));
+    return withRich(publicJson(req, await find(name, options, { draft }), draft), name);
   });
-  route('GET', '/public/([a-z][a-z0-9_-]*)/([a-z0-9-]+)', null, async ({ url, params: [name, slug] }) => {
+  route('GET', '/public/([a-z][a-z0-9_-]*)/([a-z0-9-]+)', null, async ({ req, url, params: [name, slug] }) => {
+    const draft = await ctx.previewOk(url.searchParams.get('preview'));
     const item = await findBySlug(
       name,
       slug,
       { expand: url.searchParams.get('expand') ?? undefined, lang: url.searchParams.get('lang') ?? undefined },
-      { draft: await ctx.previewOk(url.searchParams.get('preview')) },
+      { draft },
     );
     if (!item) throw new HttpError(404, 'Not found');
-    return withRich(json(item), name);
+    return withRich(publicJson(req, item, draft), name);
   });
 
   // ---- Nested collections: one arrangement per collection (what sits inside what, in order) ----------------------

@@ -320,7 +320,12 @@ export function setupSeo(ctx) {
     return out;
   }
 
-  async function renderPage(html, { url = '/', nonce } = {}) {
+  /*
+   * known (internal, for pages Contentment builds): what the caller has already read, so it is not read again.
+   * items: [[collection, slug, options, draft, item]] as findBySlug was asked; list(attribs): the items of a
+   * data-cms-collection list, or undefined when the caller did not read that one.
+   */
+  async function renderPage(html, { url = '/', nonce } = {}, known = {}) {
     const draft = await ctx.previewOk(parseUrl(url).query.get('cms-preview'));
     const defaults = pageDefaults(html);
     const { lang, at } = languageOf(url, defaults.lang);
@@ -335,7 +340,12 @@ export function setupSeo(ctx) {
     if (moved) return { html: '', status: moved.status, redirect: moved, preview: false };
     const content = resolveLanguage(languages, everything, lang);
     // The page's own item is read once, for its head tags and for a data-cms-item asking for the same.
-    const found = new Map();
+    const found = new Map(
+      (known.items ?? []).map(([name, slug, options, wasDraft, item]) => [
+        JSON.stringify([name, slug, options, wasDraft ?? false]),
+        Promise.resolve(item),
+      ]),
+    );
     const findBySlug = (name, slug, options, opts) => {
       const key = JSON.stringify([name, slug, options, opts?.draft ?? false]);
       if (!found.has(key)) found.set(key, ctx.findBySlug(name, slug, options, opts));
@@ -354,6 +364,8 @@ export function setupSeo(ctx) {
         async listItems(node) {
           const a = node.attribs;
           if (!collections.has(a['data-cms-collection'])) return null;
+          const read = known.list?.(a);
+          if (read) return read;
           const where = whereFrom(new URLSearchParams(a['data-cms-where'] ?? ''), '');
           const options = clean({
             sort: a['data-cms-sort'],
@@ -401,13 +413,25 @@ export function setupSeo(ctx) {
       href: seo.siteUrl + prefixPath(languages, lang, c.feed.path),
     }));
 
-  /** The RSS or Atom feed at this address (/feed/posts.xml, /fr/feed/posts.atom), or null. */
+  /**
+   * The RSS or Atom feed at this address (/feed/posts.xml, /fr/feed/posts.atom), or null: { body, type, updated }.
+   * Kept as long as the sitemap (feed readers poll often), and forgotten with it on any change.
+   */
   async function feedAt(pathname) {
     if (!seo || !feedCollections.length) return null;
     const { lang, path } = splitLang(languages, pathname);
     const c = feedCollections.find((x) => x.feed.path === path || x.feed.atom === path);
     if (!c) return null;
-    const atom = c.feed.atom === path;
+    const kept = feedCache.get(pathname);
+    if (kept && Date.now() - kept.at < Math.max(publicAge, SITEMAP_MS)) return kept.feed;
+    const feed = buildFeed(c, lang, c.feed.atom === path);
+    feedCache.set(pathname, { at: Date.now(), feed });
+    feed.catch(() => {
+      if (feedCache.get(pathname)?.feed === feed) feedCache.delete(pathname);
+    });
+    return feed;
+  }
+  async function buildFeed(c, lang, atom) {
     const { items } = await ctx.search(c, {
       sort: '-publishedAt',
       limit: c.feed.limit,
@@ -449,6 +473,7 @@ export function setupSeo(ctx) {
     return {
       body: atom ? atomXml(feed, entries) : rssXml(feed, entries),
       type: atom ? 'application/atom+xml; charset=utf-8' : 'application/rss+xml; charset=utf-8',
+      updated: feed.updated,
     };
   }
 
@@ -456,8 +481,10 @@ export function setupSeo(ctx) {
   // the 404 log asks too. A write here or another server's announced change starts again.
   const SITEMAP_MS = 10000;
   let sitemapCache = null;
+  const feedCache = new Map(); // address -> { at, feed }: only addresses that are feeds, so a handful
   const forgetSitemap = () => {
     sitemapCache = null;
+    feedCache.clear();
   };
   const siteKeys = /^(items|entries|translations|hidden)\//;
   records.watch(siteKeys, forgetSitemap);

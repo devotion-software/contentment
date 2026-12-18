@@ -447,6 +447,23 @@ export function setupMedia(ctx) {
     return m && !m.binned && m.paths?.includes(wanted) ? m : null;
   }
 
+  const resizing = new Map(); // key of a copy being made -> its promise
+  /** Makes and keeps a smaller copy: { bytes, etag, mime }, the original itself if resizing fails, or null. */
+  async function makeVariant(images, m, key, w) {
+    const original = await storage.get(`media/${m.file}`);
+    if (!original) return null;
+    try {
+      const bytes = Buffer.from(await images.variant(original.body, w));
+      const etag = await storage.put(key, bytes, { type: 'image/webp', onlyIfNew: true }).catch((e) => {
+        if (!(e instanceof Conflict)) throw e;
+      });
+      return { bytes, etag, mime: 'image/webp' };
+    } catch (e) {
+      console.error('[contentment] could not resize an image:', e.message);
+      return { bytes: Buffer.from(original.body), etag: original.etag, mime: m.mime };
+    }
+  }
+
   /** GET <base>/media/<file>: the response, or null when the address is not a media file. */
   async function serveMedia(req, url, path) {
     const media = OWN_FILE.exec(path);
@@ -461,13 +478,15 @@ export function setupMedia(ctx) {
     if (!m || m.pending || m.binned) throw new HttpError(404, 'Not found');
     const range = req.headers.get('range');
     const ifNoneMatch = req.headers.get('if-none-match');
+    // An address with the file's current ?v= always shows the same bytes (replacing the file changes v).
+    const current = !!m.v && url.searchParams.get('v') === String(m.v);
     const answer = (found, mime) => {
       if (!found) throw new HttpError(404, 'Not found');
       const headers = {
         ...BASE_HEADERS,
         // Text of every kind is sent as plain text, so a browser never runs or renders it as anything else.
         'content-type': mime.startsWith('text/') ? 'text/plain; charset=utf-8' : mime,
-        'cache-control': 'public, max-age=86400',
+        'cache-control': current ? 'public, max-age=31536000, immutable' : 'public, max-age=86400',
         'content-security-policy': "default-src 'none'; sandbox",
         'accept-ranges': 'bytes',
         ...(m.mime === 'application/pdf' && { 'content-disposition': 'attachment' }),
@@ -493,21 +512,19 @@ export function setupMedia(ctx) {
     const images = Number.isInteger(w) && m.mime.startsWith('image/') && m.mime !== 'image/gif' ? await imagesReady : null;
     if (images?.widths.includes(w) && m.width > w) {
       const key = `media/${m.id}-${w}.webp`;
-      // The copy is looked for first: the original is only read when the copy has to be made.
-      const made = await storage.get(key);
-      if (made) return answer(partOf(Buffer.from(made.body), range, quoted(made.etag)), 'image/webp');
-      const original = await storage.get(`media/${m.file}`);
-      if (!original) throw new HttpError(404, 'Not found');
-      try {
-        const bytes = await images.variant(original.body, w);
-        const etag = await storage.put(key, bytes, { type: 'image/webp', onlyIfNew: true }).catch((e) => {
-          if (!(e instanceof Conflict)) throw e;
-        });
-        return answer(partOf(Buffer.from(bytes), range, quoted(etag)), 'image/webp');
-      } catch (e) {
-        console.error('[contentment] could not resize an image:', e.message);
-        return answer(partOf(Buffer.from(original.body), range, quoted(original.etag)), m.mime);
+      // The copy is looked for first, streamed like any file (a browser's current copy gets 304 without reading
+      // it): the original is only read when the copy has to be made.
+      const made = await storage.stream(key, { range, ifNoneMatch });
+      if (made) return answer(made, 'image/webp');
+      // Visitors asking for the same new copy at once share one resize.
+      let making = resizing.get(key);
+      if (!making) {
+        making = makeVariant(images, m, key, w).finally(() => resizing.delete(key));
+        resizing.set(key, making);
       }
+      const done = await making;
+      if (!done) throw new HttpError(404, 'Not found');
+      return answer(partOf(done.bytes, range, quoted(done.etag)), done.mime);
     }
     // The file itself is streamed (and only the part asked for), never read into memory whole.
     return answer(await storage.stream(`media/${m.file}`, { range, ifNoneMatch }), m.mime);

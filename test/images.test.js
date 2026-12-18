@@ -46,7 +46,14 @@ test('uploads are checked, sized on demand and cleaned', async (t) => {
   assert.equal(small.headers.get('content-type'), 'image/webp');
   const meta = await sharp(Buffer.from(await small.arrayBuffer())).metadata();
   assert.equal(meta.width, 640);
-  assert.equal((await get(`${big.url}?w=640`)).headers.get('content-type'), 'image/webp'); // the saved copy
+  const saved = await get(`${big.url}?w=640`);
+  assert.equal(saved.headers.get('content-type'), 'image/webp'); // the saved copy
+  // The saved copy is checked against the browser's own without being read.
+  const again = await cms.handle(new Request(`${ORIGIN}${big.url}?w=640`, { headers: { 'if-none-match': saved.headers.get('etag') } }));
+  assert.equal(again.status, 304);
+  // Visitors asking for a new copy at the same moment all get it, made once.
+  const many = await Promise.all([1, 2, 3].map(() => get(`${big.url}?w=320`)));
+  for (const r of many) assert.equal((await sharp(Buffer.from(await r.arrayBuffer())).metadata()).width, 320);
   for (const w of ['641', '5000', '0', '-1', 'abc', '1920']) {
     const r = await get(`${big.url}?w=${w}`);
     assert.equal(r.headers.get('content-type'), 'image/png', w + ' ' + r.status + ' ' + (await r.clone().text()).slice(0, 80));

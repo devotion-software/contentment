@@ -9,7 +9,9 @@
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { gzipSync, brotliCompressSync, constants } from 'node:zlib';
-import { BASE_HEADERS } from './shared.js';
+import { BASE_HEADERS, matchesEtag } from './shared.js';
+
+export { matchesEtag };
 
 // Relative module addresses in `from '…'` and `import('…')`: the only kind the browser code uses.
 const IMPORT = /(\bfrom\s*|\bimport\s*\(\s*)(['"])(\.{1,2}\/[^'"?#\s]+\.js)\2/g;
@@ -30,13 +32,6 @@ export function acceptedEncoding(header) {
   return null;
 }
 
-/** Whether an If-None-Match header names one of these ETags (or is *). */
-export function matchesEtag(header, etags) {
-  if (!header) return false;
-  if (header.trim() === '*') return true;
-  return header.split(',').some((t) => etags.includes(t.trim().replace(/^W\//, '')));
-}
-
 /**
  * files: { path: [file on disk, content type] }. prepare(path, text) may change a file's text before it is kept
  * (config.js carries this site's settings).
@@ -51,19 +46,42 @@ export function createAssets(files, { prepare = async (_path, text) => text } = 
       const all = createHash('sha256');
       for (const [path, , text] of raw) all.update(path).update('\0').update(text).update('\0');
       const version = all.digest('hex').slice(0, 16);
+      // Each module's own static imports (from '…'), as served paths: what loads before it can run.
+      const imports = new Map(
+        raw
+          .filter(([, type]) => type === 'text/javascript')
+          .map(([path, , text]) => [
+            path,
+            [...text.matchAll(IMPORT)]
+              .filter(([, lead]) => lead.startsWith('from'))
+              .map(([, , , spec]) => new URL(spec, `x:${path}`).pathname),
+          ]),
+      );
+      /** Every module an entry needs before it runs, itself first: worth asking for at once instead of level by level. */
+      const graph = (entry) => {
+        const seen = new Set();
+        const visit = (p) => {
+          if (seen.has(p) || !imports.has(p)) return;
+          seen.add(p);
+          for (const q of imports.get(p)) visit(q);
+        };
+        visit(entry);
+        return [...seen].map((p) => `${p}?v=${version}`);
+      };
       const map = new Map();
       for (const [path, type, text] of raw) {
         let out = text;
         if (type === 'text/javascript') {
           out = out.replace(IMPORT, (_m, lead, q, spec) => `${lead}${q}${spec}?v=${version}${q}`);
-          // client.js builds its one import from where it was loaded.
+          // client.js builds its one import from where it was loaded, and asks for that module's own imports with it.
           out = out.replace('/client/page/main.js`', `/client/page/main.js?v=${version}\``);
+          out = out.replace('const PRELOAD = [];', `const PRELOAD = ${JSON.stringify(graph('/client/page/main.js'))};`);
         }
         const body = Buffer.from(out);
         const tag = createHash('sha256').update(body).digest('base64url').slice(0, 22);
         map.set(path, { type, body, tag, encoded: {} });
       }
-      return { version, map };
+      return { version, map, graph };
     })().catch((e) => {
       ready = undefined; // a missing file is a packaging fault: try again next time instead of failing for good
       throw e;
@@ -87,6 +105,8 @@ export function createAssets(files, { prepare = async (_path, text) => text } = 
     paths: () => Object.keys(files),
     /** The version token the current files carry (for the dashboard page's own links). */
     version: async () => (await build()).version,
+    /** The modules an entry needs, with the current version: for modulepreload links. */
+    graph: async (entry) => (await build()).graph(entry),
     /** Answers a GET for one of the files. */
     async serve(req, url, path) {
       const { version, map } = await build();

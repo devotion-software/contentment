@@ -14,6 +14,8 @@ export async function init() {
     me = await api('/me').catch(() => ({}));
     setCsrf(me.csrf ?? null);
   }
+  // The editor's code starts loading at once, while the page's lists are drawn.
+  const editor = me.user ? import('./editor.js') : null;
   const visit = async () => {
     await load('/content', (found) => {
       for (const [k, v] of Object.entries(found)) putContent(k, v);
@@ -44,7 +46,7 @@ export async function init() {
     comments();
     await alsoContent?.();
   });
-  if (me.user) return (await import('./editor.js')).startEditor(me);
+  if (editor) return (await editor).startEditor(me);
   await first;
   await visit(); // anything the lists added
   alsoContent = visit;

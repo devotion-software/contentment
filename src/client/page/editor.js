@@ -44,14 +44,28 @@ export async function startEditor(me) {
   const entries = new Map();
   let syncPublish = () => {}; // set once the bar exists
   let syncField = () => {}; // likewise: shows what the selected field can do
+  // The collections this person works in, asked for while the page's entries load.
+  const collectionsReady = api('/collections').catch(() => []);
+  // Item pages take their SEO from the item, so page settings are offered elsewhere only.
+  const pageSeo = document.querySelector('[data-cms-item]')
+    ? null
+    : (() => {
+        const k = seoKey(here.path);
+        return k && storeKey(k);
+      })();
   const loadEntries = async () => {
-    await load('/entries', (list) => {
-      for (const e of list) {
-        entries.set(e.key, e);
-        // Nothing live and no draft of your own (only someone else's, shared with you): the page keeps its HTML.
-        if (e.value !== null) putContent(e.key, { type: e.type, value: e.value });
-      }
-    });
+    // The page's SEO settings come with its first entries.
+    await load(
+      '/entries',
+      (list) => {
+        for (const e of list) {
+          entries.set(e.key, e);
+          // Nothing live and no draft of your own (only someone else's, shared with you): the page keeps its HTML.
+          if (e.value !== null && e.key !== pageSeo) putContent(e.key, { type: e.type, value: e.value });
+        }
+      },
+      pageSeo ? [pageSeo] : [],
+    );
     paintAll();
     syncPublish();
   };
@@ -167,21 +181,13 @@ export async function startEditor(me) {
     true,
   );
 
-  // Item pages take their SEO from the item, so page settings are offered elsewhere only.
-  const pageSeo = document.querySelector('[data-cms-item]')
-    ? null
-    : (() => {
-        const k = seoKey(here.path);
-        return k && storeKey(k);
-      })();
   const loadSeo = async () => {
     if (pageSeo) for (const e of await api(`/entries?keys=${encodeURIComponent(pageSeo)}`)) entries.set(e.key, e);
   };
-  await loadSeo();
 
   // Collection items on the page (lists, cards, item pages and pages made on the Pages screen): their fields are edited
   // here too, as the person's own draft of each item, and published with the rest of the page.
-  const items = await itemEditing({ say, changed: () => syncPublish(), embeds: !!me.embeds });
+  const items = await itemEditing({ say, changed: () => syncPublish(), embeds: !!me.embeds, collectionsReady });
   await items.scan();
   let rescan = 0;
   // Lists drawn after load (by the page or by the site's own code) are picked up as they appear.

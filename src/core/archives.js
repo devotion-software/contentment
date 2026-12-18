@@ -10,6 +10,7 @@ import render from 'dom-serializer';
 import { escapeHtml, itemUrl, matchItem, prefixPath, splitLang } from '../seo.js';
 import { relationIds } from '../collections.js';
 import { loadTemplate } from './templates.js';
+import { checkable } from './shared.js';
 
 // A copy: appending a node takes it out of the list it came from.
 const nodes = (html) => [...parseDocument(html).children];
@@ -74,7 +75,7 @@ export function setupArchives(ctx) {
     if (page > pages) return null;
     const url = prefixPath(languages, lang, itemUrl(c, term.slug));
     const at = (n) => (n === 1 ? url : `${url}?page=${n}`);
-    return {
+    const result = {
       collection: c.name,
       of: c.archive.of,
       term: { ...term, count: found.total, url },
@@ -87,22 +88,31 @@ export function setupArchives(ctx) {
       prev: page > 1 ? at(page - 1) : null,
       next: page < pages ? at(page + 1) : null,
     };
+    reads.set(result, { term, slug: match.slug, lang });
+    return result;
   }
+  // What archive() read for each answer, for serveArchive to hand to renderPage.
+  const reads = new WeakMap();
 
   /** The template with the term's heading, its list (filled by renderPage) and the page links put in. */
+  /** The attributes of an archive page's list: renderPage fills it with the same search archive() made. */
+  function listAttrsOf(a) {
+    const c = collections.get(a.collection);
+    return {
+      'data-cms-collection': a.of,
+      'data-cms-where': `${c.archive.field}=${a.term.id}`,
+      'data-cms-sort': c.archive.sort,
+      'data-cms-limit': String(a.perPage),
+      'data-cms-offset': String((a.page - 1) * a.perPage),
+    };
+  }
   function archiveHtml(template, a) {
     const c = collections.get(a.collection);
     const of = collections.get(a.of);
     const doc = parseDocument(template);
     const slot = findOne(attr('data-cms-archive'), doc.children);
     if (!slot) throw new Error(`The archive template of "${c.name}" has no element with data-cms-archive`);
-    const listAttrs = {
-      'data-cms-collection': of.name,
-      'data-cms-where': `${c.archive.field}=${a.term.id}`,
-      'data-cms-sort': c.archive.sort,
-      'data-cms-limit': String(a.perPage),
-      'data-cms-offset': String((a.page - 1) * a.perPage),
-    };
+    const listAttrs = listAttrsOf(a);
     // Markup the template already has is used as it is: the term (data-cms-item) and the list (data-cms-collection).
     const lists = findAll((n) => n.attribs?.['data-cms-collection'] === of.name, slot.children);
     const heads = findAll((n) => n.attribs?.['data-cms-item'] === c.name, slot.children);
@@ -144,21 +154,32 @@ export function setupArchives(ctx) {
     if (!taxonomies.some((c) => c.archive.serve) || (req.method !== 'GET' && req.method !== 'HEAD')) return null;
     const page = url.searchParams.get('page') ?? 1;
     if (!/^[1-9]\d{0,5}$/.test(String(page))) return null;
-    const a = await archive(url.pathname, { page, draft: await ctx.previewOk(url.searchParams.get('cms-preview')) });
+    const draft = await ctx.previewOk(url.searchParams.get('cms-preview'));
+    const a = await archive(url.pathname, { page, draft });
     if (!a || !collections.get(a.collection).archive.serve) return null;
     const template = templates.get(a.collection);
     // <title>, description and canonical come from the term itself (renderPage, through the collection's seo).
     const html = archiveHtml(await template({ ...a.term }), a);
-    const out = await ctx.renderPage(html, { url: url.pathname + url.search });
-    if (out.redirect) return null;
-    return new Response(req.method === 'HEAD' ? null : out.html, {
-      status: out.status ?? 200,
-      headers: {
-        'content-type': 'text/html; charset=utf-8',
-        'x-content-type-options': 'nosniff',
-        'cache-control': out.preview ? 'no-store' : 'no-cache',
+    // The term and its list were read just now: renderPage uses them instead of reading them again.
+    const listAttrs = listAttrsOf(a);
+    const sameList = (attribs) =>
+      !attribs['data-cms-expand'] && !attribs['data-cms-search'] && Object.entries(listAttrs).every(([k, v]) => attribs[k] === v);
+    const out = await ctx.renderPage(
+      html,
+      { url: url.pathname + url.search },
+      {
+        items: [[a.collection, reads.get(a).slug, { lang: reads.get(a).lang ?? undefined }, draft, reads.get(a).term]],
+        list: (attribs) => (sameList(attribs) ? a.items : undefined),
       },
-    });
+    );
+    if (out.redirect) return null;
+    const headers = { 'content-type': 'text/html; charset=utf-8', 'x-content-type-options': 'nosniff' };
+    if (out.preview)
+      return new Response(req.method === 'HEAD' ? null : out.html, {
+        status: out.status ?? 200,
+        headers: { ...headers, 'cache-control': 'no-store' },
+      });
+    return checkable(req, out.html, { status: out.status ?? 200, headers: { ...headers, 'cache-control': 'no-cache' } });
   }
 
   return { archive, terms, serveArchive, termCounts: withCounts };

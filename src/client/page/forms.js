@@ -5,41 +5,55 @@ import { el } from '../shared/dom.js';
 
 // ---- Forms built on the dashboard's Forms screen: <form data-cms-form="contact"> ----------------------------------
 export const formsDone = new WeakSet();
+// A start time the server drew less than this long ago is used as it is (it stays valid for 30 days).
+const FRESH_MS = 24 * 60 * 60 * 1000;
+const freshStart = (input) => {
+  const at = parseInt(String(input?.value ?? '').split('.')[0], 36);
+  return Number.isFinite(at) && Date.now() - at < FRESH_MS;
+};
+
 export async function showForms() {
-  for (const box of document.querySelectorAll('[data-cms-form]')) {
-    if (formsDone.has(box)) continue;
-    formsDone.add(box);
-    const slug = box.dataset.cmsForm;
-    if (!/^[a-z0-9][a-z0-9-]{0,59}$/.test(slug ?? '')) continue;
-    let form = box.matches('form.cms-form') ? box : box.querySelector(':scope > form.cms-form');
-    if (form) formsDone.add(form);
-    // A fresh start time for the spam check (the page may have been cached), and the form itself if the server did not draw it.
-    const got = await fetch(`${BASE}/api/form/${slug}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .catch(() => null);
-    if (!got) continue;
-    sectionsStyle();
-    if (!form) {
-      // Built by the server's formHtml, which escapes every value: the same HTML the server puts in pages.
-      const t = document.createElement('template');
-      t.innerHTML = got.html;
-      form = t.content.firstElementChild;
-      if (!form) continue;
-      formsDone.add(form);
-      if (box.tagName === 'FORM') {
-        for (const a of ['id', 'aria-label', 'aria-labelledby']) if (box.hasAttribute(a)) form.setAttribute(a, box.getAttribute(a));
-        box.replaceWith(form);
-      } else box.replaceChildren(form);
-    }
-    const started = form.querySelector('input[name="cms_t"]');
-    if (started) started.value = got.started;
-    form.addEventListener('submit', (e) => sendForm(e, form, slug));
-    // Fields shown only after some answer follow the answers as they change.
-    const follow = () => applyConditions(form);
-    form.addEventListener('change', follow);
-    form.addEventListener('input', follow);
-    follow();
+  const boxes = [...document.querySelectorAll('[data-cms-form]')].filter((box) => !formsDone.has(box));
+  for (const box of boxes) formsDone.add(box);
+  // Every form on the page at once.
+  await Promise.all(boxes.map((box) => showForm(box)));
+}
+
+async function showForm(box) {
+  const slug = box.dataset.cmsForm;
+  if (!/^[a-z0-9][a-z0-9-]{0,59}$/.test(slug ?? '')) return;
+  let form = box.matches('form.cms-form') ? box : box.querySelector(':scope > form.cms-form');
+  if (form) formsDone.add(form);
+  // The form itself if the server did not draw it, and a fresh start time for the spam check if the one it drew
+  // is old (the page may have been cached). A form the server drew just now needs nothing.
+  const got =
+    form && freshStart(form.querySelector('input[name="cms_t"]'))
+      ? {}
+      : await fetch(`${BASE}/api/form/${slug}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null);
+  if (!got) return;
+  sectionsStyle();
+  if (!form) {
+    // Built by the server's formHtml, which escapes every value: the same HTML the server puts in pages.
+    const t = document.createElement('template');
+    t.innerHTML = got.html;
+    form = t.content.firstElementChild;
+    if (!form) return;
+    formsDone.add(form);
+    if (box.tagName === 'FORM') {
+      for (const a of ['id', 'aria-label', 'aria-labelledby']) if (box.hasAttribute(a)) form.setAttribute(a, box.getAttribute(a));
+      box.replaceWith(form);
+    } else box.replaceChildren(form);
   }
+  const started = form.querySelector('input[name="cms_t"]');
+  if (started && got.started) started.value = got.started;
+  form.addEventListener('submit', (e) => sendForm(e, form, slug));
+  // Fields shown only after some answer follow the answers as they change.
+  const follow = () => applyConditions(form);
+  form.addEventListener('change', follow);
+  form.addEventListener('input', follow);
+  follow();
 }
 
 /** The answer a field holds now, as the server compares it: choices as written, a single tick box as "yes" or "no". */
