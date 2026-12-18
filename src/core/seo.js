@@ -352,6 +352,7 @@ export function setupSeo(ctx) {
     // Forms editors built in the dashboard, where the page (or a sections area) has data-cms-form.
     const synced = await ctx.fillComments(faqData(await ctx.fillSynced(out, { lang, draft }), meta), url);
     const withCode = insertCode(await ctx.fillForms(synced), await ctx.siteCode(at.path, { nonce }));
+    if (meta.status === 404 && !draft) ctx.noteNotFound(url);
     return { html: withCode, status: meta.status, preview: !!draft };
   }
 
@@ -562,6 +563,7 @@ export function setupSeo(ctx) {
     const r = await cleanRedirect(await readJson(req));
     if ((await storage.list('redirects/')).length >= MAX_REDIRECTS) throw new HttpError(400, `At most ${MAX_REDIRECTS} redirects`);
     await records.update(redirectPath(r.from), () => ({ ...r, by: user.email, createdAt: Date.now() }));
+    await ctx.forgetNotFound(r.from);
     return json({ id: s.sha256(r.from), ...r }, 201);
   });
   route('DELETE', '/redirects/([a-f0-9]{64})', forTokens('publisher'), async ({ params: [id] }) => {
@@ -579,5 +581,5 @@ export function setupSeo(ctx) {
     return true;
   }
 
-  return { renderPage, metadata, headTags, sitemap, feedAt, redirectFor, importRedirect };
+  return { renderPage, metadata, headTags, sitemap, sitemapGroups, feedAt, redirectFor, importRedirect };
 }

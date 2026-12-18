@@ -1,11 +1,11 @@
 // Screens: Settings and Redirects.
 import { open } from './app.js';
-import { guard, head, input, listOf, row, toast } from './base.js';
+import { ago, guard, head, input, listOf, row, toast } from './base.js';
 import { setUnsavedChanges } from './items.js';
 import { applyAccent, brand, logo, ownAccent } from './session.js';
 import { api } from '../shared/api.js';
 import { pickImage } from '../shared/pickers.js';
-import { button, el, field } from '../shared/ui.js';
+import { button, confirmBox, el, field } from '../shared/ui.js';
 
 export const settingsViews = {
   async Settings() {
@@ -247,7 +247,7 @@ export const settingsViews = {
   },
 
   async Redirects() {
-    const list = await api('/redirects');
+    const [list, missing] = await Promise.all([api('/redirects'), api('/not-found').catch(() => null)]);
     const from = input({ required: true, placeholder: '/old-page or /old-folder/*' });
     const to = input({ required: true, placeholder: '/new-page or https://…' });
     const status = el('select');
@@ -281,8 +281,70 @@ export const settingsViews = {
       await open('Redirects');
       toast('Redirect added.');
     });
+    // Addresses visitors asked for that do not exist, with the pages they most look like.
+    const redirect = (from, target) =>
+      guard(async () => {
+        await api('/redirects', { method: 'POST', body: { from, to: target, status: 301 } });
+        await open('Redirects');
+        toast(`Redirect added: ${from} → ${target}`);
+      });
+    const notFound = missing?.enabled
+      ? el(
+          'section',
+          { className: 'card not-found' },
+          el(
+            'div',
+            { className: 'row spread' },
+            el('h2', { className: 'sub', textContent: `Not found (${missing.total})` }),
+            missing.total
+              ? button(
+                  'Clear the list',
+                  guard(async () => {
+                    if (!(await confirmBox('Clear the list of addresses not found? It fills up again as visitors ask for them.', 'Clear')))
+                      return;
+                    await api('/not-found', { method: 'DELETE' });
+                    await open('Redirects');
+                    toast('List cleared.');
+                  }),
+                )
+              : null,
+          ),
+          el('p', {
+            className: 'hint',
+            textContent: `Addresses visitors asked for that your site does not have, most asked for first. Only the address and how often are kept, never who asked. Addresses not asked for in ${missing.keepDays} days drop off.`,
+          }),
+          missing.addresses.length
+            ? listOf(
+                missing.addresses.map((m) =>
+                  row({
+                    title: m.path,
+                    meta: [`${m.count} ${m.count === 1 ? 'time' : 'times'}`, `last ${ago(new Date(m.last).toISOString())}`],
+                    text: m.suggestions.length ? undefined : 'No page with a similar address: give one yourself.',
+                    actions: [
+                      ...m.suggestions.map((x) => button(`Redirect to ${x.path}`, redirect(m.path, x.path), 'primary')),
+                      button('Other address…', () => {
+                        from.value = m.path;
+                        to.focus();
+                        to.scrollIntoView({ block: 'center' });
+                      }),
+                      button(
+                        'Dismiss',
+                        guard(async () => {
+                          await api(`/not-found/${m.id}`, { method: 'DELETE' });
+                          await open('Redirects');
+                        }),
+                      ),
+                    ],
+                  }),
+                ),
+                '',
+              )
+            : el('p', { className: 'muted', textContent: 'Nothing yet: every address visitors asked for was found.' }),
+        )
+      : null;
     return [
       head('Redirects', 'Send visitors from old addresses to new ones.'),
+      notFound,
       listOf(
         list.map((r) =>
           row({

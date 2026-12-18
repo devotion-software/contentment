@@ -51,6 +51,8 @@ export function toNode(cms, { onError } = {}) {
       return res.end('Server error');
     }
     if (!response) {
+      // The site's own answer: a page it does not have goes into the 404 log (the address only).
+      if (req.method === 'GET') res.once('finish', () => res.statusCode === 404 && cms.notFound?.(request.url));
       if (next) return next();
       res.statusCode = 404;
       return res.end('Not found');

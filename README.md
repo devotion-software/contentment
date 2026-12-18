@@ -863,6 +863,14 @@ handle "not found". Loops, paths under `/cms` and non-https targets are refused.
 (`/blog/*` to `/news/*` sends `/blog/2024/bread` to `/news/2024/bread`), or leave it off to send them all to one page. An exact
 address wins over a folder, and a deeper folder over a shallower one.
 
+**Addresses not found.** The Redirects tab also lists addresses visitors asked for that do not exist, most asked for
+first, each with up to three pages of the site whose address looks like it (the same last part in another folder, or a
+close spelling) and a button to redirect there. Only the address (no query string) and how often it was asked for are
+kept: never who asked or where they came from. Probes for other software (`.php`, `/wp-login`, `.env`...) are left out,
+the list holds at most 1000 addresses, addresses not asked for in 90 days drop off, and adding a redirect takes an
+address off. `toNode` notes your site's own 404 answers, and `renderPage` notes items that do not exist; elsewhere call
+`cms.notFound(url)` where you answer "not found". `notFoundLog: false` turns it off.
+
 ## Moving from WordPress
 
 Declare the collections first (posts, and the categories, tags and authors they point to: see Categories and tags), then

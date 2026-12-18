@@ -1400,3 +1400,7 @@ dl.facts.code-facts dd { overflow: visible; white-space: normal; overflow-wrap: 
 .problems { margin: 4px 0 12px; padding-left: 20px; }
 .problems li { margin: 0 0 6px; }
 .health-page h4 { margin: 16px 0 4px; font-size: 15px; }
+
+/* Redirects: addresses not found. */
+.not-found .row.spread { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.not-found .row.spread h2 { margin: 0; }

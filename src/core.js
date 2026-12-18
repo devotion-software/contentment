@@ -34,6 +34,7 @@ import { setupWordPress } from './core/wordpress.js';
 import { setupSiteSearch, defineSearch } from './core/sitesearch.js';
 import { setupSynced } from './core/synced.js';
 import { setupComments, defineComments } from './core/comments.js';
+import { setupNotFound } from './core/notfound.js';
 import { defineBreakpoints } from './sizes.js';
 import { defineMail } from './mail.js';
 
@@ -175,6 +176,7 @@ export function createCMS({
   search: searchOption = false,
   comments: commentsOption = false,
   maintenance: maintenanceOption,
+  notFoundLog: notFoundLogOption = true,
   passwords,
   updateCheck = false,
   customCode: customCodeOption,
@@ -276,6 +278,7 @@ export function createCMS({
     searchOption: defineSearch(searchOption, collections),
     commentsOption: defineComments(commentsOption, collections),
     maintenanceOption,
+    notFoundLogOption,
     uploadTypes: checkUploadTypes(uploadTypes),
     passwordRules: s.passwordRules(passwords),
     updateCheck: !!updateCheck,
@@ -344,6 +347,7 @@ export function createCMS({
     setupSiteSearch,
     setupSynced,
     setupComments,
+    setupNotFound,
   ])
     Object.assign(ctx, setup(ctx));
   ctx.handle = handle;
@@ -526,6 +530,7 @@ export function createCMS({
     if (ticker) clearInterval(ticker);
     hooks.stop();
     await hooks.settle();
+    await ctx.flushNotFound();
     await records.close();
     await storage.close?.();
   };
@@ -559,6 +564,8 @@ export function createCMS({
     searchSite: (q, options) => ctx.searchSite(q, options),
     /** The published synced blocks by name, for sectionsHtml(value, { synced }). */
     syncedBlocks: (options) => ctx.syncedBlocks(options),
+    /** Notes that a visitor asked for an address that does not exist (for the 404 log on the Redirects screen). */
+    notFound: (url) => ctx.noteNotFound(url),
     /** Maintenance or coming-soon mode: the 503 page for this request, or null when the site is open to it. */
     maintenanceResponse: (request, { ip, context } = {}) =>
       ctx.maintenanceResponse(request, new URL(request.url), async () =>

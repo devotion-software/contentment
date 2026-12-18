@@ -187,6 +187,8 @@ may overwrite filled content, so feed them from `cms.getContent()` / `/cms/api/c
   separately. Fields are translated by default for text, rich, sections, link and image (`translate: false` shares one). Read with
   `cms.find(name, { lang })` / `cms.findBySlug(name, slug, { lang })`. Do not publish a translation unless asked.
 - Redirects live under `/cms/api/redirects` (publisher); `/old/*` to `/new/*` moves a whole folder. Do not create redirects unless asked.
+  Addresses visitors asked for that do not exist are at `/cms/api/not-found` (path and count only); frameworks call
+  `cms.notFound(url)` where they answer 404 (`toNode` and `renderPage` do it themselves).
 - Webhook secrets and preview links are secrets: never print or commit them.
 
 ## Team features (0.12)

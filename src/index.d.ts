@@ -427,6 +427,8 @@ export interface CMSOptions {
   secureCookies?: boolean;
   /** Default 10 MB. */
   maxUploadBytes?: number;
+  /** Keep the list of addresses not found (Redirects screen): path and count only. Default true. */
+  notFoundLog?: boolean;
   /** Maintenance and coming-soon mode (turned on in Settings): the page visitors get, with a data-cms-maintenance element. */
   maintenance?: { template?: string | URL | (() => string | Promise<string>) };
   /** Visitor comments (default off): true for every collection with seo.url. moderation (default true): publishers approve each one. */
@@ -621,6 +623,8 @@ export interface CMS {
     prev: string | null;
     next: string | null;
   } | null>;
+  /** Notes that a visitor asked for an address that does not exist (the 404 log). toNode and renderPage do it themselves. */
+  notFound(url: string | URL): void;
   /** Maintenance or coming-soon mode: the 503 page for this request, or null when the site is open to it (or the person is signed in). */
   maintenanceResponse(request: Request, options?: { ip?: string; context?: unknown }): Promise<Response | null>;
   /** Visitor comments: an item's approved comments and the comment form, as HTML (every value escaped). '' when there is no such published item. */
