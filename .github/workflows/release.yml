@@ -1,9 +1,11 @@
 # Publishes a GitHub release when a version tag is pushed. To release:
 #   1. In CHANGELOG.md, rename "## [Unreleased]" to "## [X.Y.Z] - YYYY-MM-DD", add a new empty
 #      "## [Unreleased]" above it, and update the compare links at the bottom.
-#   2. npm version X.Y.Z --no-git-tag-version, then commit both files.
-#   3. git tag vX.Y.Z && git push origin main vX.Y.Z
-# The release notes are that version's section of CHANGELOG.md.
+#   2. Do the same in docs/upgrading.md: its "## [Unreleased]" becomes "## [X.Y.Z]" (who needs to act, breaking
+#      changes, config changes, steps; "Nothing to do." when there are none).
+#   3. npm version X.Y.Z --no-git-tag-version, then commit the three files.
+#   4. git tag vX.Y.Z && git push origin main vX.Y.Z
+# The release notes are that version's section of CHANGELOG.md, then its upgrade notes.
 name: Release
 
 on:

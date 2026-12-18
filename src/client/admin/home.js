@@ -307,9 +307,19 @@ export async function homeView() {
           el(
             'p',
             { className: 'muted small' },
-            'Ask whoever looks after the site to run ',
+            'Ask whoever looks after the site to read the upgrade notes, back up, then run ',
             el('code', { textContent: 'npm install contentment@latest' }),
-            ' and read the changes first.',
+            '.',
+          ),
+          el(
+            'p',
+            { className: 'small' },
+            el('a', {
+              href: 'https://github.com/devotion-software/contentment/blob/main/docs/upgrading.md',
+              target: '_blank',
+              rel: 'noopener noreferrer',
+              textContent: `How to upgrade to ${data.latest} ↗`,
+            }),
           ),
         );
       else

@@ -558,7 +558,9 @@ version. Each person chooses **Customise** to reorder the widgets (drag, or the 
 and hide them; the layout is kept with their account (in the browser with your own `auth`).
 
 The version widget only checks for newer releases with `updateCheck: true`: the server then asks the npm registry at most
-twice a day. It is off by default, so nothing leaves your server unasked.
+twice a day. It is off by default, so nothing leaves your server unasked. When a newer version is out it links to
+[docs/upgrading.md](docs/upgrading.md): the steps for every upgrade (back up, install, `doctor`, `scan`) and each
+version's own notes (breaking changes, config changes, steps).
 
 ### Site settings (admins)
 
