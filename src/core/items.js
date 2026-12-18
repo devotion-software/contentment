@@ -4,6 +4,7 @@ import * as s from '../security.js';
 import { Conflict } from '../storage.js';
 import { allowsCollection, allowsItem, limitsItems } from '../access.js';
 import { itemUrl, prefixPath } from '../seo.js';
+import { toCsv, parseCsv, cellOf, valueOf } from '../csv.js';
 import {
   cleanItem,
   checkRequired,
@@ -31,6 +32,7 @@ import {
   itemPath,
   json,
   readJson,
+  readBody,
   forTokens,
   COLLECTION_SCOPE,
   ITEM_SCOPE,
@@ -457,6 +459,92 @@ export function setupItems(ctx) {
       .sort((a, b) => (term ? b.createdAt - a.createdAt : b.updatedAt - a.updatedAt || b.createdAt - a.createdAt));
     return json({ total: rows.length, items: await withTranslations(c, rows.slice(offset, offset + PAGE), user) });
   });
+
+  // ---- CSV: a collection to a spreadsheet and back --------------------------------------------------
+
+  const MAX_IMPORT_ROWS = 1000;
+
+  // Every item this person can see, as they see it (their own draft, or what is live).
+  route('GET', '/collections/([a-z][a-z0-9_-]*)/export\\.csv', forTokens('editor', COLLECTION_SCOPE), async ({ user, params: [name] }) => {
+    const c = collectionFor(name);
+    const limited = user.role !== 'admin' && limitsItems(user.scope, c.name);
+    const rows = (await records.list(`items/${c.name}/`))
+      .filter((r) => exists(r) && visibleTo(r, user) && (!limited || allowsItem(user.scope, c.name, r.id, r, ownerOf(user))))
+      .map((r) => describeFor(r, user))
+      .sort((a, b) => a.createdAt - b.createdAt);
+    const fields = [...c.fields.values()];
+    const body = toCsv([
+      ['id', 'slug', 'status', ...fields.map((f) => f.name)],
+      ...rows.map((e) => [e.id, e.slug, e.status, ...fields.map((f) => cellOf(f, e.value?.[f.name]))]),
+    ]);
+    return new Response(body, {
+      headers: {
+        'content-type': 'text/csv; charset=utf-8',
+        'content-disposition': `attachment; filename="${c.name}.csv"`,
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+      },
+    });
+  });
+
+  /**
+   * Rows of a CSV file become new items, each a draft of the person importing, cleaned like any saved value. A row
+   * whose slug an item already has is skipped, so importing a file twice adds nothing twice. ?dryRun=1 only checks.
+   * Reports { added, skipped, errors: [{ row, error }] }; with any error nothing is added.
+   */
+  route(
+    'POST',
+    '/collections/([a-z][a-z0-9_-]*)/import',
+    forTokens('editor', NEW_ITEM_SCOPE),
+    async ({ req, url, user, params: [name] }) => {
+      const c = collectionFor(name);
+      const dryRun = url.searchParams.get('dryRun') === '1';
+      let table;
+      try {
+        table = parseCsv(await readBody(req, 4 * 1024 * 1024));
+      } catch (e) {
+        throw e instanceof HttpError ? e : new HttpError(400, `This is not a CSV file: ${e.message}`);
+      }
+      const [head = [], ...lines] = table;
+      if (!lines.length) throw new HttpError(400, 'The file has no rows under its heading row');
+      if (lines.length > MAX_IMPORT_ROWS) throw new HttpError(400, `A file can add at most ${MAX_IMPORT_ROWS} items at once`);
+      const names = head.map((h) => h.trim());
+      const fields = [...c.fields.values()].filter((f) => names.includes(f.name));
+      if (!fields.length) throw new HttpError(400, `The heading row names none of the fields (${[...c.fields.keys()].join(', ')})`);
+      const unknown = names.filter((n) => n && !['id', 'slug', 'status'].includes(n) && !c.fields.has(n));
+      const errors = [];
+      const planned = [];
+      const slugs = new Set();
+      for (const [i, cells] of lines.entries()) {
+        const at = (n) => cells[names.indexOf(n)] ?? '';
+        try {
+          const raw = Object.fromEntries(fields.map((f) => [f.name, valueOf(f, at(f.name))]));
+          const clean = cleanItem(c, raw, richOpts);
+          const slug = slugify(at('slug') || clean[c.titleField]);
+          if (!slug) throw new HttpError(400, 'It has no title or slug');
+          if (slugs.has(slug)) throw new HttpError(400, `The slug ${slug} is in the file twice`);
+          slugs.add(slug);
+          planned.push({ row: i + 2, slug, clean, existed: !!(await records.read(slugKey(c, slug))) });
+        } catch (e) {
+          errors.push({ row: i + 2, error: e.message });
+        }
+      }
+      const skipped = planned.filter((p) => p.existed).map((p) => ({ row: p.row, slug: p.slug }));
+      const toAdd = planned.filter((p) => !p.existed);
+      if (dryRun || errors.length) return json({ dryRun, added: dryRun && !errors.length ? toAdd.length : 0, skipped, errors, unknown });
+      for (const p of toAdd) {
+        const id = randomBytes(12).toString('hex');
+        const slug = await claimSlug(c, p.slug, id);
+        const row = setOwnDraft(
+          { id, slug, createdAt: Date.now(), createdBy: ownerOf(user), rev: 0, releases: [], drafts: {} },
+          p.clean,
+          user,
+        );
+        await records.create(itemPath(c.name, id), row);
+      }
+      return json({ dryRun, added: toAdd.length, skipped, errors, unknown });
+    },
+  );
 
   /** The row, if it exists and this person can see something of it. */
   const seeable = (row, user) => {

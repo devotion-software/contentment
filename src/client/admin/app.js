@@ -1,6 +1,6 @@
 // The signed-in dashboard: the menu, addresses for each screen, and moving between them.
 import { canPublish, role, view } from './access.js';
-import { ICONS, ago, app, guard, head, icon, input, itemValue, listOf, notice, row, statusBadge } from './base.js';
+import { ICONS, ago, app, guard, head, icon, input, itemValue, listOf, notice, row, statusBadge, toast } from './base.js';
 import { collections } from './data.js';
 import { reviewBadge, shareBadges } from './drafts.js';
 import { titleOf } from './fields.js';
@@ -12,7 +12,7 @@ import { views } from './views.js';
 import { api } from '../shared/api.js';
 import { BASE } from '../shared/env.js';
 import { signOutButton } from '../shared/history.js';
-import { button, confirmBox, el } from '../shared/ui.js';
+import { button, confirmBox, el, modal } from '../shared/ui.js';
 
 // Collections get their own keys, so one named "media" or "users" never replaces a built-in screen.
 export const NAMES = { Content: 'Text content', SEO: 'SEO', Users: 'People' };
@@ -22,6 +22,7 @@ for (const c of collections) {
   labels[key] = Object.values(labels).includes(c.label) ? `${c.label} (collection)` : c.label;
   views[key] = async () => {
     const at = (state[c.name] ??= { search: '', offset: 0, arrange: false });
+    at.selected ??= new Map();
     // Someone limited to chosen items of this collection cannot add new ones.
     const canAdd = role === 'admin' || !me.user.scope?.items?.[c.name]?.ids;
     // Nested collections switch between the list and the arrangement (what sits inside what).
@@ -74,12 +75,138 @@ for (const c of collections) {
           await open(`collection:${c.name}`);
         }),
       );
+    // Several items at once: ticked items keep their place while paging, and each action runs item by item, so one
+    // that cannot be changed (no draft of yours, changed meanwhile) does not stop the rest.
+    const selBar = el('div', { className: 'sel-bar', role: 'region', ariaLabel: 'Selected items' });
+    /** A message with a list of lines under it, and an OK button. */
+    const tell = (title, lines) =>
+      modal(title, (done) => [
+        el('ul', {}, ...lines.map((l) => el('li', { textContent: l }))),
+        el(
+          'div',
+          { className: 'row' },
+          button('OK', () => done(true), 'primary'),
+        ),
+      ]);
+    const bulk = (label, verb, run) =>
+      button(
+        label,
+        guard(async () => {
+          const picked = [...at.selected.values()];
+          if (verb === 'deleted') {
+            const ask = me.bin
+              ? `Delete ${picked.length} ${picked.length === 1 ? 'item' : 'items'}? They go to the bin for ${me.bin} days.`
+              : `Delete ${picked.length} ${picked.length === 1 ? 'item' : 'items'}? This cannot be undone.`;
+            if (!(await confirmBox(ask, 'Delete'))) return;
+          }
+          const failed = [];
+          for (const item of picked) {
+            try {
+              await run(item);
+              at.selected.delete(item.id);
+            } catch (e) {
+              failed.push(`${titleOf(c, itemValue(item))}: ${e.message}`);
+            }
+          }
+          await open(key);
+          const done = picked.length - failed.length;
+          if (failed.length) await tell(`${done} done. These were left as they were:`, failed);
+          else toast(`${verb[0].toUpperCase()}${verb.slice(1)}: ${done} ${done === 1 ? 'item' : 'items'}.`);
+        }),
+        verb === 'deleted' ? 'danger' : undefined,
+      );
+    const at_ = (item) => `/collections/${c.name}/items/${item.id}`;
+    const drawSel = () => {
+      const n = at.selected.size;
+      selBar.hidden = !n;
+      if (!n) return selBar.replaceChildren();
+      const parts = [
+        el('strong', { textContent: `${n} selected` }),
+        canPublish ? bulk('Publish', 'published', (it) => api(`${at_(it)}/publish`, { method: 'POST', body: { rev: it.rev } })) : null,
+        canPublish
+          ? bulk('Unpublish', 'unpublished', (it) => api(`${at_(it)}/unpublish`, { method: 'POST', body: { rev: it.rev } }))
+          : null,
+        canPublish
+          ? null
+          : bulk('Ask for review', 'sent for review', (it) => api(`${at_(it)}/review`, { method: 'POST', body: { rev: it.rev } })),
+        bulk('Delete', 'deleted', (it) => api(at_(it), { method: 'DELETE', body: { rev: it.rev } })),
+        button('Clear', () => {
+          at.selected.clear();
+          for (const b of document.querySelectorAll('.item-pick')) b.checked = false;
+          drawSel();
+        }),
+      ];
+      selBar.replaceChildren(...parts.filter(Boolean));
+    };
+    drawSel();
+    const pick = (item) => {
+      const box = el('input', {
+        type: 'checkbox',
+        className: 'item-pick',
+        checked: at.selected.has(item.id),
+        ariaLabel: `Select ${titleOf(c, itemValue(item))}`,
+      });
+      box.onchange = () => {
+        if (box.checked) at.selected.set(item.id, item);
+        else at.selected.delete(item.id);
+        drawSel();
+      };
+      return el('label', { className: 'pick' }, box);
+    };
+    // A spreadsheet of the items, and new items from one.
+    const exportCsv = el('a', {
+      className: 'button',
+      href: `${BASE}/api/collections/${c.name}/export.csv`,
+      download: `${c.name}.csv`,
+      textContent: 'Export CSV',
+    });
+    const csvFile = input({ type: 'file', accept: '.csv,text/csv', hidden: true });
+    csvFile.onchange = guard(async () => {
+      const f = csvFile.files[0];
+      csvFile.value = '';
+      if (!f) return;
+      const text = await f.text();
+      const path = `/collections/${c.name}/import`;
+      const check = await api(`${path}?dryRun=1`, { method: 'POST', body: text, raw: true, busy: 'Checking…' });
+      const lines = [
+        ...check.errors.map((e) => `Row ${e.row}: ${e.error}`),
+        ...(check.skipped.length ? [`${check.skipped.length} already here (same slug), so left out.`] : []),
+        ...(check.unknown?.length ? [`Columns that are not fields, left out: ${check.unknown.join(', ')}`] : []),
+      ];
+      if (check.errors.length) return tell('Nothing was imported. Fix these rows and try again:', lines);
+      if (!check.added) return tell('There is nothing new to add.', lines);
+      const ask = `Add ${check.added} ${check.added === 1 ? 'item' : 'items'} as drafts of yours?`;
+      const go = await modal(ask, (done) => [
+        el('ul', {}, ...lines.map((l) => el('li', { textContent: l }))),
+        el(
+          'div',
+          { className: 'row' },
+          button('Cancel', () => done(null)),
+          button('Import', () => done(true), 'primary'),
+        ),
+      ]);
+      if (!go) return;
+      const got = await api(path, { method: 'POST', body: text, raw: true, busy: 'Importing…' });
+      at.offset = 0;
+      await open(key);
+      toast(`Imported ${got.added} ${got.added === 1 ? 'item' : 'items'} as drafts.`);
+    });
+    const importCsv = canAdd ? button('Import CSV…', () => csvFile.click()) : null;
     return [
-      head(labels[key], total ? `${total} ${total === 1 ? 'item' : 'items'}` : null, canAdd ? button('New', edit(null), 'primary') : null),
+      head(
+        labels[key],
+        total ? `${total} ${total === 1 ? 'item' : 'items'}` : null,
+        exportCsv,
+        importCsv,
+        csvFile,
+        canAdd ? button('New', edit(null), 'primary') : null,
+      ),
       el('div', { className: 'toolbar' }, switcher, search),
+      selBar,
       listOf(
         items.map((item) =>
           row({
+            lead: pick(item),
             title: titleOf(c, itemValue(item)),
             badges: [statusBadge(item), reviewBadge(item), ...shareBadges(item), ...translationBadges(item)],
             meta: [item.slug, item.updatedAt ? `Changed ${ago(item.updatedAt)}` : null],

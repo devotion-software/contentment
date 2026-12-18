@@ -304,6 +304,24 @@ const post = await cms.findBySlug('posts', 'hot-cross-buns');
 The browser can use `/cms/api/public/posts?where.category=news&sort=-date&limit=10` and
 `/cms/api/public/posts/<slug>`. Only published items are returned, and **all of them are public**.
 
+### Many items at once, and spreadsheets
+
+On a collection's screen in the dashboard, tick items to publish, unpublish or delete them together (editors, who
+cannot publish, ask for a review instead). Each item is done on its own, so one that cannot be changed (no draft of
+yours to publish, say) is listed afterwards and the rest go ahead.
+
+**Export CSV** downloads every item you can see, as you see it: columns `id`, `slug`, `status`, then one per field.
+Text, numbers, dates and choices are written as they are, `true`/`false` for yes-or-no fields, rich text as HTML,
+related items as ids separated by spaces, and pictures, links, lists and sections as JSON. Cells a spreadsheet would
+treat as a formula start with an apostrophe.
+
+**Import CSV** adds items from such a file (or any file whose heading row names fields; `id` and `status` are ignored).
+Each row becomes a new draft of yours, cleaned and checked like anything saved through the API. A row whose slug an
+item already has is left out, so importing the same file twice adds nothing twice. The dashboard checks the whole file
+first: if any row has a problem, nothing is added and the rows are listed. Up to 1000 rows a file. The API is
+`GET /cms/api/collections/<name>/export.csv` and `POST /cms/api/collections/<name>/import` (the CSV as the body;
+`?dryRun=1` only checks).
+
 ### Nested collections: menus, chapters, categories
 
 `nested: true` lets items sit inside other items, as deep as you like (`nested: { maxDepth: 2 }` limits it):

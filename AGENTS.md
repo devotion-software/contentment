@@ -77,6 +77,8 @@ field of posts) gets archive pages, served by Contentment (`?page=2`) or by fram
 Visitor search: `search: true` serves `/search` (published pages and items with `seo.url`); `data-cms-search="/search"` puts a box on any page;
 frameworks use `cms.searchSite(q, { page })` and must show its `title` and `snippet` as text.
 Changing fields later is safe: the index rebuilds itself. Removing a field does not delete stored data.
+Collections export to CSV and import from it as drafts (dashboard, or `GET .../collections/<name>/export.csv` and
+`POST .../collections/<name>/import?dryRun=1`); never bypass the import's checks by writing rows yourself.
 Query on the server with `await cms.find(name, { where, search, sort, limit, offset })` and `cms.findBySlug(name, slug)`.
 
 ## SEO and server rendering (easy to forget)
