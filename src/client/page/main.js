@@ -4,6 +4,7 @@ import { ALWAYS_CHECK } from '../config.js';
 import { renderCollections } from './collections.js';
 import { load, paintAll, putContent, watch } from './content.js';
 import { showForms } from './forms.js';
+import { showSearch } from './search.js';
 import { api, setCsrf } from '../shared/api.js';
 
 export async function init() {
@@ -16,8 +17,10 @@ export async function init() {
   const forms = () => showForms().catch((e) => console.warn('[contentment]', e.message));
   await showCollections();
   forms();
+  const search = () => showSearch().catch((e) => console.warn('[contentment]', e.message));
+  search();
   // Lists, and forms in sections, that are drawn after load.
-  new MutationObserver(() => (showCollections(), forms())).observe(document.body, { childList: true, subtree: true });
+  new MutationObserver(() => (showCollections(), forms(), search())).observe(document.body, { childList: true, subtree: true });
   if (me.user) return (await import('./editor.js')).startEditor(me);
   const visit = async () => {
     await load('/content', (found) => {

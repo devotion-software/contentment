@@ -4,41 +4,12 @@
  * at a time (?page=2). Contentment serves these pages inside a template, like the pages option; frameworks call
  * cms.archive(path) instead. cms.terms(name) gives the terms with how many published items each has.
  */
-import { readFileSync } from 'node:fs';
 import { parseDocument } from 'htmlparser2';
 import { findOne, findAll, appendChild } from 'domutils';
 import render from 'dom-serializer';
 import { escapeHtml, itemUrl, matchItem, prefixPath, splitLang } from '../seo.js';
 import { relationIds } from '../collections.js';
-
-const DEFAULT_TEMPLATE = (base) => `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title></title>
-<style>
-  body { margin: 0; font: 17px/1.6 system-ui, sans-serif; color: #1d232b; background: #fff; }
-  main { max-width: 760px; margin: 0 auto; padding: 48px 20px 80px; }
-  h1 { font-size: clamp(30px, 5vw, 44px); line-height: 1.15; margin: 0 0 24px; }
-  .cms-archive { list-style: none; padding: 0; } .cms-archive li { margin: 0 0 12px; }
-  .cms-pager { display: flex; gap: 16px; align-items: center; margin-top: 32px; }
-</style>
-<script src="${base}/client.js" defer></script>
-</head>
-<body>
-<main data-cms-archive></main>
-</body>
-</html>`;
-
-function loadTemplate(t, base, name) {
-  if (t === undefined) return () => DEFAULT_TEMPLATE(base);
-  if (typeof t === 'function') return t;
-  const html = typeof t === 'string' && t.includes('<') ? t : readFileSync(t, 'utf8');
-  if (!html.includes('data-cms-archive'))
-    throw new TypeError(`Collection "${name}": archive.template needs an element with data-cms-archive, where the list goes`);
-  return () => html;
-}
+import { loadTemplate } from './templates.js';
 
 // A copy: appending a node takes it out of the list it came from.
 const nodes = (html) => [...parseDocument(html).children];
@@ -47,7 +18,9 @@ const attr = (name) => (n) => n.attribs && Object.hasOwn(n.attribs, name);
 export function setupArchives(ctx) {
   const { collections, languages, base } = ctx;
   const taxonomies = [...collections.values()].filter((c) => c.archive);
-  const templates = new Map(taxonomies.map((c) => [c.name, loadTemplate(c.archive.template, base, c.name)]));
+  const templates = new Map(
+    taxonomies.map((c) => [c.name, loadTemplate(c.archive.template, base, 'data-cms-archive', `Collection "${c.name}": archive.template`)]),
+  );
 
   /** How many published items each term holds: Map(term id -> count). */
   async function counts(c, { draft = false } = {}) {

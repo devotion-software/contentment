@@ -539,6 +539,26 @@ cloud; terms read through `cms.find`, `/cms/api/public/<name>` and page lists ca
 
 Any list can skip items with `data-cms-offset="20"` (`offset` in the API).
 
+### Search for visitors
+
+`search: true` gives visitors a search page at `/search` (mount `toNode(cms)` before your routes):
+
+```js
+createCMS({ search: true });
+// or: search: { path: '/find', collections: ['posts', 'site-pages'], perPage: 10, template: './search.html' }
+```
+
+It searches published pages made on the Pages screen and the published items of every collection with `seo.url` (or
+the ones you list), through their text, rich text and sections. A result must hold every word typed; titles count most.
+Drafts are never found. The page is the template (by default a plain one) with its `data-cms-search` element filled
+with a search box, the results (title, link and a piece of text around the words) and Previous/Next page links; it is
+`noindex`, and every value on it is escaped. Each visitor address may search 30 times a minute.
+
+Put a search box anywhere with `<div data-cms-search="/search"></div>`: the page script draws the box, and on a page with
+`?q=` in its address, the results too (from `GET /cms/api/site-search?q=...&page=2`). Frameworks render their own
+results page with `await cms.searchSite(q, { page, lang })`: `{ query, results: [{ title, url, snippet, collection }],
+total, page, pages, prev, next }`. Show `title` and `snippet` as text.
+
 ### Custom CSS and code snippets (admins)
 
 The dashboard's **Code** screen (`/cms/admin/code`, admins only) has two parts.

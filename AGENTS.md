@@ -74,6 +74,8 @@ Reserved field names: `id slug createdAt publishedAt modifiedAt lang`. Names: co
 Categories and tags: a collection with `seo: { url: '/category/{slug}' }` and `archive: { of: 'posts', field: 'category' }` (a relation
 field of posts) gets archive pages, served by Contentment (`?page=2`) or by frameworks with `cms.archive(path, { page })`
 (`archive.serve: false`); `cms.terms(name)` lists terms with `url` and `count`. Do not hand-build archive pages when this fits.
+Visitor search: `search: true` serves `/search` (published pages and items with `seo.url`); `data-cms-search="/search"` puts a box on any page;
+frameworks use `cms.searchSite(q, { page })` and must show its `title` and `snippet` as text.
 Changing fields later is safe: the index rebuilds itself. Removing a field does not delete stored data.
 Query on the server with `await cms.find(name, { where, search, sort, limit, offset })` and `cms.findBySlug(name, slug)`.
 

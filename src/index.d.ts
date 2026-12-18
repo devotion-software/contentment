@@ -421,6 +421,19 @@ export interface CMSOptions {
   /** Default 10 MB. */
   maxUploadBytes?: number;
   /**
+   * A search page for visitors (default off). true: /search over the Pages screen's pages and every collection with
+   * seo.url. collections must have seo.url; perPage 1 to 50 (default 10); template has a data-cms-search element.
+   */
+  search?:
+    | boolean
+    | {
+        path?: string;
+        collections?: string[];
+        perPage?: number;
+        serve?: boolean;
+        template?: string | URL | ((data: { query: string }) => string | Promise<string>);
+      };
+  /**
    * Deleted items, pages and files wait in the bin for this many days (1 to 365, default 30) and can be restored;
    * then they are erased. false: deleting erases at once.
    */
@@ -596,6 +609,20 @@ export interface CMS {
     prev: string | null;
     next: string | null;
   } | null>;
+  /** Visitor search: published pages and items matching every word of q, best first. Show title and snippet as text. */
+  searchSite(
+    q: string,
+    options?: { page?: number; lang?: string },
+  ): Promise<{
+    query: string;
+    results: { title: string; url: string; snippet: string; collection: string }[];
+    total: number;
+    page: number;
+    pages: number;
+    perPage: number;
+    prev: string | null;
+    next: string | null;
+  }>;
   /** A taxonomy's published terms, each with its archive's url and count (published items). */
   terms(name: string, options?: { lang?: string }): Promise<(Item & { count: number; url: string })[]>;
   /** Where an old address should go, if a redirect was set up in the dashboard. */

@@ -31,6 +31,7 @@ import { setupForms } from './core/forms.js';
 import { setupBin } from './core/bin.js';
 import { setupArchives } from './core/archives.js';
 import { setupWordPress } from './core/wordpress.js';
+import { setupSiteSearch, defineSearch } from './core/sitesearch.js';
 import { defineBreakpoints } from './sizes.js';
 import { defineMail } from './mail.js';
 
@@ -123,6 +124,7 @@ const STATIC = {
   '/client/admin/viewer.js': [join(HERE, 'client/admin/viewer.js'), 'text/javascript'],
   '/client/admin/views.js': [join(HERE, 'client/admin/views.js'), 'text/javascript'],
   '/client/page/collections.js': [join(HERE, 'client/page/collections.js'), 'text/javascript'],
+  '/client/page/search.js': [join(HERE, 'client/page/search.js'), 'text/javascript'],
   '/client/page/content.js': [join(HERE, 'client/page/content.js'), 'text/javascript'],
   '/client/page/editor.js': [join(HERE, 'client/page/editor.js'), 'text/javascript'],
   '/client/page/forms.js': [join(HERE, 'client/page/forms.js'), 'text/javascript'],
@@ -161,6 +163,7 @@ export function createCMS({
   maxUploadBytes = 10 * 1024 * 1024,
   uploadTypes = s.UPLOAD_GROUPS,
   bin: binOption = { days: 30 },
+  search: searchOption = false,
   passwords,
   updateCheck = false,
   customCode: customCodeOption,
@@ -259,6 +262,7 @@ export function createCMS({
     secureCookies,
     maxUploadBytes,
     binDays: defineBin(binOption),
+    searchOption: defineSearch(searchOption, collections),
     uploadTypes: checkUploadTypes(uploadTypes),
     passwordRules: s.passwordRules(passwords),
     updateCheck: !!updateCheck,
@@ -324,6 +328,7 @@ export function createCMS({
     setupBin,
     setupArchives,
     setupWordPress,
+    setupSiteSearch,
   ])
     Object.assign(ctx, setup(ctx));
   ctx.handle = handle;
@@ -466,7 +471,7 @@ export function createCMS({
           auth ? await ctx.externalSession(req, context) : await ctx.session(req, ip),
         );
         if (hidden) return hidden;
-        return (await ctx.servePage(req, url)) ?? (await ctx.serveArchive(req, url));
+        return (await ctx.servePage(req, url)) ?? (await ctx.serveArchive(req, url)) ?? (await ctx.serveSearch(req, url, ip));
       } catch (e) {
         console.error('[contentment] could not show a page:', e);
         return null;
@@ -528,6 +533,8 @@ export function createCMS({
     archive: (path, options) => ctx.archive(path, options),
     /** A taxonomy's published terms, each with url and count (its published items). */
     terms: (name, options) => ctx.terms(name, options),
+    /** Visitor search (the search option): published pages and items matching every word, best first. */
+    searchSite: (q, options) => ctx.searchSite(q, options),
     createUser: ctx.createUser,
     checkStorage,
     exportBundle: ctx.exportBundle,
