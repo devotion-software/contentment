@@ -1,5 +1,6 @@
 // The pieces the page editor and the dashboard build their screens from: elements, buttons, dialogs, confirmation
 // messages and the busy indicator. Dialogs and the editing bar live in a shadow root, away from the site's CSS.
+import { el, button } from './dom.js';
 
 // ---- Busy indicator: a moving line along the top and a small label, while something is being sent ----------
 // Shown only after a moment, so quick saves do not flicker; several at once show the latest label.
@@ -42,12 +43,7 @@ export function drawBusy(quiet = false) {
   busyBox.querySelector('.busy-text').textContent = jobs.at(-1).label;
 }
 
-export const el = (tag, props = {}, ...kids) => {
-  const n = Object.assign(document.createElement(tag), props);
-  n.append(...kids.filter((k) => k != null));
-  return n;
-};
-export const button = (label, onclick, cls = '') => el('button', { type: 'button', textContent: label, onclick, className: cls });
+export { el, button };
 
 export const UI_CSS = `
     :host, .cms-ui { font: 14px/1.4 system-ui, sans-serif; color: #17202a; }

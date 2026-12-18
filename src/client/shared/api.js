@@ -1,6 +1,5 @@
 // Calls to the CMS's API, with the session's CSRF token.
 import { BASE } from './env.js';
-import { working } from './ui.js';
 
 export let csrf = null;
 /**
@@ -11,7 +10,14 @@ export async function api(path, { method = 'GET', body, raw, withHeaders, busy }
   const headers = {};
   if (csrf) headers['x-csrf-token'] = csrf;
   if (body !== undefined && !raw) headers['content-type'] = 'application/json';
-  const stop = method !== 'GET' || busy ? working(busy ?? (method === 'DELETE' ? 'Deleting…' : 'Saving…')) : null;
+  // The indicator comes with the editor's interface, loaded only when something is sent (visitors rarely do).
+  const stop =
+    method !== 'GET' || busy
+      ? await import('./ui.js').then(
+          (ui) => ui.working(busy ?? (method === 'DELETE' ? 'Deleting…' : 'Saving…')),
+          () => null,
+        )
+      : null;
   try {
     const res = await fetch(BASE + '/api' + path, {
       method,
@@ -30,4 +36,25 @@ export async function api(path, { method = 'GET', body, raw, withHeaders, busy }
 /** Sets the CSRF token sent with changes (from /me). */
 export function setCsrf(token) {
   csrf = token;
+}
+
+/**
+ * Runs fn over every item of a list, a few requests at a time (each still checked on its own by the server).
+ * Resolves, in the list's order, to { item, ok, value } or { item, ok: false, error }.
+ */
+export async function inTurns(list, fn, size = 5) {
+  const out = new Array(list.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < list.length) {
+      const i = next++;
+      try {
+        out[i] = { item: list[i], ok: true, value: await fn(list[i]) };
+      } catch (error) {
+        out[i] = { item: list[i], ok: false, error };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(size, list.length) }, worker));
+  return out;
 }

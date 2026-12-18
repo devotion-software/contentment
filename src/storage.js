@@ -45,6 +45,11 @@ export function byteRange(header, size) {
  * What stream() answers: null when missing, else { size, etag?, notModified?, unsatisfiable?, start, end, partial,
  * body (a web ReadableStream or a Buffer) }. This one cuts the part out of a body already in memory.
  */
+// The parts of an S3 listing read for each object, built once.
+const S3_TAGS = Object.fromEntries(
+  ['Key', 'ETag', 'LastModified', 'IsTruncated', 'NextContinuationToken'].map((n) => [n, new RegExp(`<${n}>([^<]*)</${n}>`)]),
+);
+
 export function partOf(body, range, etag) {
   const r = byteRange(range, body.length);
   if (r?.unsatisfiable) return { size: body.length, etag, unsatisfiable: true };
@@ -313,7 +318,7 @@ function s3Storage({ bucket, accessKeyId, secretAccessKey, sessionToken, region 
         if (!res.ok) throw await failed(res, 'list');
         const body = await res.text();
         const tag = (part, name) => {
-          const m = new RegExp(`<${name}>([^<]*)</${name}>`).exec(part);
+          const m = S3_TAGS[name].exec(part);
           return m && xml(m[1]);
         };
         for (const [, part] of body.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {

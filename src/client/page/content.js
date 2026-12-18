@@ -2,7 +2,7 @@
 import { BREAKPOINTS } from '../config.js';
 import { api } from '../shared/api.js';
 import { BASE, HERE, PREVIEW, picture } from '../shared/env.js';
-import { el } from '../shared/ui.js';
+import { el } from '../shared/dom.js';
 
 // ---- Content on the page -------------------------------------------------
 // Which language this page is in (see HERE). Translations of page text are stored as "key@fr".

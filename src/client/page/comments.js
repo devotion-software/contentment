@@ -1,7 +1,7 @@
 // Visitor comments on a page: drawn here where the server did not (data-cms-comments without data-cms-rendered), and
 // sent without leaving the page. Everything shown is text, never HTML.
 import { api } from '../shared/api.js';
-import { el } from '../shared/ui.js';
+import { el } from '../shared/dom.js';
 
 const done = new WeakSet();
 

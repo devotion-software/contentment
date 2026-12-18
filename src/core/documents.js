@@ -22,7 +22,19 @@ import {
 } from './shared.js';
 import { ITEMS } from './items.js';
 import { splitKey } from '../sizes.js';
-import { ownerOf, draftsOf, personal, canSee, checkOwnRev, setOwnDraft, empty, describeFor, describeAll, parseShare } from './drafts.js';
+import {
+  ownerOf,
+  draftsOf,
+  requestedReviews,
+  personal,
+  canSee,
+  checkOwnRev,
+  setOwnDraft,
+  empty,
+  describeFor,
+  describeAll,
+  parseShare,
+} from './drafts.js';
 
 export function setupDocuments(ctx) {
   const { route, storage, records, collections, languages, hooks, richOpts, publicAge } = ctx;
@@ -61,25 +73,23 @@ export function setupDocuments(ctx) {
     const out = [];
     for (const r of (await records.list('entries/')).filter(exists)) {
       if (!mine && !allowsPage(user.scope, r.key)) continue;
-      for (const [owner, d] of Object.entries(draftsOf(r)))
-        if (d.review?.state === 'requested')
-          out.push({ kind: 'page', key: r.key, title: r.key, ...d.review, by: owner, stale: d.review.rev !== d.rev });
+      for (const [owner, d] of requestedReviews(r))
+        out.push({ kind: 'page', key: r.key, title: r.key, ...d.review, by: owner, stale: d.review.rev !== d.rev });
     }
     for (const c of collections.values()) {
       if (!mine && !allowsCollection(user.scope, c.name)) continue;
       for (const r of (await records.list(`items/${c.name}/`)).filter(exists)) {
         if (!mine && !allowsItem(user.scope, c.name, r.id, r, ownerOf(user))) continue;
-        for (const [owner, d] of Object.entries(draftsOf(r)))
-          if (d.review?.state === 'requested')
-            out.push({
-              kind: 'item',
-              collection: c.name,
-              id: r.id,
-              title: String(d.value?.[c.titleField] ?? r.slug),
-              ...d.review,
-              by: owner,
-              stale: d.review.rev !== d.rev,
-            });
+        for (const [owner, d] of requestedReviews(r))
+          out.push({
+            kind: 'item',
+            collection: c.name,
+            id: r.id,
+            title: String(d.value?.[c.titleField] ?? r.slug),
+            ...d.review,
+            by: owner,
+            stale: d.review.rev !== d.rev,
+          });
       }
     }
     return json(out.sort((a, b) => b.at - a.at));

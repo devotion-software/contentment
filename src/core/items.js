@@ -84,11 +84,19 @@ export function setupItems(ctx) {
       .pop()
       .replace(/\.json$/, '');
     const path = itemPath(c.name, id);
-    for (const lang of [null, ...(languages?.others ?? [])]) {
-      const at = lang ? translationPath(c.name, lang, id) : path;
-      for (let attempt = 0; attempt < 5; attempt++) {
-        const row = await records.read(path);
-        const tr = lang ? await records.read(at) : null;
+    const langs = [null, ...(languages?.others ?? [])];
+    const same = async (k, before) => {
+      const now = await records.read(k);
+      return now === before || JSON.stringify(now) === JSON.stringify(before);
+    };
+    for (let attempt = 0; attempt < 5; attempt++) {
+      // The item is read once for every language.
+      const row = await records.read(path);
+      const trs = await Promise.all(langs.map((lang) => (lang ? records.read(translationPath(c.name, lang, id)) : null)));
+      let clash = false;
+      for (const [i, lang] of langs.entries()) {
+        const at = lang ? translationPath(c.name, lang, id) : path;
+        const tr = trs[i];
         const doc = indexDoc(c, row, Date.now(), { translation: translationValue(tr) ?? undefined });
         // The item's own row also holds what the dashboard searches, drafts included.
         if (doc && !lang) doc.dashboard = dashboardText(row);
@@ -96,15 +104,25 @@ export function setupItems(ctx) {
         const coming = exists(tr) ? tr.releases.filter((v) => v.publishAt > Date.now()).map((v) => v.publishAt) : [];
         if (doc && coming.length) doc.nextAt = Math.min(doc.nextAt ?? Infinity, ...coming);
         try {
-          await storage.index.sync(at, doc);
+          // Rows already made from the same doc stay as they are: a draft saved leaves the other languages' rows alone.
+          await storage.index.sync(at, doc, s.sha256(JSON.stringify(doc)));
         } catch (e) {
           if (!(e instanceof Conflict)) throw e;
-          continue;
+          clash = true;
         }
-        const same = async (k, before) => JSON.stringify(await records.read(k)) === JSON.stringify(before);
-        if ((await same(path, row)) && (!lang || (await same(at, tr)))) break;
       }
+      // Changed meanwhile: index it again as it is now.
+      if (
+        !clash &&
+        (await same(path, row)) &&
+        (await Promise.all(langs.map((lang, i) => !lang || same(translationPath(c.name, lang, id), trs[i])))).every(Boolean)
+      )
+        break;
     }
+  }
+  /** Indexes many items, a few at a time. */
+  async function reindexEach(c, keys) {
+    for (let i = 0; i < keys.length; i += 12) await Promise.all(keys.slice(i, i + 12).map(({ key }) => reindex(c, key)));
   }
 
   // Every write to an item or a translation (a draft saved, shared or discarded too) brings its index rows up to date.
@@ -135,7 +153,7 @@ export function setupItems(ctx) {
           );
           if ((await records.read(path))?.hash === hash) return;
           await storage.index.clear(c.name);
-          for (const { key } of await storage.list(`items/${c.name}/`)) await reindex(c, key);
+          await reindexEach(c, await storage.list(`items/${c.name}/`));
           await records.update(path, () => ({ hash }));
         })().catch((e) => {
           prepared.delete(c.name);
@@ -151,7 +169,7 @@ export function setupItems(ctx) {
     if (!storage.index) return;
     for (const c of collections.values()) {
       await storage.index.clear(c.name);
-      for (const { key } of await storage.list(`items/${c.name}/`)) await reindex(c, key);
+      await reindexEach(c, await storage.list(`items/${c.name}/`));
     }
   }
 
@@ -482,6 +500,8 @@ export function setupItems(ctx) {
     const c = collectionFor(name);
     const term = (url.searchParams.get('search') ?? '').toLowerCase();
     const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0);
+    // limit: how many on a page, up to 200 (the dashboard reads every page made there at once).
+    const size = Math.min(200, Math.max(1, Math.floor(Number(url.searchParams.get('limit'))) || PAGE));
     // Someone limited to some items sees only those, so the list is read whole and filtered.
     const limited = user.role !== 'admin' && limitsItems(user.scope, c.name);
     const theirs = (r) => !limited || allowsItem(user.scope, c.name, r.id, r, ownerOf(user));
@@ -489,7 +509,7 @@ export function setupItems(ctx) {
       // No search: order by last change using the listing alone and read only the rows on this page.
       const names = (await records.keys(`items/${c.name}/`)).slice().sort((a, b) => b.modified - a.modified || (a.key < b.key ? 1 : -1));
       // Items nobody has published and whose drafts are not shared with this person stay out of sight.
-      const page = (await records.readMany(names.slice(offset, offset + PAGE).map(({ key }) => key))).filter(exists);
+      const page = (await records.readMany(names.slice(offset, offset + size).map(({ key }) => key))).filter(exists);
       const seen = page.filter((r) => visibleTo(r, user));
       return json({
         total: names.length - (page.length - seen.length),
@@ -512,7 +532,7 @@ export function setupItems(ctx) {
       .map((r) => describeFor(r, user))
       .filter((e) => !term || `${e.slug} ${JSON.stringify([e.value, e.shared.map((d) => d.value)])}`.toLowerCase().includes(term))
       .sort((a, b) => (term ? b.createdAt - a.createdAt : b.updatedAt - a.updatedAt || b.createdAt - a.createdAt));
-    return json({ total: rows.length, items: await withTranslations(c, rows.slice(offset, offset + PAGE), user) });
+    return json({ total: rows.length, items: await withTranslations(c, rows.slice(offset, offset + size), user) });
   });
 
   // ---- CSV: a collection to a spreadsheet and back --------------------------------------------------

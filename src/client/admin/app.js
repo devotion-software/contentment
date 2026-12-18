@@ -9,7 +9,7 @@ import { itemEditor, translationBadges } from './item-editor.js';
 import { arrangeView, setUnsavedChanges, state, unsavedChanges } from './items.js';
 import { logo, me, siteName } from './session.js';
 import { views } from './views.js';
-import { api } from '../shared/api.js';
+import { api, inTurns } from '../shared/api.js';
 import { BASE } from '../shared/env.js';
 import { signOutButton } from '../shared/history.js';
 import { button, confirmBox, el, modal } from '../shared/ui.js';
@@ -100,13 +100,9 @@ for (const c of collections) {
             if (!(await confirmBox(ask, 'Delete'))) return;
           }
           const failed = [];
-          for (const item of picked) {
-            try {
-              await run(item);
-              at.selected.delete(item.id);
-            } catch (e) {
-              failed.push(`${titleOf(c, itemValue(item))}: ${e.message}`);
-            }
+          for (const r of await inTurns(picked, run)) {
+            if (r.ok) at.selected.delete(r.item.id);
+            else failed.push(`${titleOf(c, itemValue(r.item))}: ${r.error.message}`);
           }
           await open(key);
           const done = picked.length - failed.length;

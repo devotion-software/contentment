@@ -15,6 +15,8 @@ const NAMES = {
 };
 // A readable address chosen for a file: up to five lower-case folders and a name, ending in the file's own extension.
 const PATH = new RegExp(`^(?:[a-z0-9][a-z0-9._-]{0,59}/){0,4}[a-z0-9][a-z0-9._-]{0,99}\\.(${EXT})$`);
+// A file's own address under <base>/media/.
+const OWN_FILE = new RegExp(`^/media/([\\w-]+\\.(${EXT}))$`);
 
 /** A folder name: up to 60 characters of text on one line, or null for none. */
 export function cleanFolder(v) {
@@ -417,9 +419,37 @@ export function setupMedia(ctx) {
     });
   }
 
+  // Which file each chosen address belongs to, so serving one does not read every file's details. Known again after
+  // a change here or one another server announces, and at least every FRESH_MS.
+  const FRESH_MS = 2000;
+  let chosenPaths = null;
+  const forgetPaths = () => (chosenPaths = null);
+  records.watch(/^meta\//, forgetPaths);
+  records.onForget(/^meta\//, forgetPaths);
+  async function fileAt(wanted) {
+    const now = Date.now();
+    if (!chosenPaths || now - chosenPaths.at >= Math.max(publicAge, FRESH_MS)) {
+      const built = (async () => {
+        const map = new Map();
+        for (const o of await records.list('meta/', publicAge))
+          if (!o.binned) for (const p of o.paths ?? []) if (!map.has(p)) map.set(p, o.id);
+        return map;
+      })();
+      chosenPaths = { at: now, map: built };
+      built.catch(() => {
+        if (chosenPaths?.map === built) chosenPaths = null;
+      });
+    }
+    const id = (await chosenPaths.map).get(wanted);
+    if (!id) return null;
+    // Checked against the file's own record, which may have changed since.
+    const m = await records.read(`meta/${id}.json`, publicAge);
+    return m && !m.binned && m.paths?.includes(wanted) ? m : null;
+  }
+
   /** GET <base>/media/<file>: the response, or null when the address is not a media file. */
   async function serveMedia(req, url, path) {
-    const media = new RegExp(`^/media/([\\w-]+\\.(${EXT}))$`).exec(path);
+    const media = OWN_FILE.exec(path);
     const chosen = media ? null : /^\/media\/(.+)$/.exec(path);
     if (req.method !== 'GET' || !(media || (chosen && PATH.test(chosen[1])))) return null;
     // Served through here so the bucket or folder can stay private. A file is found by its own name, or by an
@@ -427,7 +457,7 @@ export function setupMedia(ctx) {
     let m = media && (await records.read(`meta/${media[1].split('.')[0]}.json`, publicAge));
     if (m && m.file !== media[1]) m = null;
     const wanted = media ? media[1] : chosen[1];
-    if (!m && PATH.test(wanted)) m = (await records.list('meta/', publicAge)).find((o) => !o.binned && o.paths?.includes(wanted)) ?? null;
+    if (!m && PATH.test(wanted)) m = await fileAt(wanted);
     if (!m || m.pending || m.binned) throw new HttpError(404, 'Not found');
     const range = req.headers.get('range');
     const ifNoneMatch = req.headers.get('if-none-match');

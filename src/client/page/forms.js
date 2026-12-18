@@ -1,7 +1,7 @@
 // Forms built on the dashboard's Forms screen: <form data-cms-form="contact">.
 import { sectionsStyle } from './content.js';
 import { BASE } from '../shared/env.js';
-import { el } from '../shared/ui.js';
+import { el } from '../shared/dom.js';
 
 // ---- Forms built on the dashboard's Forms screen: <form data-cms-form="contact"> ----------------------------------
 export const formsDone = new WeakSet();

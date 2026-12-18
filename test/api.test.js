@@ -560,9 +560,12 @@ test(
     put('sso/abandoned.json', { nonce: 'n', expires: Date.now() - 1000 });
     put('sso/fresh.json', { nonce: 'n', expires: Date.now() + 60000 });
     const second = createCMS({ storage: store(dir) });
-    t.after(() => second.close());
     await signIn(second);
-    assert.equal((await second.renderPage('<h1>x</h1>', { url: `/?cms-preview=${week}` })).preview, true);
+    // The sweep runs beside the sign-in; close() waits for it.
+    await second.close();
+    const third = createCMS({ storage: store(dir) });
+    t.after(() => third.close());
+    assert.equal((await third.renderPage('<h1>x</h1>', { url: `/?cms-preview=${week}` })).preview, true);
     assert.deepEqual(readdirSync(join(dir, 'tokens')), [`${live.id}.json`]);
     assert.deepEqual(readdirSync(join(dir, 'sso')), ['fresh.json']);
   },

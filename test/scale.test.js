@@ -347,6 +347,40 @@ test('the memory cache drops the least recently used record, not everything', ()
   );
 });
 
+test('the memory cache also keeps to a size', () => {
+  const c = memoryCache(100, 1000);
+  c.set('a', { size: 600 });
+  c.set('b', { size: 300 });
+  c.set('c', { size: 300 });
+  assert.equal(c.get('a'), undefined, 'over the budget: the oldest goes');
+  assert.ok(c.get('b') && c.get('c'));
+});
+
+test('a write drops only the listings it is under; past versions and attempt counts are not kept', async () => {
+  let lists = 0;
+  const storage = createStorage({ type: 'file', dir: mkdtempSync(join(tmpdir(), 'contentment-')) });
+  const counted = { ...storage, list: (p) => (lists++, storage.list(p)) };
+  const cache = memoryCache();
+  const records = createRecords(counted, cache);
+  await records.create('items/posts/a.json', { id: 'a' });
+  await records.list('items/posts/', 60000);
+  await records.list('entries/', 60000);
+  assert.equal(lists, 2);
+  await records.update('limits/x.json', () => ({ n: 1 }));
+  await records.list('items/posts/', 60000);
+  await records.list('entries/', 60000);
+  assert.equal(lists, 2, 'a write elsewhere keeps them');
+  await records.create('items/posts/b.json', { id: 'b' });
+  assert.equal((await records.list('items/posts/', 60000)).length, 2);
+  await records.list('entries/', 60000);
+  assert.equal(lists, 3);
+  await records.create('history/ab/v1.json', { id: 1 });
+  assert.equal(cache.get('limits/x.json'), undefined);
+  assert.equal(cache.get('history/ab/v1.json'), undefined);
+  assert.ok(cache.get('items/posts/b.json'));
+  assert.equal((await records.read('limits/x.json')).n, 1);
+});
+
 test('renderPage reads only the entries the page uses', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'contentment-'));
   t.after(() => rmSync(dir, { recursive: true }));
@@ -425,6 +459,40 @@ test('database index: a failed sync keeps the old rows, and racing syncs and wri
   assert.equal(found.filter((r) => r.total === 1).length, 1, 'exactly one version is indexed');
   await Promise.all(Array.from({ length: 10 }, (_, i) => storage.put('entries/race.json', JSON.stringify({ i }))));
   assert.ok(await storage.get('entries/race.json'));
+});
+
+test('database index: rows made from the same doc are left alone, and many fields go in together', async (t) => {
+  const { createStorage } = await import('../src/storage.js');
+  const dir = mkdtempSync(join(tmpdir(), 'contentment-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const storage = createStorage({ type: 'sqlite', file: join(dir, 'cms.db') });
+  t.after(() => storage.close?.());
+  const fields = Object.fromEntries(Array.from({ length: 450 }, (_, i) => [`f${i}`, { s: `v${i}`, n: i }]));
+  const doc = (title) => ({
+    collection: 'posts',
+    visible: true,
+    nextAt: null,
+    text: title,
+    fields: { ...fields, title: { s: title, n: null } },
+    links: { tags: ['a', 'b'] },
+  });
+  const q = (field, s) =>
+    storage.index.query('posts', {
+      where: [{ field, values: [{ s, n: null }] }],
+      search: '',
+      sort: { field: 'title', desc: false },
+      limit: 10,
+      offset: 0,
+    });
+  await storage.index.sync('items/posts/a.json', doc('one'), 'h1');
+  assert.equal((await q('f449', 'v449')).total, 1, 'every field is there');
+  // The same digest: nothing is written, so the rows still say "one".
+  await storage.index.sync('items/posts/a.json', doc('two'), 'h1');
+  assert.equal((await q('title', 'one')).total, 1);
+  await storage.index.sync('items/posts/a.json', doc('two'), 'h2');
+  assert.equal((await q('title', 'two')).total, 1);
+  await storage.index.sync('items/posts/a.json', null, 'h3');
+  assert.equal((await q('title', 'two')).total, 0);
 });
 
 test('file storage: a stale lock is taken over, and a lock is only removed by its owner', async (t) => {

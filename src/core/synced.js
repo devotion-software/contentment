@@ -26,9 +26,29 @@ const placed = (blocks, out = new Set()) => {
 export function setupSynced(ctx) {
   const { route, records, collections, languages } = ctx;
 
+  // The keys of every synced block (each language and size too), so that a page reads only those entries rather than
+  // all of them. Known again after a write here or one another server announces, and at least every FRESH_MS.
+  const FRESH_MS = 2000;
+  let blockKeys = null;
+  const forgetKeys = () => (blockKeys = null);
+  records.watch(/^entries\//, forgetKeys);
+  records.onForget(/^entries\//, forgetKeys);
+  async function syncedKeys() {
+    const now = Date.now();
+    if (!blockKeys || now - blockKeys.at >= Math.max(ctx.publicAge, FRESH_MS)) {
+      const known = (async () => (await records.list('entries/', ctx.publicAge)).map((r) => r?.key).filter((k) => k?.startsWith(PREFIX)))();
+      blockKeys = { at: now, keys: known };
+      known.catch(() => {
+        if (blockKeys?.keys === known) blockKeys = null;
+      });
+    }
+    return blockKeys.keys;
+  }
+
   /** The published synced blocks, by name, in a language (frameworks pass this to sectionsHtml). */
   async function syncedBlocks({ lang, draft = false } = {}) {
-    const all = await ctx.getContent(undefined, { draft });
+    const keys = await syncedKeys();
+    const all = keys.length ? await ctx.getContent(keys, { draft }) : {};
     const named = Object.fromEntries(Object.entries(all).filter(([k, v]) => k.startsWith(PREFIX) && v.type === 'sections'));
     const content = resolveLanguage(languages, named, lang);
     const out = {};

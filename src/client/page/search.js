@@ -2,7 +2,7 @@
 // the address has ?q=, the results (from /site-search). Everything shown is text, never HTML from the server.
 import { api } from '../shared/api.js';
 import { HERE } from '../shared/env.js';
-import { el } from '../shared/ui.js';
+import { el } from '../shared/dom.js';
 
 const done = new WeakSet();
 export async function showSearch() {

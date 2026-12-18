@@ -78,7 +78,14 @@ export async function itemEditor(c, id, lang = null, { restore = null } = {}) {
   };
   // Restored typing is not saved yet: what is saved is what the item held.
   let saved = restore ? null : snapshot();
-  setUnsavedChanges(() => snapshot() !== saved);
+  // Asked before leaving the screen too: typing not yet kept in the browser is kept first.
+  setUnsavedChanges(() => {
+    if (keepTimer) keep();
+    return snapshot() !== saved;
+  });
+  // Typed since the form was last compared with what is saved: a keystroke only sets this, and the comparison (a read
+  // of the whole form) waits for a short pause.
+  let dirty = !!restore;
   let chain = Promise.resolve(); // the Save button and saving after a pause never send at once
   const save = () => {
     const run = chain.then(saveNow);
@@ -98,6 +105,7 @@ export async function itemEditor(c, id, lang = null, { restore = null } = {}) {
       docPath = `${path}/${id}`;
     }
     saved = snapshot();
+    dirty = false;
     unstash(stashName(was));
     if (!was) unstash(stashName(id));
   };
@@ -118,8 +126,13 @@ export async function itemEditor(c, id, lang = null, { restore = null } = {}) {
       autoStatus.textContent = `Not saved yet (${e.message}). Your typing is kept in this browser.`;
     }
   }, 3000);
-  const typed = () => {
-    if (unsavedChanges()) {
+  // Kept in this browser shortly after typing stops, and at once if the page is closed first.
+  let keepTimer = 0;
+  const keep = () => {
+    clearTimeout(keepTimer);
+    keepTimer = 0;
+    dirty = unsavedChanges();
+    if (dirty) {
       let value;
       try {
         value = form.read();
@@ -128,6 +141,18 @@ export async function itemEditor(c, id, lang = null, { restore = null } = {}) {
       }
       if (value) stash(stashName(id), { value, slug: slugInput?.value ?? '' });
     }
+    syncPublish();
+  };
+  const onHide = () => {
+    if (keepTimer) keep();
+    if (!form.box.isConnected) removeEventListener('pagehide', onHide);
+  };
+  addEventListener('pagehide', onHide);
+  const typed = () => {
+    dirty = true;
+    clearTimeout(keepTimer);
+    keepTimer = setTimeout(keep, 400);
+    syncPublish();
     pauseSave();
   };
   form.box.addEventListener('input', typed);
@@ -212,12 +237,9 @@ export async function itemEditor(c, id, lang = null, { restore = null } = {}) {
   // Nothing to publish when the saved version is already live and nothing has been typed since.
   const syncPublish = () => {
     // Publish acts on your own draft (saving first); drafts others shared are published from Shared drafts.
-    if (publishButton) publishButton.disabled = !!doc && !doc.mine && !unsavedChanges();
+    if (publishButton) publishButton.disabled = !!doc && !doc.mine && !(dirty || unsavedChanges());
   };
   syncPublish();
-  form.box.addEventListener('input', syncPublish);
-  form.box.addEventListener('change', syncPublish);
-  slugInput?.addEventListener('input', syncPublish);
   const named = `${title}${here}`;
   const side = [
     // A translation nobody has started has nothing to comment on or review yet.

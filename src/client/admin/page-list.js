@@ -12,18 +12,19 @@ import { api } from '../shared/api.js';
 import { preview } from '../shared/history.js';
 import { button, el, modal } from '../shared/ui.js';
 
-/** Draws the Pages screen again after a page was archived or deleted. */
-export const redrawPages = async () => view.replaceChildren(...(await pagesView()));
+/**
+ * Draws the Pages screen again: after a page was archived or deleted (read again), or with change, a change to
+ * what the screen last read that the server has just confirmed (nothing is read again).
+ */
+export const redrawPages = async (change) => view.replaceChildren(...(await pagesView(false, change)));
 
-/** Every item of a collection (a page of 25 at a time). */
+/** Every item of a collection, up to 1000: the first 200, then the rest at once. */
 export async function allItems(c) {
-  const out = [];
-  for (let offset = 0; offset < 1000; offset += 25) {
-    const { items, total } = await api(`/collections/${c.name}/items?offset=${offset}`);
-    out.push(...items);
-    if (out.length >= total || !items.length) break;
-  }
-  return out;
+  const at = (offset) => api(`/collections/${c.name}/items?limit=200&offset=${offset}`);
+  const first = await at(0);
+  const rest = [];
+  for (let offset = 200; offset < Math.min(first.total, 1000); offset += 200) rest.push(at(offset));
+  return [...first.items, ...(await Promise.all(rest)).flatMap((r) => r.items)];
 }
 
 /** The pages made in the dashboard, with their status and buttons to edit, view, archive or delete each. */

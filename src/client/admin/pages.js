@@ -184,7 +184,10 @@ export const pagesUi = {
   lastClick: null,
 };
 
-export async function pagesView(rescan = false) {
+// What the screen last read from the server: texts, pages made here, hidden pages.
+let loaded = null;
+/** change: applied to what was last read, instead of reading it again (see redrawPages). */
+export async function pagesView(rescan = false, change = null) {
   let scan;
   try {
     scan = rescan ? null : JSON.parse(sessionStorage.getItem(SCAN_KEY));
@@ -196,14 +199,17 @@ export async function pagesView(rescan = false) {
     view.replaceChildren(head('Pages', 'Every page of your site, what can be edited on it and how the pages link to each other.'), note);
     scan = await scanSite((n) => (note.textContent = `Reading your site’s pages… ${n} found`));
   }
-  const entries = new Map((await api('/entries')).map((e) => [e.key, e]));
-  const site = sitePages(scan, entries);
   // Pages Contentment serves itself (the pages option), made and archived here.
   const madeIn = collections.find((c) => c.served);
-  const made = madeIn ? await allItems(madeIn) : [];
+  if (change && loaded) change(loaded);
+  else {
+    const [list, made, hiddenList] = await Promise.all([api('/entries'), madeIn ? allItems(madeIn) : [], api('/hidden').catch(() => [])]);
+    loaded = { entries: new Map(list.map((e) => [e.key, e])), made, hidden: new Map(hiddenList.map((h) => [h.path, h])) };
+  }
+  const { entries, made, hidden } = loaded;
+  const site = sitePages(scan, entries);
   site.made = new Map(made.filter((i) => i.status !== 'unpublished').map((i) => [itemValue(i).path, i]));
   site.madeIn = madeIn;
-  const hidden = new Map((await api('/hidden').catch(() => [])).map((h) => [h.path, h]));
   for (const p of site.pages) p.hidden = hidden.get(p.path) ?? null;
   for (const p of site.pages) p.made = site.made.get(p.path) ?? null;
   if (!site.byPath.has(pagesUi.selected)) pagesUi.selected = site.pages[0]?.path ?? '/';
@@ -393,7 +399,7 @@ export function hideControls(p) {
               guard(async () => {
                 await api('/hidden/' + p.hidden.id, { method: 'DELETE' });
                 toast('Visitors can see this page again.');
-                await redrawPages();
+                await redrawPages((d) => d.hidden.delete(p.path));
               }),
             ),
           )
@@ -414,9 +420,9 @@ export function hideControls(p) {
             'Hide',
           );
           if (!ok) return;
-          await api('/hidden', { method: 'POST', body: { path: p.path } });
+          const made = await api('/hidden', { method: 'POST', body: { path: p.path } });
           toast('Hidden from visitors.');
-          await redrawPages();
+          await redrawPages((d) => d.hidden.set(p.path, made));
         }),
       ),
     ),

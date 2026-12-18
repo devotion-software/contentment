@@ -127,7 +127,7 @@ export function setupSessions(ctx) {
     await ctx.audit(u, ip, 'LOGIN');
     const t = s.token();
     await records.create(sessionPath(s.sha256(t)), { userId: u.id, epoch: u.epoch, csrf: s.token(), expires: Date.now() + SESSION_MS });
-    await sweepSessions();
+    startSweep();
     return json({ ok: true }, 200, cookies(t, SESSION_MS / 1000));
   };
   /** Whether this person may sign in other than through single sign-on (onlySso keeps everyone but, maybe, admins to it). */
@@ -453,30 +453,46 @@ export function setupSessions(ctx) {
     return json({ ok: true });
   });
 
+  // Once an hour, a sign-in starts clearing expired records. It runs beside the request, never inside it, and a few
+  // removals at a time; close() waits for it.
   let swept = 0;
-  async function sweepSessions() {
-    if (Date.now() - swept < 60 * 60 * 1000) return;
+  let sweeping = null;
+  function startSweep() {
+    if (sweeping || Date.now() - swept < 60 * 60 * 1000) return;
     swept = Date.now();
-    const old = (await storage.list('sessions/')).filter((x) => x.modified < Date.now() - SESSION_MS);
-    for (const { key } of old) await records.remove(key);
+    sweeping = sweepSessions()
+      .catch((e) => console.error('[contentment] could not clear expired sign-in records:', e.message))
+      .finally(() => (sweeping = null));
+  }
+  /** Runs fn over the list, a few at a time. */
+  async function pool(list, fn, size = 8) {
+    for (let i = 0; i < list.length; i += size) await Promise.all(list.slice(i, i + size).map(fn));
+  }
+  async function sweepSessions() {
+    const now = Date.now();
+    const old = (await storage.list('sessions/')).filter((x) => x.modified < now - SESSION_MS);
+    await pool(old, ({ key }) => records.remove(key));
     for (const prefix of ['limits/', 'resets/', 'logincodes/', 'challenges/']) {
-      for (const { key, modified } of await storage.list(prefix)) if (modified < Date.now() - 2 * RESET_MS) await records.remove(key);
+      const stale = (await storage.list(prefix)).filter(({ modified }) => modified < Date.now() - 2 * RESET_MS);
+      await pool(stale, ({ key }) => records.remove(key));
     }
     // Expired tokens (OAuth refreshes make a new access token every hour), tokens whose connection was removed,
     // and sign-in attempts through single sign-on that were never finished.
     const tokens = await records.list('tokens/');
     const alive = new Set(tokens.filter((t) => t.expires > Date.now()).map((t) => t.id));
-    for (const t of tokens) if (!alive.has(t.id) || (t.parent && !alive.has(t.parent))) await records.remove(tokenPath(t.id));
-    for (const { key } of await storage.list('sso/')) {
-      const attempt = await records.read(key);
-      if (!(attempt?.expires > Date.now())) await records.remove(key);
-    }
-    // Preview links last up to a week: remove them by their own expiry, not by age.
-    for (const { key } of await storage.list('previews/')) {
-      const preview = await records.read(key);
-      if (!(preview?.expires > Date.now())) await records.remove(key);
-    }
+    await pool(
+      tokens.filter((t) => !alive.has(t.id) || (t.parent && !alive.has(t.parent))),
+      (t) => records.remove(tokenPath(t.id)),
+    );
+    // Preview links last up to a week: remove them by their own expiry, not by age (as for sign-in attempts).
+    for (const prefix of ['sso/', 'previews/'])
+      await pool(await storage.list(prefix), async ({ key }) => {
+        const r = await records.read(key);
+        if (!(r?.expires > Date.now())) await records.remove(key);
+      });
   }
+  /** Waits for a sweep under way (for close()). */
+  const settleSweep = () => sweeping ?? Promise.resolve();
 
   builtIn('POST', '/logout', 'editor', async ({ user }) => {
     await records.remove(sessionPath(user.tokenHash));
@@ -507,5 +523,5 @@ export function setupSessions(ctx) {
     return json({ ok: true });
   });
 
-  return { csrfSecret, bearer, session, externalSession, startSession, twoStepTicket, directAllowed };
+  return { csrfSecret, bearer, session, externalSession, startSession, twoStepTicket, directAllowed, settleSweep };
 }

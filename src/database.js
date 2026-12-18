@@ -218,6 +218,8 @@ export function databaseStorage(config, check, checkPrefix) {
       );
       // Tables made before the dashboard searched here lack its column (the index is then rebuilt; see items.js).
       await db.query(`SELECT d FROM ${items} WHERE 1 = 0`).catch(() => db.query(`ALTER TABLE ${items} ADD COLUMN d ${db.long} ${db.text}`));
+      // A digest of what the rows were made from, so a write that changes nothing indexed skips them (see sync).
+      await db.query(`SELECT h FROM ${items} WHERE 1 = 0`).catch(() => db.query(`ALTER TABLE ${items} ADD COLUMN h VARCHAR(64)`));
       await ensure(
         fields,
         `CREATE TABLE IF NOT EXISTS ${fields} (k ${db.key} NOT NULL, coll VARCHAR(40) NOT NULL, field VARCHAR(40) NOT NULL, s VARCHAR(191) ${db.text}, n ${db.float}, PRIMARY KEY (k, field))`,
@@ -237,11 +239,15 @@ export function databaseStorage(config, check, checkPrefix) {
     }));
 
   const index = {
-    /** Replaces the rows for one item; doc null removes them. */
+    /** Replaces the rows for one item; doc null removes them. hash: a digest of doc; rows already made from it stay. */
     // In one transaction, so a search never sees the item half-replaced and a crash leaves the old rows. Two syncs
     // of the same item can clash; the later one simply tries again.
-    async sync(k, doc) {
+    async sync(k, doc, hash = null) {
       const db = await indexed();
+      if (hash) {
+        const { rows } = await db.query(`SELECT h FROM ${items} WHERE k = ?`, [k]);
+        if (doc ? rows[0]?.h === hash : !rows.length) return;
+      }
       for (let attempt = 0; ; attempt++) {
         try {
           return await db.transaction(async (query) => {
@@ -250,21 +256,33 @@ export function databaseStorage(config, check, checkPrefix) {
             await write(tx, `DELETE FROM ${links} WHERE k = ?`, [k]);
             await write(tx, `DELETE FROM ${items} WHERE k = ?`, [k]);
             if (!doc) return;
-            await write(tx, `INSERT INTO ${items} (k, coll, visible, next_at, q, d) VALUES (?, ?, ?, ?, ?, ?)`, [
+            await write(tx, `INSERT INTO ${items} (k, coll, visible, next_at, q, d, h) VALUES (?, ?, ?, ?, ?, ?, ?)`, [
               k,
               doc.collection,
               doc.visible ? 1 : 0,
               doc.nextAt,
               doc.text,
               doc.dashboard ?? '',
+              hash,
             ]);
-            for (const [name, v] of Object.entries(doc.fields)) {
-              await write(tx, `INSERT INTO ${fields} (k, coll, field, s, n) VALUES (?, ?, ?, ?, ?)`, [k, doc.collection, name, v.s, v.n]);
-            }
-            for (const [name, ids] of Object.entries(doc.links ?? {})) {
-              for (const id of ids)
-                await write(tx, `INSERT INTO ${links} (k, coll, field, s) VALUES (?, ?, ?, ?)`, [k, doc.collection, name, id]);
-            }
+            // Many rows per statement.
+            const insert = async (into, columns, rows) => {
+              const marks = `(${columns.map(() => '?').join(', ')})`;
+              for (let i = 0; i < rows.length; i += 200) {
+                const part = rows.slice(i, i + 200);
+                await write(tx, `INSERT INTO ${into} (${columns.join(', ')}) VALUES ${part.map(() => marks).join(', ')}`, part.flat());
+              }
+            };
+            await insert(
+              fields,
+              ['k', 'coll', 'field', 's', 'n'],
+              Object.entries(doc.fields).map(([name, v]) => [k, doc.collection, name, v.s, v.n]),
+            );
+            await insert(
+              links,
+              ['k', 'coll', 'field', 's'],
+              Object.entries(doc.links ?? {}).flatMap(([name, ids]) => ids.map((id) => [k, doc.collection, name, id])),
+            );
           });
         } catch (e) {
           if (!(e instanceof Conflict) || attempt >= 4) throw e;

@@ -105,6 +105,29 @@ export function describeFor(row, user) {
   };
 }
 
+// Records are never changed in place once read (the record cache hands out the same object until the record
+// changes), so what is worked out from one can be kept with it.
+const requestedOf = new WeakMap();
+/** The drafts of a row that wait for review, as [owner, draft] pairs (kept per row). */
+export function requestedReviews(row) {
+  let found = requestedOf.get(row);
+  if (!found) requestedOf.set(row, (found = Object.entries(draftsOf(row)).filter(([, d]) => d.review?.state === 'requested')));
+  return found;
+}
+const described = new WeakMap();
+/** describeFor, kept per row and person until the row's next scheduled version comes due (for the dashboard's lists). */
+export function describeKept(row, user) {
+  const who = `${ownerOf(user)}\n${user.role}\n${JSON.stringify(user.scope ?? null)}`;
+  let byUser = described.get(row);
+  if (!byUser) described.set(row, (byUser = new Map()));
+  const kept = byUser.get(who);
+  const now = Date.now();
+  if (kept && now < kept.until) return kept.e;
+  const e = describeFor(row, user);
+  byUser.set(who, { e, until: Math.min(...row.releases.map((v) => v.publishAt).filter((at) => at > now), Infinity) });
+  return e;
+}
+
 /** Whether `user` can see anything of the row: what is live or scheduled, their own draft or one shared with them. */
 export function visibleTo(row, user) {
   // Live or scheduled: visitors see it now or will, so everyone who edits can see it too (and cancel the schedule).

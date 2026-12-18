@@ -27,7 +27,7 @@ import {
   watch,
   windowSize,
 } from './content.js';
-import { api } from '../shared/api.js';
+import { api, inTurns } from '../shared/api.js';
 import { BASE, framed, topWindow } from '../shared/env.js';
 import { history, preview, signOutButton } from '../shared/history.js';
 import { editLink, editSections, pickImage } from '../shared/pickers.js';
@@ -501,32 +501,36 @@ export async function startEditor(me) {
     toast('Change undone');
   }
 
+  // Changes are sent a few at a time; what went through is shown, then the first failure (if any) is reported.
+  const firstFailure = (out) => {
+    const failed = out.find((r) => !r.ok);
+    if (failed) throw failed.error;
+  };
   async function sendForReview(todo, note) {
-    for (const e of todo)
-      if (e.item) await items.act(e, 'review', { rev: e.rev, note }, 'Sending…');
-      else
-        refresh(
-          await api(`/entries/${encodeURIComponent(e.key)}/review`, { method: 'POST', body: { rev: e.rev, note }, busy: 'Sending…' }),
-        );
+    const out = await inTurns(todo, async (e) =>
+      e.item
+        ? items.act(e, 'review', { rev: e.rev, note }, 'Sending…')
+        : refresh(
+            await api(`/entries/${encodeURIComponent(e.key)}/review`, { method: 'POST', body: { rev: e.rev, note }, busy: 'Sending…' }),
+          ),
+    );
     await items.reload(todo); // only the items just sent
     syncPublish();
+    firstFailure(out);
     say('');
     toast(`Sent ${changes(todo.length)} for review`);
   }
 
   async function publishChanges(todo, at) {
-    for (const e of todo)
-      if (e.item) await items.act(e, 'publish', { rev: e.rev, at }, at ? 'Scheduling…' : 'Publishing…');
-      else
-        refresh(
-          await api(`/entries/${encodeURIComponent(e.key)}/publish`, {
-            method: 'POST',
-            body: { rev: e.rev, at },
-            busy: at ? 'Scheduling…' : 'Publishing…',
-          }),
-        );
+    const busy = at ? 'Scheduling…' : 'Publishing…';
+    const out = await inTurns(todo, async (e) =>
+      e.item
+        ? items.act(e, 'publish', { rev: e.rev, at }, busy)
+        : refresh(await api(`/entries/${encodeURIComponent(e.key)}/publish`, { method: 'POST', body: { rev: e.rev, at }, busy })),
+    );
     await items.reload(todo); // only the items just published
     syncPublish();
+    firstFailure(out);
     say('');
     // Done: back to viewing the page as visitors will.
     await setEditing(false);

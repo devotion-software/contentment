@@ -5,9 +5,20 @@ import { Conflict } from './storage.js';
 /** The default cache lives in this process. A site running several instances can pass `cache`
  *  (async get/set/delete of {data, etag, at}) so that all of them share one, such as Redis. A shared
  *  cache is only ever used together with the stored etag, so it can make reads cheaper but never wrong. */
-export function memoryCache(limit = 20000) {
-  // Least recently used goes first: a Map keeps insertion order, so a hit is moved to the end.
+// Records kept out of the cache (see remember).
+const UNCACHED = /^(history|limits)\//;
+
+export function memoryCache(limit = 20000, maxBytes = 64 * 1024 * 1024) {
+  // Least recently used goes first: a Map keeps insertion order, so a hit is moved to the end. Kept within a number
+  // of records and a rough size (each record's stored length, when known).
   const map = new Map();
+  let bytes = 0;
+  const drop = (key) => {
+    const old = map.get(key);
+    if (old === undefined) return;
+    bytes -= old.size ?? 0;
+    map.delete(key);
+  };
   return {
     get: (key) => {
       const value = map.get(key);
@@ -18,13 +29,12 @@ export function memoryCache(limit = 20000) {
       return value;
     },
     set: (key, value) => {
-      map.delete(key);
+      drop(key);
       map.set(key, value);
-      while (map.size > limit) map.delete(map.keys().next().value);
+      bytes += value.size ?? 0;
+      while (map.size > limit || (bytes > maxBytes && map.size > 1)) drop(map.keys().next().value);
     },
-    delete: (key) => {
-      map.delete(key);
-    },
+    delete: drop,
   };
 }
 
@@ -50,7 +60,7 @@ export function createRecords(storage, shared, invalidation = null) {
   /** Another server changed key: drop what this one remembers of it. A shared cache already holds the new version. */
   async function forget(key) {
     if (!shared) await cache.delete(key);
-    lists.clear();
+    dropListings(key);
     for (const f of forgetters) if (f.pattern.test(key)) await f.fn(key);
   }
   const unsubscribe = invalidation
@@ -77,10 +87,17 @@ export function createRecords(storage, shared, invalidation = null) {
       .then(() => invalidation.publish(JSON.stringify({ v: 1, from: self, key })))
       .catch((e) => console.error('[contentment] could not tell other servers about a change:', e.message));
   };
-  // stamp: the file storage's cheap version marker, when the driver gives one (see list).
-  const remember = async (key, data, etag, at = Date.now(), stamp = undefined) => {
-    const entry = { data, etag, at, ...(stamp && { stamp }) };
-    await cache.set(key, entry);
+  /** A write to key changes the listings of every prefix it is under, and no other. */
+  const dropListings = (key) => {
+    for (const prefix of lists.keys()) if (key.startsWith(prefix)) lists.delete(prefix);
+  };
+  // stamp: the file storage's cheap version marker, when the driver gives one (see list). size: the stored length,
+  // so that the cache can keep to a size. Past versions and attempt counts are seldom read twice soon (and attempt
+  // counts are always read afresh before they change), so they are not kept.
+  const remember = async (key, data, etag, at = Date.now(), stamp = undefined, size = undefined) => {
+    const entry = { data, etag, at, ...(stamp && { stamp }), ...(size && { size }) };
+    if (UNCACHED.test(key)) await cache.delete(key);
+    else await cache.set(key, entry);
     return entry;
   };
 
@@ -91,7 +108,9 @@ export function createRecords(storage, shared, invalidation = null) {
     const at = Date.now();
     const found = await storage.get(key, { ifNoneMatch: hit?.etag, ...(hit?.stamp && { ifStamp: hit.stamp }) });
     if (found?.notModified) return remember(key, hit.data, hit.etag, at, found.stamp);
-    return found ? remember(key, JSON.parse(found.body), found.etag, at, found.stamp) : remember(key, null, undefined, at);
+    return found
+      ? remember(key, JSON.parse(found.body), found.etag, at, found.stamp, found.body.length)
+      : remember(key, null, undefined, at);
   }
   const read = async (key, maxAge = 0) => (await readEntry(key, maxAge)).data;
 
@@ -119,7 +138,7 @@ export function createRecords(storage, shared, invalidation = null) {
         const entry = f?.notModified
           ? await remember(k, hit.data, hit.etag, now)
           : f
-            ? await remember(k, JSON.parse(f.body), f.etag, now)
+            ? await remember(k, JSON.parse(f.body), f.etag, now, undefined, f.body.length)
             : await remember(k, null, undefined, now);
         data.set(k, entry.data);
       }
@@ -166,9 +185,10 @@ export function createRecords(storage, shared, invalidation = null) {
         const next = await fn(structuredClone(old));
         if (next === null || next === undefined) return null; // nothing to write, e.g. the record was removed meanwhile
         try {
-          const written = await storage.put(key, JSON.stringify(next), { ...json, ...(old ? { ifMatch: etag } : { onlyIfNew: true }) });
-          await remember(key, next, written);
-          lists.clear();
+          const body = JSON.stringify(next);
+          const written = await storage.put(key, body, { ...json, ...(old ? { ifMatch: etag } : { onlyIfNew: true }) });
+          await remember(key, next, written, undefined, undefined, body.length);
+          dropListings(key);
           return next;
         } catch (e) {
           if (!(e instanceof Conflict)) throw e;
@@ -195,12 +215,13 @@ export function createRecords(storage, shared, invalidation = null) {
   async function create(key, data) {
     await storage.verify();
     try {
-      await remember(key, data, await storage.put(key, JSON.stringify(data), { ...json, onlyIfNew: true }));
+      const body = JSON.stringify(data);
+      await remember(key, data, await storage.put(key, body, { ...json, onlyIfNew: true }), undefined, undefined, body.length);
     } catch (e) {
       if (e instanceof Conflict) return false;
       throw e;
     }
-    lists.clear();
+    dropListings(key);
     await written(key);
     return true;
   }
@@ -208,7 +229,7 @@ export function createRecords(storage, shared, invalidation = null) {
   async function remove(key) {
     await storage.delete(key);
     await cache.delete(key);
-    lists.clear();
+    dropListings(key);
     await written(key);
   }
 

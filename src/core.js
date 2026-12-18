@@ -145,6 +145,7 @@ const STATIC = {
   '/client/page/items.js': [join(HERE, 'client/page/items.js'), 'text/javascript'],
   '/client/page/main.js': [join(HERE, 'client/page/main.js'), 'text/javascript'],
   '/client/shared/api.js': [join(HERE, 'client/shared/api.js'), 'text/javascript'],
+  '/client/shared/dom.js': [join(HERE, 'client/shared/dom.js'), 'text/javascript'],
   '/client/shared/env.js': [join(HERE, 'client/shared/env.js'), 'text/javascript'],
   '/client/shared/diff.js': [join(HERE, 'client/shared/diff.js'), 'text/javascript'],
   '/client/shared/history.js': [join(HERE, 'client/shared/history.js'), 'text/javascript'],
@@ -556,6 +557,7 @@ export function createCMS({
     if (ticker) clearInterval(ticker);
     hooks.stop();
     await hooks.settle();
+    await ctx.settleSweep();
     await ctx.flushNotFound();
     await records.close();
     await storage.close?.();

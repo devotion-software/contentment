@@ -2,7 +2,7 @@
 import { allowsPage, allowsCollection, allowsItem } from '../access.js';
 import { VERSION } from '../version.js';
 import { HttpError, RANK, exists, liveOf, userPath, json, readJson } from './shared.js';
-import { describeFor, draftsOf, ownerOf } from './drafts.js';
+import { describeKept, requestedReviews, ownerOf } from './drafts.js';
 
 /** The home page's widgets, as the dashboard knows them. A layout may only name these. */
 export const WIDGETS = ['todo', 'drafts', 'scheduled', 'content', 'activity', 'health', 'shortcuts', 'updates'];
@@ -53,13 +53,13 @@ export function setupOverview(ctx) {
       if (e.review?.state === 'changes') changes.push({ ...where, at: e.review.decidedAt, by: e.review.decidedBy });
       for (const d of e.shared) shared.push({ ...where, at: d.at, by: d.by });
       for (const s of e.scheduled) scheduled.push({ ...where, at: s.at });
-      if (publisher) for (const d of Object.values(draftsOf(row))) if (d.review?.state === 'requested') reviews++;
+      if (publisher) reviews += requestedReviews(row).length;
     };
     let pages = 0;
     for (const r of (await records.list('entries/')).filter(exists)) {
       if (!admin && !allowsPage(user.scope, r.key)) continue;
       pages++;
-      note(r, describeFor(r, user), { kind: 'page', key: r.key, title: r.key });
+      note(r, describeKept(r, user), { kind: 'page', key: r.key, title: r.key });
     }
     const counts = [];
     for (const c of collections.values()) {
@@ -70,7 +70,7 @@ export function setupOverview(ctx) {
         if (!admin && !allowsItem(user.scope, c.name, r.id, r, ownerOf(user))) continue;
         all++;
         if (liveOf(r)) live++;
-        const e = describeFor(r, user);
+        const e = describeKept(r, user);
         const value = e.value ?? e.shared[0]?.value ?? {};
         note(r, e, { kind: 'item', collection: c.name, id: r.id, title: String(value[c.titleField] ?? '') || r.slug });
       }

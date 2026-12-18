@@ -260,7 +260,13 @@ export function setupSeo(ctx) {
   }
 
   /** Metadata for an address, e.g. for a framework's own head component. */
-  const metadata = async (url, fallback = {}) => metadataFor(url, fallback, await ctx.getContent());
+  /** Only the entries metadata reads: the site's and the page's SEO settings, in the page's language too. */
+  const metadata = async (url, fallback = {}) => {
+    const { lang, at } = languageOf(url, fallback.lang);
+    const keys = ['seo-default', seoKey(at.path)].filter(Boolean);
+    const translated = languages && lang && lang !== languages.default ? keys.map((k) => `${k}@${lang}`) : [];
+    return metadataFor(url, fallback, await ctx.getContent([...keys, ...translated]));
+  };
   const scriptTag = (attribs, text) =>
     `<script${Object.entries(attribs)
       .map(([k, v]) => ` ${k}="${escapeHtml(v)}"`)

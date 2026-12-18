@@ -6,7 +6,7 @@ import { when } from './drafts.js';
 import { mediaUi } from './pages.js';
 import { me } from './session.js';
 import { viewMedia } from './viewer.js';
-import { api } from '../shared/api.js';
+import { api, inTurns } from '../shared/api.js';
 import { BASE, thumbnail } from '../shared/env.js';
 import { button, confirmBox, el, field, modal } from '../shared/ui.js';
 import { apiUpload, upload } from '../shared/upload.js';
@@ -242,6 +242,18 @@ export const mediaViews = {
     // Several files at once.
     const drawSel = () => {
       const picked = items.filter((m) => ui.selected.has(m.id));
+      // Runs a change on every chosen file, a few at a time; those that worked are unselected and the screen drawn
+      // again, then any failures are reported.
+      const settle = async (list, fn) => {
+        const out = await inTurns(list, fn);
+        for (const r of out) if (r.ok) ui.selected.delete(r.item.id);
+        await redraw();
+        const failed = out.filter((r) => !r.ok);
+        if (failed.length)
+          throw new Error(
+            `${out.length - failed.length} done. Not done: ${failed.map((r) => `${r.item.name} (${r.error.message})`).join(', ')}`,
+          );
+      };
       selBar.hidden = !picked.length;
       if (!picked.length) return selBar.replaceChildren();
       const all = shown();
@@ -265,18 +277,14 @@ export const mediaViews = {
           guard(async () => {
             const to = await askFolder(`Move ${picked.length === 1 ? picked[0].name : `${picked.length} files`}`, picked[0].folder);
             if (to === undefined) return;
-            for (const m of picked) await api(`/media/${m.id}`, { method: 'PATCH', body: { folder: to } });
-            ui.selected.clear();
-            await redraw();
+            await settle(picked, (m) => api(`/media/${m.id}`, { method: 'PATCH', body: { folder: to } }));
             toast(`Moved ${picked.length === 1 ? '1 file' : `${picked.length} files`} ${to ? `to ${to}` : 'out of its folder'}.`);
           }),
         ),
         button(
           'Duplicate',
           guard(async () => {
-            for (const m of picked) await api(`/media/${m.id}/duplicate`, { method: 'POST' });
-            ui.selected.clear();
-            await redraw();
+            await settle(picked, (m) => api(`/media/${m.id}/duplicate`, { method: 'POST' }));
             toast(`Duplicated ${picked.length} files.`);
           }),
         ),
@@ -293,9 +301,7 @@ export const mediaViews = {
                   ))
                 )
                   return;
-                for (const m of picked) await api('/media/' + m.id, { method: 'DELETE' });
-                ui.selected.clear();
-                await redraw();
+                await settle(picked, (m) => api('/media/' + m.id, { method: 'DELETE' }));
                 toast(me.bin ? `Moved ${picked.length} files to the bin.` : `Deleted ${picked.length} files.`);
               }),
               'danger',
