@@ -18,6 +18,7 @@ import {
 import { SCAN_KEY } from './pages.js';
 import { me } from './session.js';
 import { api } from '../shared/api.js';
+import { afterPause, stash, stashed, unstash } from '../shared/autosave.js';
 import { history } from '../shared/history.js';
 import { button, confirmBox, el, field } from '../shared/ui.js';
 
@@ -25,7 +26,7 @@ import { button, confirmBox, el, field } from '../shared/ui.js';
  * One item, or (lang) its translation into another language: the same drafts, review, sharing, history and publishing,
  * on the fields that are translated, with the default language's values shown beside them as a guide.
  */
-export async function itemEditor(c, id, lang = null) {
+export async function itemEditor(c, id, lang = null, { restore = null } = {}) {
   const path = `/collections/${c.name}/items`;
   const LANGS = me.languages;
   const translatable = c.fields.filter((f) => f.translate);
@@ -42,7 +43,9 @@ export async function itemEditor(c, id, lang = null) {
   const title = item ? titleOf(c, lang && shown?.[c.titleField] ? shown : original) : null;
   // In a translation nothing is required: a field left empty shows the default language's value.
   const fields = lang ? translatable.map((f) => ({ ...f, required: false })) : c.fields;
-  const form = fieldsForm(fields, shown ?? {});
+  // Typing is kept in this browser under this name until it is saved (see shared/autosave.js).
+  const stashName = (at) => `item:${c.name}:${at ?? 'new'}${lang ? `@${lang}` : ''}`;
+  const form = fieldsForm(fields, restore?.value ?? shown ?? {});
   if (lang) {
     // Under each field, what it says in the default language. Each field is one element of the form, in order.
     const parts = [...form.box.children];
@@ -63,6 +66,7 @@ export async function itemEditor(c, id, lang = null) {
     lang && !doc.slug && !c.served
       ? input({ placeholder: 'Made from the title', maxLength: 80, ariaLabel: `Address in ${langName(lang)}` })
       : null;
+  if (slugInput && restore?.slug) slugInput.value = restore.slug;
   // Compare with what was last saved, so changes from pickers count too.
   const snapshot = () => {
     try {
@@ -71,9 +75,17 @@ export async function itemEditor(c, id, lang = null) {
       return null;
     }
   };
-  let saved = snapshot();
+  // Restored typing is not saved yet: what is saved is what the item held.
+  let saved = restore ? null : snapshot();
   setUnsavedChanges(() => snapshot() !== saved);
-  const save = async () => {
+  let chain = Promise.resolve(); // the Save button and saving after a pause never send at once
+  const save = () => {
+    const run = chain.then(saveNow);
+    chain = run.catch(() => {});
+    return run;
+  };
+  const saveNow = async () => {
+    const was = id;
     if (lang) doc = await api(docPath, { method: 'PUT', body: { value: form.read(), rev: doc.rev, slug: slugInput?.value || undefined } });
     else {
       item = item
@@ -85,7 +97,76 @@ export async function itemEditor(c, id, lang = null) {
       docPath = `${path}/${id}`;
     }
     saved = snapshot();
+    unstash(stashName(was));
+    if (!was) unstash(stashName(id));
   };
+  // Kept in the browser at every change; an item that already exists is also saved as a draft once typing pauses.
+  const autoStatus = el('p', { className: 'muted small', ariaLive: 'polite' });
+  const pauseSave = afterPause(async () => {
+    if (!form.box.isConnected || !item || !unsavedChanges()) return;
+    try {
+      form.read(); // a required field left empty: wait for the person rather than complain
+    } catch {
+      return;
+    }
+    try {
+      await save();
+      autoStatus.textContent = `Draft saved automatically at ${new Date().toLocaleTimeString()}.`;
+      syncPublish();
+    } catch (e) {
+      autoStatus.textContent = `Not saved yet (${e.message}). Your typing is kept in this browser.`;
+    }
+  }, 3000);
+  const typed = () => {
+    if (unsavedChanges()) {
+      let value;
+      try {
+        value = form.read();
+      } catch {
+        value = null;
+      }
+      if (value) stash(stashName(id), { value, slug: slugInput?.value ?? '' });
+    }
+    pauseSave();
+  };
+  form.box.addEventListener('input', typed);
+  form.box.addEventListener('change', typed);
+  slugInput?.addEventListener('input', typed);
+  if (restore) pauseSave();
+  // Typing from an earlier visit that never saved (a closed tab, a crash): offered back.
+  const kept = !restore && stashed(stashName(id));
+  let keptNotice = null;
+  if (kept) {
+    let now = null;
+    try {
+      now = form.read();
+    } catch {
+      /* compare with nothing */
+    }
+    if (JSON.stringify(kept.value.value) === JSON.stringify(now)) unstash(stashName(id));
+    else
+      keptNotice = el(
+        'div',
+        { className: 'note warn' },
+        el('p', { textContent: `This browser kept typing from ${new Date(kept.at).toLocaleString()} that was never saved.` }),
+        el(
+          'div',
+          { className: 'actions' },
+          button(
+            'Restore it',
+            guard(async () => view.replaceChildren(...(await itemEditor(c, id, lang, { restore: kept.value })))),
+            'primary',
+          ),
+          button(
+            'Discard',
+            guard(() => {
+              unstash(stashName(id));
+              keptNotice.remove();
+            }),
+          ),
+        ),
+      );
+  }
   const back = () => open(c.served ? 'Pages' : `collection:${c.name}`);
   const redraw = async () => view.replaceChildren(...(await itemEditor(c, id, lang)));
   const act = (label, fn, cls) => button(label, guard(fn), cls);
@@ -166,6 +247,8 @@ export async function itemEditor(c, id, lang = null) {
     doc?.mine && (lang || live || doc.shared.length || doc.otherDrafts)
       ? act('Discard my draft', async () => {
           if (!(await confirmBox('Throw away your draft? Others’ drafts and what is published stay as they are.', 'Discard'))) return;
+          pauseSave.cancel();
+          unstash(stashName(id));
           await api(`${docPath}/discard`, { method: 'POST', body: { rev: doc.rev } });
           setUnsavedChanges(() => false);
           await redraw();
@@ -246,6 +329,7 @@ export async function itemEditor(c, id, lang = null) {
       ),
     ),
     switcher,
+    keptNotice,
     lang
       ? el('p', {
           className: 'muted',
@@ -259,7 +343,7 @@ export async function itemEditor(c, id, lang = null) {
     el(
       'div',
       { className: 'editor' },
-      el('div', { className: 'card' }, form.box),
+      el('div', { className: 'card' }, form.box, autoStatus),
       el(
         'aside',
         {},

@@ -1,6 +1,7 @@
 // Who is signed in (/me), the site's password rules and ways in, and its branding.
 import { app } from './base.js';
 import { api, setCsrf } from '../shared/api.js';
+import { startAutosave } from '../shared/autosave.js';
 import { el } from '../shared/ui.js';
 
 // ---- Before signing in ----------------------------------------------------------------------------
@@ -12,6 +13,8 @@ export const pwHint = me.password?.hint ?? '12+ characters';
 export const methods = new Set(me.methods ?? ['password']);
 
 setCsrf(me.csrf);
+// Typing kept in this browser belongs to the person signed in; anyone else's is dropped.
+if (me.user) startAutosave(me.user.email);
 // branding: the site's own name, logo, accent colour and sign-in message, when the site sets them.
 export const brand = me.brand ?? {};
 export const siteName = brand.name || location.host;

@@ -1,5 +1,6 @@
 // A value's earlier versions, short previews of values, and the sign-out button.
 import { api } from './api.js';
+import { clearAutosave } from './autosave.js';
 import { topWindow } from './env.js';
 import { diffView } from './diff.js';
 import { SECTION_LABELS } from './pickers.js';
@@ -126,6 +127,7 @@ export function signOutButton(me, guard) {
   if (me.external)
     return me.logoutUrl
       ? button('Sign out', () => {
+          clearAutosave();
           topWindow().location.href = me.logoutUrl;
         })
       : null;
@@ -133,6 +135,7 @@ export function signOutButton(me, guard) {
     'Sign out',
     guard(async () => {
       await api('/logout', { method: 'POST' });
+      clearAutosave(); // the next person in this browser must not see unsaved typing
       topWindow().location.reload();
     }),
   );

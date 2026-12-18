@@ -790,6 +790,13 @@ content, or in an item's side menu): with everyone who edits, or with chosen peo
 appear under the field, on Text content and in item lists, where you can take one as your own draft or, as a publisher,
 publish it. Asking for a review shares the draft with publishers. Discarding throws away only your own draft (an item
 nobody else has drafts of is deleted instead), and unpublishing an item keeps what was live as a draft everyone can see.
+
+**Nothing typed is lost.** Text typed on the page or in an item's form is kept in the browser as it is typed, and saved
+as the person's draft once typing pauses for three seconds (finishing an edit or pressing Save draft saves at once, as
+before). If a tab closes, the browser crashes or the connection drops before then, the next visit offers the typing back
+(**Restore** saves it as a draft, **Discard** forgets it). New items are kept in the browser only, until their first
+save. What is kept belongs to the person signed in: it is dropped when someone else signs in on that browser, cleared on
+signing out, and forgotten after a week.
 An API token works on the drafts of the person it belongs to. Preview links show the drafts of whoever made the link.
 Through the API: `POST …/share` (on `/entries/<key>` or `/collections/<name>/items/<id>`) with
 `{ "with": "all" | ["a@x.com"] | "none" }`, and `from: "<email>"` on publish (and on review/decline) to act on someone

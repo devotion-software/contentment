@@ -34,10 +34,12 @@ import { editLink, editSections, pickImage } from '../shared/pickers.js';
 import { richTools } from '../shared/rich.js';
 import { editSeo, seoKey } from '../shared/seo.js';
 import { itemEditing } from './items.js';
+import { afterPause, stash, stashed, stashedNames, startAutosave, unstash } from '../shared/autosave.js';
 import { button, confirmBox, dock, el, field, modal, root, toast } from '../shared/ui.js';
 
 export async function startEditor(me) {
   const user = me.user;
+  startAutosave(user.email); // typing kept in this browser is this person's only
   const ADMIN = me.admin || `${BASE}/admin`; // the dashboard's address (adminPath)
   const entries = new Map();
   let syncPublish = () => {}; // set once the bar exists
@@ -215,17 +217,20 @@ export async function startEditor(me) {
   async function finish(n) {
     if (!n.isContentEditable) return;
     n.removeAttribute('contenteditable');
+    pauseSave.cancel();
     rich.hidden = true;
     const value = read(n);
     painted.delete(n);
     // Left as it was (or put back with Escape): nothing to save. Without this, a field that was never saved would
     // save the page's own text as a draft. A field whose last save failed is saved again.
     if (!unsaved.has(n) && started.get(n) === JSON.stringify(value)) {
+      unstash(`entry:${fieldKey(n.dataset.cms)}`);
       paint(n);
       syncPublish();
       return;
     }
     if (await save(fieldKey(n.dataset.cms), typeOf(n), value)) {
+      unstash(`entry:${fieldKey(n.dataset.cms)}`);
       unsaved.delete(n);
       n.removeAttribute('data-contentment-unsaved');
       paint(n);
@@ -235,6 +240,67 @@ export async function startEditor(me) {
       n.setAttribute('data-contentment-unsaved', '');
     }
     syncPublish();
+  }
+
+  // Typing is kept in this browser as it happens (a closed tab or a crash loses nothing), and saved as a draft once
+  // it pauses for a few seconds; finishing the edit saves at once as before.
+  const pauseSave = afterPause(async (n) => {
+    if (n !== current || !n.isContentEditable) return;
+    const key = fieldKey(n.dataset.cms);
+    if (await save(key, typeOf(n), read(n))) unstash(`entry:${key}`);
+  }, 3000);
+  addEventListener(
+    'input',
+    (e) => {
+      if (!editing) return;
+      const f = e.target.closest?.('[data-contentment-field][contenteditable]');
+      if (f && items.field(f)) return items.typed(f);
+      const n = e.target.closest?.('[data-cms][contenteditable]');
+      if (!n) return;
+      stash(`entry:${fieldKey(n.dataset.cms)}`, { type: typeOf(n), value: read(n) });
+      pauseSave(n);
+    },
+    true,
+  );
+  /** Typing kept from an earlier visit that never saved (the tab closed, the browser crashed): offered back. */
+  async function offerKept() {
+    const onPage = new Map(nodes().map((n) => [fieldKey(n.dataset.cms), n]));
+    const list = [];
+    for (const name of stashedNames('entry:')) {
+      const key = name.slice('entry:'.length);
+      const got = stashed(name);
+      if (!got || !onPage.has(key)) continue;
+      if (JSON.stringify(entries.get(key)?.value) === JSON.stringify(got.value.value)) {
+        unstash(name); // it was saved after all
+        continue;
+      }
+      list.push({
+        label: key,
+        at: got.at,
+        restore: async () => (await save(key, got.value.type, got.value.value)) && unstash(name),
+        discard: () => unstash(name),
+      });
+    }
+    list.push(...items.kept());
+    if (!list.length) return;
+    const when = new Date(Math.max(...list.map((k) => k.at))).toLocaleString();
+    const choice = await modal('Unsaved typing', (done) => [
+      el('p', {
+        textContent: `This browser kept typing from ${when} that was never saved (the page was closed or the connection was lost):`,
+      }),
+      el('ul', {}, ...list.map((k) => el('li', { textContent: k.label }))),
+      el('p', { className: 'muted', textContent: 'Restore saves it as your draft; nobody else sees it until it is published.' }),
+      el(
+        'div',
+        { className: 'actions' },
+        button('Later', () => done(null)),
+        button('Discard', () => done('discard')),
+        button('Restore', () => done('restore'), 'primary'),
+      ),
+    ]);
+    if (!choice) return;
+    for (const k of list) await (choice === 'restore' ? k.restore() : k.discard());
+    if (choice === 'restore') toast('Your typing is back, saved as a draft.');
   }
 
   /** Finishes the edit under way and waits for every save, so what is listed is what was typed. */
@@ -561,6 +627,8 @@ export async function startEditor(me) {
       }
       if (e.key === 'Escape') {
         e.preventDefault();
+        pauseSave.cancel();
+        unstash(`entry:${fieldKey(n.dataset.cms)}`);
         if (before.has(n)) n.innerHTML = before.get(n);
         n.blur();
       } else if (e.key === 'Enter' && typeOf(n) === 'text' && n.getAttribute('contenteditable') === 'plaintext-only') {
@@ -1241,6 +1309,8 @@ export async function startEditor(me) {
     sayWhich();
     for (const q of Object.values(sizeQueries)) q.addEventListener('change', sayWhich);
   }
+  // Typing a crash or a closed tab left behind is offered back (once, in the page itself rather than a preview frame).
+  if (!framed) guard(offerKept)();
   // The dashboard's Pages screen links here with #cms-edit to start editing straight away.
   if (location.hash === '#cms-edit') {
     window.history.replaceState(window.history.state, '', location.pathname + location.search);

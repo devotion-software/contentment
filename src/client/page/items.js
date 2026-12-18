@@ -4,6 +4,7 @@
 import { fill } from './collections.js';
 import { here, sectionNodes, sectionsStyle } from './content.js';
 import { api } from '../shared/api.js';
+import { afterPause, stash, stashed, unstash } from '../shared/autosave.js';
 import { editLink, editSections, pickImage } from '../shared/pickers.js';
 import { button, el, field, modal } from '../shared/ui.js';
 
@@ -204,22 +205,69 @@ export async function itemEditing({ say, changed, embeds }) {
     if (def.required && empty(value)) return say(`${def.label} is required`, true);
     await save(doc, def.name, value);
   }
+  const typedValue = (n, def) => (def.type === 'rich' ? n.innerHTML : n.textContent.replace(/\s+/g, ' ').trim());
+  // Typing is kept in the browser as it happens, and saved as a draft once it pauses (see shared/autosave.js).
+  const stashName = (doc, name) => `field:${doc.path}:${name}`;
+  const pauseSave = afterPause(async (n) => {
+    const f = fieldOf.get(n);
+    if (!f || !n.isContentEditable) return;
+    const value = typedValue(n, f.def);
+    if (f.def.required && !value.replace(/<[^>]*>/g, '').trim()) return;
+    if (await save(f.doc, f.def.name, value)) unstash(stashName(f.doc, f.def.name));
+  }, 3000);
+  /** Something was typed into a field being edited. */
+  function typed(n) {
+    const f = fieldOf.get(n);
+    if (!f || !n.isContentEditable) return;
+    stash(stashName(f.doc, f.def.name), typedValue(n, f.def));
+    pauseSave(n);
+  }
+  /** Typing kept from an earlier visit that was never saved: [{ label, at, restore, discard }]. */
+  function kept() {
+    const out = [];
+    const seen = new Set();
+    for (const n of fieldNodes()) {
+      const { doc, def } = fieldOf.get(n);
+      const name = stashName(doc, def.name);
+      if (seen.has(name) || !doc.item) continue;
+      seen.add(name);
+      const got = stashed(name);
+      if (!got) continue;
+      if (JSON.stringify(got.value) === JSON.stringify(valueOf(doc)[def.name])) {
+        unstash(name); // it was saved after all
+        continue;
+      }
+      out.push({
+        label: `${def.label} of ${String(valueOf(doc)[doc.coll.titleField] || doc.item.slug || 'an item')}`,
+        at: got.at,
+        restore: async () => (await save(doc, def.name, got.value)) && unstash(name),
+        discard: () => unstash(name),
+      });
+    }
+    return out;
+  }
   /** Ends a text edit and saves it. */
   async function finish(n) {
     if (!n.isContentEditable) return;
     const { doc, def } = fieldOf.get(n);
     n.removeAttribute('contenteditable');
-    const value = def.type === 'rich' ? n.innerHTML : n.textContent.replace(/\s+/g, ' ').trim();
+    pauseSave.cancel();
+    const value = typedValue(n, def);
     const was = before.get(n);
-    if (!unsaved.has(n) && (def.type === 'rich' ? value === was : value === was?.replace(/\s+/g, ' ').trim())) return changed();
+    if (!unsaved.has(n) && (def.type === 'rich' ? value === was : value === was?.replace(/\s+/g, ' ').trim())) {
+      unstash(stashName(doc, def.name));
+      return changed();
+    }
     if (def.required && !value.replace(/<[^>]*>/g, '').trim()) {
       if (def.type === 'rich') n.innerHTML = was ?? '';
       else n.textContent = was ?? '';
       return say(`${def.label} is required`, true);
     }
     unsaved.delete(n);
-    if (await save(doc, def.name, value)) n.removeAttribute('data-contentment-unsaved');
-    else {
+    if (await save(doc, def.name, value)) {
+      n.removeAttribute('data-contentment-unsaved');
+      unstash(stashName(doc, def.name));
+    } else {
       unsaved.add(n);
       n.setAttribute('data-contentment-unsaved', '');
     }
@@ -227,6 +275,8 @@ export async function itemEditing({ say, changed, embeds }) {
   /** Escape: back to what it held before. */
   function revert(n) {
     if (!before.has(n)) return;
+    pauseSave.cancel();
+    unstash(stashName(fieldOf.get(n).doc, fieldOf.get(n).def.name));
     if (fieldOf.get(n).def.type === 'rich') n.innerHTML = before.get(n);
     else n.textContent = before.get(n);
   }
@@ -279,6 +329,8 @@ export async function itemEditing({ say, changed, embeds }) {
     activate,
     finish,
     revert,
+    typed,
+    kept,
     ownChanges,
     described,
     titleOf,

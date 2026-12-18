@@ -132,6 +132,7 @@ const STATIC = {
   '/client/shared/env.js': [join(HERE, 'client/shared/env.js'), 'text/javascript'],
   '/client/shared/diff.js': [join(HERE, 'client/shared/diff.js'), 'text/javascript'],
   '/client/shared/history.js': [join(HERE, 'client/shared/history.js'), 'text/javascript'],
+  '/client/shared/autosave.js': [join(HERE, 'client/shared/autosave.js'), 'text/javascript'],
   '/client/shared/pickers.js': [join(HERE, 'client/shared/pickers.js'), 'text/javascript'],
   '/client/shared/rich.js': [join(HERE, 'client/shared/rich.js'), 'text/javascript'],
   '/client/shared/seo.js': [join(HERE, 'client/shared/seo.js'), 'text/javascript'],
