@@ -465,8 +465,8 @@ export function queryInMemory(docs, q) {
     const x = a.doc.fields[q.sort.field],
       y = b.doc.fields[q.sort.field];
     if (!x !== !y) return x ? -1 : 1;
-    const order = x ? compare(x.n ?? x.s, y.n ?? y.s) * (q.sort.desc ? -1 : 1) : 0;
-    return order || compare(a.key, b.key);
+    // Ties go by key, in the same direction (as the database's sort index reads them).
+    return ((x && compare(x.n ?? x.s, y.n ?? y.s)) || compare(a.key, b.key)) * (q.sort.desc ? -1 : 1);
   });
   return { keys: hits.slice(q.offset, q.offset + q.limit).map((h) => h.key), total: hits.length };
 }

@@ -74,13 +74,17 @@ export function setupUsers(ctx) {
     }
   }
   /** Every entry, with the key it is stored under. */
-  async function readEntries() {
-    const keys = (await storage.list('audit/')).map((x) => x.key).filter(isEntryKey);
-    return (await Promise.all(keys.map(async (key) => ({ key, e: await records.read(key) })))).filter((x) => x.e);
+  async function readEntries(only = () => true) {
+    const keys = (await storage.list('audit/')).map((x) => x.key).filter((k) => isEntryKey(k) && only(k));
+    const out = [];
+    for (let i = 0; i < keys.length; i += 64)
+      out.push(...(await Promise.all(keys.slice(i, i + 64).map(async (key) => ({ key, e: await records.read(key) })))));
+    return out.filter((x) => x.e);
   }
   async function pruneAudit() {
     const cutoff = Date.now() - retainMs;
-    const batch = (await readEntries())
+    // An entry's name starts with its time (the same as its at), so only the old ones are read.
+    const batch = (await readEntries((k) => Number(k.slice(6, 19)) < cutoff))
       .filter(({ e }) => e.at < cutoff)
       .sort((x, y) => (x.e.seq ?? 0) - (y.e.seq ?? 0) || x.e.at - y.e.at)
       .slice(0, 200);

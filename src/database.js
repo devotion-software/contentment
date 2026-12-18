@@ -226,6 +226,9 @@ export function databaseStorage(config, check, checkPrefix) {
         `CREATE INDEX ${fields}_s ON ${fields} (coll, field, s)`,
         `CREATE INDEX ${fields}_n ON ${fields} (coll, field, n)`,
       );
+      // Sorting reads pages straight from this one (see query). Added to tables made before it; it is only ever an
+      // aid, so a database that has it already (or refuses it) carries on.
+      await db.query(`CREATE INDEX ${fields}_sort ON ${fields} (coll, field, n, s, k)`).catch(() => {});
       // Made after the others: an index built without it is rebuilt (see items.js), which fills it.
       await ensure(
         links,
@@ -332,14 +335,29 @@ export function databaseStorage(config, check, checkPrefix) {
       }
       const [{ total }] = (await db.query(`SELECT COUNT(*) AS total FROM ${items} i WHERE ${where}`, params)).rows;
       const order = q.sort.desc ? 'DESC' : 'ASC';
-      // limit and offset are checked integers.
-      const { rows } = await db.query(
-        `SELECT i.k AS k FROM ${items} i LEFT JOIN ${fields} o ON o.k = i.k AND o.field = ?
-        WHERE ${where} ORDER BY CASE WHEN o.k IS NULL THEN 1 ELSE 0 END, o.n ${order}, o.s ${order}, i.k ASC
-        LIMIT ${q.limit} OFFSET ${q.offset}`,
-        [q.sort.field, ...params],
-      );
-      return { keys: rows.map((r) => r.k.toString()), total: Number(total) };
+      // Items with a value come first, walked in the order of the sort index (every column in one direction, so the
+      // page is read straight from it instead of sorting the whole collection). limit and offset are checked integers.
+      const valued = `FROM ${fields} o JOIN ${items} i ON i.k = o.k WHERE o.coll = ? AND o.field = ? AND ${where}`;
+      const first = (
+        await db.query(`SELECT o.k AS k ${valued} ORDER BY o.n ${order}, o.s ${order}, o.k ${order} LIMIT ${q.limit} OFFSET ${q.offset}`, [
+          collection,
+          q.sort.field,
+          ...params,
+        ])
+      ).rows.map((r) => r.k.toString());
+      // Then those without one (createdAt and publishedAt always have one), only when the page reaches them.
+      if (first.length < q.limit && q.offset + first.length < Number(total)) {
+        const before = first.length
+          ? q.offset + first.length
+          : Number((await db.query(`SELECT COUNT(*) AS n ${valued}`, [collection, q.sort.field, ...params])).rows[0].n);
+        const { rows } = await db.query(
+          `SELECT i.k AS k FROM ${items} i WHERE ${where} AND NOT EXISTS (SELECT 1 FROM ${fields} o WHERE o.k = i.k AND o.field = ?)
+          ORDER BY i.k ${order} LIMIT ${q.limit - first.length} OFFSET ${Math.max(0, q.offset - before)}`,
+          [...params, q.sort.field],
+        );
+        first.push(...rows.map((r) => r.k.toString()));
+      }
+      return { keys: first, total: Number(total) };
     },
   };
 

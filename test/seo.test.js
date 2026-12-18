@@ -189,6 +189,22 @@ test('sections: cleaned when saved, rendered on the server, unknown or unsafe bl
   const css = await cms.handle(new Request(`${SITE}/cms/sections.css`));
   assert.equal(css.status, 200);
   assert.match(css.headers.get('content-type'), /text\/css/);
+  // Sections drawn on the server get their default look in <head> at once (first, so the site's own styles win),
+  // from the long-cached address.
+  const v = html.match(/^<head>\n<link rel="stylesheet" href="\/cms\/sections\.css\?v=([0-9a-f]{16})">/)?.[1];
+  assert.ok(v, 'the stylesheet comes first in <head>');
+  assert.match((await cms.handle(new Request(`${SITE}/cms/sections.css?v=${v}`))).headers.get('cache-control'), /immutable/);
+  // Not added twice, nor to a page without sections; a page's own links to the browser files get the version too.
+  const own = (
+    await cms.renderPage(
+      `<head><link rel="stylesheet" href="/cms/sections.css"><script src='/cms/client.js' defer></script></head><main data-cms="home.body" data-cms-type="sections"></main>`,
+      { url: '/' },
+    )
+  ).html;
+  assert.equal(own.match(/sections\.css/g).length, 1);
+  assert.ok(own.includes(`href="/cms/sections.css?v=${v}"`) && own.includes(`src='/cms/client.js?v=${v}'`));
+  const plain = (await cms.renderPage('<head></head><h1>Hi</h1>', { url: '/' })).html;
+  assert.doesNotMatch(plain, /sections\.css/);
 });
 
 test('RSS and Atom feeds of a collection: published items only, escaped, linked from every page, per language', async (t) => {

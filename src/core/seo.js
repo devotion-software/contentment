@@ -302,6 +302,24 @@ export function setupSeo(ctx) {
     return all.length > 400 ? undefined : all; // a page with very many keys: one listing is cheaper
   }
 
+  // The page's own links to client.js and sections.css, as written in the setup instructions.
+  const assetLinks = new RegExp(
+    `(\\s(?:src|href)=)(["'])(${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/(?:client\\.js|sections\\.css))\\2`,
+    'g',
+  );
+  /**
+   * Links to the browser files get the current version, so browsers keep them until the next release instead of
+   * checking on every page view. Sections drawn here get their default look in <head> (first, so the site's own
+   * styles win) rather than after the page script has loaded, which would show them unstyled first.
+   */
+  async function versionAssets(html) {
+    const v = await ctx.assetVersion();
+    let out = html.replace(assetLinks, (_m, attr, q, path) => `${attr}${q}${path}?v=${v}${q}`);
+    if (out.includes('class="cms-block') && !out.includes(`${base}/sections.css`))
+      out = out.replace(/<head\b[^>]*>/i, (head) => `${head}\n<link rel="stylesheet" href="${base}/sections.css?v=${v}">`);
+    return out;
+  }
+
   async function renderPage(html, { url = '/', nonce } = {}) {
     const draft = await ctx.previewOk(parseUrl(url).query.get('cms-preview'));
     const defaults = pageDefaults(html);
@@ -369,7 +387,7 @@ export function setupSeo(ctx) {
     // Custom CSS and the code snippets admins added for this address.
     // Forms editors built in the dashboard, where the page (or a sections area) has data-cms-form.
     const synced = await ctx.fillComments(faqData(await ctx.fillSynced(out, { lang, draft }), meta), url);
-    const withCode = insertCode(await ctx.fillForms(synced), code);
+    const withCode = await versionAssets(insertCode(await ctx.fillForms(synced), code));
     if (meta.status === 404 && !draft) ctx.noteNotFound(url);
     return { html: withCode, status: meta.status, preview: !!draft };
   }

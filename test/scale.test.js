@@ -550,3 +550,96 @@ test('file storage: listing again reads only the files that changed', async (t) 
   assert.equal(reads, 1, 'only the changed file is read');
   assert.equal(after.find((r) => r.id === 'p7').n, 8);
 });
+
+test('file storage: a folder that has not changed is listed with one look at the folder', async (t) => {
+  const { utimesSync, writeFileSync, statSync } = await import('node:fs');
+  const dir = mkdtempSync(join(tmpdir(), 'contentment-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const server = createStorage({ type: 'file', dir });
+  const cli = createStorage({ type: 'file', dir }); // another process sharing the folder
+  for (let i = 0; i < 3; i++) await cli.put(`items/posts/p${i}.json`, `{"n":${i}}`);
+  const folder = join(dir, 'items/posts');
+  const settle = () => utimesSync(folder, new Date(Date.now() - 60000), new Date(Date.now() - 60000));
+  const stampOf = (list, key) => list.find((x) => x.key === key)?.stamp;
+
+  // A folder changed moments ago is never kept: its clock may be too coarse to show the next change.
+  const recent = await server.list('items/posts/');
+  writeFileSync(join(folder, 'p0.json'), '{"n":10}'); // written in place: the folder itself does not change
+  assert.notEqual(stampOf(await server.list('items/posts/'), 'items/posts/p0.json'), stampOf(recent, 'items/posts/p0.json'));
+
+  settle();
+  const kept = await server.list('items/posts/');
+  assert.equal(kept.length, 3);
+  // Same folder, so the listing is reused (which is why files are never edited by hand).
+  writeFileSync(join(folder, 'p1.json'), '{"n":11}');
+  assert.equal(stampOf(await server.list('items/posts/'), 'items/posts/p1.json'), stampOf(kept, 'items/posts/p1.json'));
+  // With the cache off, every file is looked at.
+  const uncached = createStorage({ type: 'file', dir, listCache: false });
+  assert.notEqual(stampOf(await uncached.list('items/posts/'), 'items/posts/p1.json'), stampOf(kept, 'items/posts/p1.json'));
+
+  // Writes, new files and deletes by another process all change the folder, so they are seen at once.
+  settle();
+  await server.list('items/posts/');
+  const before = statSync(join(folder, 'p2.json'), { bigint: true }).ino;
+  await cli.put('items/posts/p2.json', '{"n":2}');
+  const changed = await server.list('items/posts/');
+  assert.ok(stampOf(changed, 'items/posts/p2.json').includes(`:${statSync(join(folder, 'p2.json'), { bigint: true }).ino}:`));
+  assert.notEqual(statSync(join(folder, 'p2.json'), { bigint: true }).ino, before);
+  settle();
+  await server.list('items/posts/');
+  await cli.put('items/posts/p3.json', '{"n":3}');
+  assert.equal((await server.list('items/posts/')).length, 4);
+  settle();
+  await server.list('items/posts/');
+  await cli.delete('items/posts/p0.json');
+  assert.deepEqual((await server.list('items/posts/')).map((x) => x.key).sort(), [
+    'items/posts/p1.json',
+    'items/posts/p2.json',
+    'items/posts/p3.json',
+  ]);
+  // A caller changing the list it got does not change the kept one.
+  settle();
+  (await server.list('items/posts/')).length = 0;
+  assert.equal((await server.list('items/posts/')).length, 3);
+});
+
+test('database index: pages come in the same order as in memory, ties and missing values included', async (t) => {
+  const { databaseStorage } = await import('../src/database.js');
+  const { queryInMemory } = await import('../src/collections.js');
+  const dir = mkdtempSync(join(tmpdir(), 'contentment-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const db = databaseStorage({ type: 'sqlite', file: join(dir, 'cms.db'), table: 'cms' });
+  t.after(() => db.close?.());
+  const docs = [];
+  for (let i = 0; i < 40; i++) {
+    const fields = { publishedAt: { s: null, n: i % 7 }, kind: { s: ['a', 'b'][i % 2], n: null } };
+    if (i % 3) fields.title = { s: `t${i % 4}`, n: null }; // a third have no title
+    const doc = { collection: 'posts', visible: i !== 5, nextAt: null, text: `post ${i}`, fields };
+    const key = `items/posts/p${String(i).padStart(2, '0')}.json`;
+    docs.push({ key, doc });
+    await db.index.sync(key, doc);
+  }
+  const kindB = [{ field: 'kind', many: false, values: [{ s: 'b', n: null }] }];
+  for (const sort of [
+    { field: 'title', desc: false },
+    { field: 'title', desc: true },
+    { field: 'publishedAt', desc: true },
+  ])
+    for (const where of [[], kindB])
+      for (const [offset, limit] of [
+        [0, 100],
+        [0, 10],
+        [10, 10],
+        [20, 10],
+        [25, 7],
+        [30, 10],
+        [38, 5],
+      ]) {
+        const q = { where, search: '', sort, limit, offset };
+        assert.deepEqual(
+          await db.index.query('posts', q),
+          queryInMemory(docs, q),
+          JSON.stringify({ sort, where: !!where.length, offset, limit }),
+        );
+      }
+});

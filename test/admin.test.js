@@ -122,9 +122,11 @@ test('activity log: pruning keeps the chain checkable', async (t) => {
     .filter((k) => /\/\d{13}-/.test(k) && !k.includes('oldentry'))
     .sort();
   const two = Date.now() - 3 * 86400000;
+  // An entry's name starts with its time, as real old entries' do.
   for (const k of keys.slice(0, 2)) {
     const e = JSON.parse((await store.get(k)).body);
-    await store.put(k, JSON.stringify({ ...e, at: two }));
+    await store.put(`audit/${String(two).padStart(13, '0')}-${k.slice(20)}`, JSON.stringify({ ...e, at: two }));
+    await store.delete(k);
   }
   const { Math: M } = globalThis;
   const random = M.random;

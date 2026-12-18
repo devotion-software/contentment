@@ -62,6 +62,9 @@ File and S3 storage are right for most sites. They have no search index, so list
 createCMS({ storage: { type: 'file', dir: './cms-data' } });
 ```
 
+A folder that has not changed since it was last listed is not listed again (one look at the folder instead of one per
+file). On a network file system that caches folder times (NFS), set `listCache: false`.
+
 **Amazon S3:**
 
 ```js

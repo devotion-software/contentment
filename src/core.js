@@ -383,6 +383,8 @@ export function createCMS({
     },
   });
 
+  ctx.assetVersion = () => assets.version();
+
   async function serve(req, url, ip, context) {
     const path = url.pathname.slice(base.length);
     const hosted = await ctx.serveHosted(req, url, ip, path);

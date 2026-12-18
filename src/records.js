@@ -5,8 +5,8 @@ import { Conflict } from './storage.js';
 /** The default cache lives in this process. A site running several instances can pass `cache`
  *  (async get/set/delete of {data, etag, at}) so that all of them share one, such as Redis. A shared
  *  cache is only ever used together with the stored etag, so it can make reads cheaper but never wrong. */
-// Records kept out of the cache (see remember).
-const UNCACHED = /^(history|limits)\//;
+// Past versions, attempt counts and activity log entries (read rarely, and many): not kept in the cache.
+const UNCACHED = /^(history\/|limits\/|audit\/\d)/;
 
 export function memoryCache(limit = 20000, maxBytes = 64 * 1024 * 1024) {
   // Least recently used goes first: a Map keeps insertion order, so a hit is moved to the end. Kept within a number

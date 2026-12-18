@@ -196,10 +196,13 @@ export function sectionNodes(blocks, { inSynced = false } = {}) {
   }
 }
 /** The default look for sections, placed first in <head> so the site's own styles win. */
+// This module's own version (the server adds ?v= to every import), so the stylesheet is the long-cached one too.
+const VERSION = new URL(import.meta.url).searchParams.get('v');
 export function sectionsStyle() {
   const href = `${BASE}/sections.css`;
-  if ([...document.querySelectorAll('link[rel=stylesheet]')].some((l) => l.getAttribute('href') === href)) return;
-  document.head.prepend(el('link', { rel: 'stylesheet', href }));
+  // The server may have put it there already, with or without a version.
+  if ([...document.querySelectorAll('link[rel=stylesheet]')].some((l) => l.getAttribute('href')?.split('?')[0] === href)) return;
+  document.head.prepend(el('link', { rel: 'stylesheet', href: VERSION ? `${href}?v=${VERSION}` : href }));
 }
 export const content = new Map(); // key -> {type, value}
 export const painted = new WeakMap();

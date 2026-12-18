@@ -63,7 +63,14 @@ export function partOf(body, range, etag) {
  */
 const stampOf = (info) => `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}`;
 
-function fileStorage({ dir = './cms-data' }) {
+// A folder's own stamp: every write renames a file into it and every delete unlinks one, both of which change it.
+const folderStamp = (info) => `${info.dev}:${info.ino}:${info.mtimeNs}:${info.ctimeNs}`;
+// A listing is only kept once its folder has been still this long, so a change within one tick of a coarse clock
+// (some file systems keep whole seconds) is never missed.
+const SETTLED_MS = 2000;
+const MAX_LISTINGS = 512;
+
+function fileStorage({ dir = './cms-data', listCache = true }) {
   const path = (key) => join(dir, check(key));
   const hash = (b) => createHash('sha256').update(b).digest('hex');
   const read = (p) =>
@@ -129,6 +136,9 @@ function fileStorage({ dir = './cms-data' }) {
       /* not supported on every system */
     }
   }
+
+  // Listings kept per prefix with the folder stamp they were read under (see list).
+  const listings = new Map();
 
   return {
     async get(key, { ifNoneMatch, ifStamp } = {}) {
@@ -198,19 +208,36 @@ function fileStorage({ dir = './cms-data' }) {
     },
     async list(prefix) {
       checkPrefix(prefix);
-      const names = await readdir(join(dir, prefix)).catch((e) => {
+      const folder = join(dir, prefix);
+      // The folder is looked at before its names are read: a change made while reading moves its stamp past this one.
+      const before = listCache ? await stat(folder, { bigint: true }).catch(() => null) : null;
+      const stamp = before && folderStamp(before);
+      const kept = stamp && listings.get(prefix);
+      if (kept?.stamp === stamp) {
+        listings.delete(prefix); // most recently used last
+        listings.set(prefix, kept);
+        return kept.found.slice();
+      }
+      const names = await readdir(folder).catch((e) => {
         if (e.code === 'ENOENT') return [];
         throw e;
       });
-      const found = await Promise.all(
-        names
-          .filter((n) => KEY.test(prefix + n))
-          .map(async (n) => {
-            const info = await stat(join(dir, prefix, n), { bigint: true }).catch(() => null);
-            return info && { key: prefix + n, modified: Number(info.mtimeMs), stamp: stampOf(info) };
-          }),
-      );
-      return found.filter(Boolean);
+      const found = (
+        await Promise.all(
+          names
+            .filter((n) => KEY.test(prefix + n))
+            .map(async (n) => {
+              const info = await stat(join(folder, n), { bigint: true }).catch(() => null);
+              return info && { key: prefix + n, modified: Number(info.mtimeMs), stamp: stampOf(info) };
+            }),
+        )
+      ).filter(Boolean);
+      listings.delete(prefix);
+      if (stamp && Date.now() - Number(before.mtimeMs) > SETTLED_MS) {
+        listings.set(prefix, { stamp, found });
+        if (listings.size > MAX_LISTINGS) listings.delete(listings.keys().next().value);
+      }
+      return found.slice();
     },
     async verify() {},
   };

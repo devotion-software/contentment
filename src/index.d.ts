@@ -10,6 +10,11 @@ export interface FileStorage {
   type: 'file';
   /** Folder for everything. Default './cms-data'. Keep it out of any publicly served folder. */
   dir?: string;
+  /**
+   * Keep each folder's listing and reuse it while the folder itself is unchanged (one stat instead of one per file).
+   * Default true. Turn off on network file systems that cache folder times (NFS).
+   */
+  listCache?: boolean;
 }
 
 export interface S3Storage {
