@@ -30,6 +30,7 @@ const cms = createCMS({
       },
       sort: '-date',
       seo: { url: '/post?slug={slug}' },
+      feed: true, // RSS at /feed/posts.xml, Atom at /feed/posts.atom
     },
   },
 });

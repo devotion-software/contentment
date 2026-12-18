@@ -79,7 +79,8 @@ Query on the server with `await cms.find(name, { where, search, sort, limit, off
 SEO settings only reach visitors if pages pass through `cms.renderPage(html, { url })` (returns `{ html, status }`;
 use `status` for the response code) or the framework uses `cms.metadata(url)` / `cms.headTags(url)`. Without that,
 editing SEO in the dashboard changes nothing on the live page. Set `seo.siteUrl` (https) and route `/sitemap.xml`
-to `cms.handle`. Item pages need `seo: { url: '/blog/{slug}' }` on the collection.
+to `cms.handle`. Item pages need `seo: { url: '/blog/{slug}' }` on the collection. `feed: true` on such a collection
+serves RSS at `/feed/<name>.xml` and Atom at `.atom` (route them to `cms.handle` too).
 
 ## Security rules: do not weaken these
 

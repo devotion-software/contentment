@@ -17,6 +17,7 @@ import {
   availabilityOf,
 } from '../seo.js';
 import { renderHtml, pageDefaults, contentKeys } from '../render.js';
+import { rssXml, atomXml } from '../feeds.js';
 import { insertCode } from './code.js';
 import { plainText, whereFrom } from '../collections.js';
 import { HttpError, liveOf, exists, srcsetFor, json, readJson, forTokens } from './shared.js';
@@ -99,6 +100,8 @@ export function setupSeo(ctx) {
       }
       if (!meta.noindex) meta.jsonld = structuredData({ item, match, meta, at, lang });
     }
+    // Every page tells feed readers where the site's feeds are, in its own language.
+    if (seo) meta.feeds = feedLinks(lang, siteName);
     return meta;
   }
 
@@ -301,6 +304,66 @@ export function setupSeo(ctx) {
     return { html: withCode, status: meta.status, preview: !!draft };
   }
 
+  // ---- Feeds ---------------------------------------------------------------------
+  const feedCollections = [...collections.values()].filter((c) => c.feed);
+  const feedTitle = (c, siteName) => c.feed.title || [siteName, c.label].filter(Boolean).join(': ');
+  const feedLinks = (lang, siteName) =>
+    feedCollections.map((c) => ({
+      title: feedTitle(c, siteName),
+      href: seo.siteUrl + prefixPath(languages, lang, c.feed.path),
+    }));
+
+  /** The RSS or Atom feed at this address (/feed/posts.xml, /fr/feed/posts.atom), or null. */
+  async function feedAt(pathname) {
+    if (!seo || !feedCollections.length) return null;
+    const { lang, path } = splitLang(languages, pathname);
+    const c = feedCollections.find((x) => x.feed.path === path || x.feed.atom === path);
+    if (!c) return null;
+    const atom = c.feed.atom === path;
+    const { items } = await ctx.search(c, {
+      sort: '-publishedAt',
+      limit: c.feed.limit,
+      lang: lang ?? undefined,
+      expand: relationsToName(c),
+    });
+    const fieldOf = (type) => [...c.fields.values()].find((f) => f.type === type)?.name;
+    const about = c.seo.description ?? fieldOf('rich') ?? fieldOf('sections');
+    const summaryOf = (item) => {
+      const v = item[about];
+      const type = c.fields.get(about)?.type;
+      if (type === 'rich') return excerpt(plainText(v ?? ''), 300);
+      if (type === 'sections') return excerpt(plainText((Array.isArray(v) ? v : []).map((b) => b.html ?? b.text ?? '').join(' ')), 300);
+      return excerpt(v ?? '', 300);
+    };
+    const authorOf = (item) => {
+      const v = c.seo.author && item[c.seo.author];
+      if (v && typeof v === 'object') return v[collections.get(c.fields.get(c.seo.author)?.collection)?.titleField];
+      return v || undefined;
+    };
+    const entries = items.map((item) => ({
+      title: String(item[c.seo.title ?? c.titleField] ?? item.slug),
+      link: seo.siteUrl + prefixPath(languages, lang, itemUrl(c, item.slug)),
+      summary: summaryOf(item),
+      author: authorOf(item) ? String(authorOf(item)) : undefined,
+      published: item.publishedAt,
+      updated: item.modifiedAt ?? item.publishedAt,
+    }));
+    const settings = await ctx.siteSettings();
+    const feed = {
+      title: feedTitle(c, settings.name),
+      description: c.feed.description,
+      link: seo.siteUrl + prefixPath(languages, lang, '/'),
+      self: seo.siteUrl + prefixPath(languages, lang, c.feed.path),
+      atomSelf: seo.siteUrl + prefixPath(languages, lang, c.feed.atom),
+      lang: lang ?? languages?.default ?? seo.locale?.split('-')[0],
+      updated: Math.max(0, ...entries.map((x) => x.updated ?? 0)) || Date.now(),
+    };
+    return {
+      body: atom ? atomXml(feed, entries) : rssXml(feed, entries),
+      type: atom ? 'application/atom+xml; charset=utf-8' : 'application/rss+xml; charset=utf-8',
+    };
+  }
+
   async function sitemap() {
     if (!seo) throw new Error('Set the seo.siteUrl option to build a sitemap');
     const content = await ctx.getContent();
@@ -430,5 +493,5 @@ export function setupSeo(ctx) {
     return json({ ok: true });
   });
 
-  return { renderPage, metadata, headTags, sitemap, redirectFor };
+  return { renderPage, metadata, headTags, sitemap, feedAt, redirectFor };
 }

@@ -1,4 +1,5 @@
 /* Collections (blog posts, products, ...) are declared in code; this validates and queries them. */
+import { defineFeed } from './feeds.js';
 import sanitizeHtml from 'sanitize-html';
 import { HttpError, cleanValue, safeUrl } from './security.js';
 
@@ -95,6 +96,7 @@ export function defineCollections(config = {}) {
       fields,
       sort: c.sort ?? '-createdAt',
       seo: c.seo,
+      feed: defineFeed(name, c.feed),
       previewUrl: c.previewUrl,
       nested,
     });

@@ -453,6 +453,23 @@ Served at `/sitemap.xml` (with `toNode` or `cms.handle`; route that address to i
 `seo.pages`, pages with published SEO settings and published items, leaving out hidden pages.
 Add `Sitemap: https://example.com/sitemap.xml` to your `robots.txt`, or let the Settings screen write robots.txt for you.
 
+### RSS and Atom feeds
+
+Give a collection `feed: true` (it needs `seo.url` on the collection and the `seo` option's `siteUrl`):
+
+```js
+posts: { fields: { /* ... */ }, seo: { url: '/blog/{slug}' }, feed: true },
+// or: feed: { path: '/blog/feed.xml', title: 'Bakery news', description: 'Fresh from the oven', limit: 20 }
+```
+
+The newest published items (20 by default, at most 100) are served as RSS 2.0 at `/feed/posts.xml` (or `path`) and as
+Atom at the same address ending `.atom`, through `toNode` or `cms.handle` like the sitemap. Each entry has the title, the
+item's address, when it was published and changed, a plain-text summary (from `seo.description`, else the first rich
+text or sections field) and the author (`seo.author`). Nothing in a feed is HTML, and drafts never appear. With
+`languages`, each language has its own feed under its prefix (`/fr/feed/posts.xml`) with that language's titles and
+addresses. `renderPage` and `headTags` add `<link rel="alternate" type="application/rss+xml">` for every feed to every
+page, so feed readers find them. Frameworks can also call `await cms.feed('/feed/posts.xml')` for `{ body, type }`.
+
 ### Custom CSS and code snippets (admins)
 
 The dashboard's **Code** screen (`/cms/admin/code`, admins only) has two parts.

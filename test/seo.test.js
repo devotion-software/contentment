@@ -8,7 +8,7 @@ import { createCMS } from '../src/index.js';
 const OTHER = process.env.TEST_STORAGE && JSON.parse(process.env.TEST_STORAGE);
 const SITE = 'https://site.test';
 
-async function setup(t) {
+async function setup(t, extra = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'contentment-'));
   const id = dir.slice(-6);
   const storage = !OTHER
@@ -22,6 +22,7 @@ async function setup(t) {
     auth: { getUser: () => ({ id: 1, role: 'admin' }) },
     seo: { siteUrl: SITE, siteName: 'Bakery', pages: ['/', '/contact'] },
     collections: { posts: { fields: { title: 'text', photo: 'image', body: 'rich' }, seo: { url: '/blog/{slug}' } } },
+    ...extra,
   });
   t.after(async () => {
     await cms.close();
@@ -186,4 +187,67 @@ test('sections: cleaned when saved, rendered on the server, unknown or unsafe bl
   const css = await cms.handle(new Request(`${SITE}/cms/sections.css`));
   assert.equal(css.status, 200);
   assert.match(css.headers.get('content-type'), /text\/css/);
+});
+
+test('RSS and Atom feeds of a collection: published items only, escaped, linked from every page, per language', async (t) => {
+  const { cms, call, post } = await setup(t, {
+    languages: ['en', 'fr'],
+    collections: {
+      posts: {
+        label: 'Blog',
+        fields: { title: 'text', body: 'rich' },
+        seo: { url: '/blog/{slug}' },
+        feed: { limit: 2 },
+      },
+    },
+  });
+  const old = await post({ title: 'Old', body: '<p>First</p>' });
+  await new Promise((r) => setTimeout(r, 5));
+  await post({ title: 'Buns & <b>"rolls"</b>', body: '<p>Warm <script>x()</script>and sticky</p>' });
+  await new Promise((r) => setTimeout(r, 5));
+  await post({ title: 'Newest', body: '<p>Hot</p>' });
+  await call('/collections/posts/items', 'POST', { value: { title: 'Secret draft' } });
+  const get = async (path) => {
+    const res = await cms.handle(new Request(`${SITE}${path}`));
+    return { status: res.status, type: res.headers.get('content-type'), text: await res.text() };
+  };
+  const rss = await get('/feed/posts.xml');
+  assert.equal(rss.status, 200);
+  assert.match(rss.type, /^application\/rss\+xml/);
+  assert.match(rss.text, /<title>Blog<\/title>|<title>Bakery: Blog<\/title>/);
+  // Newest first, at most the limit, no drafts; titles escaped; summaries plain text.
+  const titles = [...rss.text.matchAll(/<item><title>([^<]*)<\/title>/g)].map((m) => m[1]);
+  assert.deepEqual(titles, ['Newest', 'Buns &#38; &#60;b&#62;&#34;rolls&#34;&#60;/b&#62;']);
+  assert.ok(!rss.text.includes('Secret draft') && !rss.text.includes('<script') && !rss.text.includes('Old<'));
+  assert.match(rss.text, /<description>Warm and sticky<\/description>/);
+  assert.match(rss.text, /<link>https:\/\/site.test\/blog\/newest<\/link>/);
+  assert.match(rss.text, /<pubDate>[A-Z][a-z]{2}, \d\d [A-Z][a-z]{2} \d{4}/);
+  const atom = await get('/feed/posts.atom');
+  assert.match(atom.type, /^application\/atom\+xml/);
+  assert.match(atom.text, /<feed xmlns="http:\/\/www.w3.org\/2005\/Atom" xml:lang="en">/);
+  assert.match(atom.text, /<entry><title>Newest<\/title><link href="https:\/\/site.test\/blog\/newest"\/>/);
+  // In French: its own address, links and language.
+  const fr = await get('/fr/feed/posts.xml');
+  assert.match(fr.text, /<language>fr<\/language>/);
+  assert.match(fr.text, /<link>https:\/\/site.test\/fr\/blog\/newest<\/link>/);
+  // Pages link to the feed in their own language.
+  const page = await cms.renderPage('<html><head></head><body></body></html>', { url: '/fr/about' });
+  assert.match(
+    page.html,
+    /<link rel="alternate" type="application\/rss\+xml" title="[^"]*" href="https:\/\/site.test\/fr\/feed\/posts.xml">/,
+  );
+  // Any other address ending in .xml is the site's own.
+  assert.equal(await cms.handle(new Request(`${SITE}/feed/other.xml`)), null);
+  assert.equal(await cms.feed('/feed/nope.xml'), null);
+  assert.ok(old.id);
+});
+
+test('feed settings are checked', () => {
+  const posts = (feed, seo = { url: '/b/{slug}' }) => ({ posts: { fields: { title: 'text' }, seo: seo ?? undefined, feed } });
+  const make = (collections, seo = { siteUrl: SITE }) => createCMS({ seo: seo ?? undefined, collections });
+  assert.throws(() => make(posts(true, null)), /needs seo.url/);
+  assert.throws(() => make(posts(true), null), /Feeds need the seo option/);
+  assert.throws(() => make(posts({ path: '/feed' })), /ending in .xml/);
+  assert.throws(() => make(posts({ path: '/cms/feed.xml' })), /cannot be under/);
+  assert.throws(() => make(posts({ limit: 1000 })), /1 to 100/);
 });

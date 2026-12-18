@@ -177,6 +177,9 @@ export function createCMS({
   const pagesOption = pagesWanted === undefined ? !nameTaken : pagesWanted;
   const collections = defineCollections(pagesOption ? { ...collectionConfig, [PAGES]: PAGES_COLLECTION } : collectionConfig);
   const seo = defineSeo(seoConfig, collections);
+  for (const c of collections.values())
+    if (c.feed && [c.feed.path, c.feed.atom].some((p) => p.startsWith(`${basePath.replace(/\/+$/, '')}/`)))
+      throw new TypeError(`Collection "${c.name}": its feed cannot be under ${basePath}`);
   const ssoConfig = defineSso(ssoOption, { auth, origin, roles: ['editor', 'publisher', 'admin'] });
   const sso = ssoConfig && createSsoClient(ssoConfig);
   const languages = defineLanguages(languageOption);
@@ -411,6 +414,19 @@ export function createCMS({
       );
     }
     const wantsSitemap = seo && req.method === 'GET' && url.pathname === '/sitemap.xml';
+    // A collection's RSS or Atom feed (the feed option).
+    if (seo && req.method === 'GET' && /\.(xml|atom)$/.test(url.pathname) && !url.pathname.startsWith(`${base}/`)) {
+      try {
+        const feed = await ctx.feedAt(url.pathname);
+        if (feed)
+          return new Response(feed.body, {
+            headers: { ...BASE_HEADERS, 'content-type': feed.type, 'cache-control': 'public, max-age=600' },
+          });
+      } catch (e) {
+        console.error('[contentment] could not build a feed:', e);
+        return json({ error: 'Something went wrong' }, 500);
+      }
+    }
     const discovery = ctx.wellKnown(req, url);
     if (discovery) return discovery;
     // The dashboard answers at adminUrl and at each of its screens below it (/cms/admin/media, /cms/admin/news/<id>):
@@ -486,6 +502,8 @@ export function createCMS({
     /** Switches every code snippet off at once (they are kept). */
     disableCode: () => ctx.disableCode(),
     sitemap: ctx.sitemap,
+    /** A collection's feed at a site address ('/feed/posts.xml', '/fr/feed/posts.atom'): { body, type } or null. */
+    feed: (path) => ctx.feedAt(path),
     createUser: ctx.createUser,
     checkStorage,
     exportBundle: ctx.exportBundle,

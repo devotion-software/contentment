@@ -262,7 +262,7 @@ export async function renderHtml(html, data, meta) {
       name === 'title'
         ? 'title'
         : name === 'link'
-          ? `link:${a.rel}${a.hreflang ? `:${a.hreflang}` : ''}`
+          ? `link:${a.rel}${a.hreflang ? `:${a.hreflang}` : a.type ? `:${a.type}:${a.href}` : ''}`
           : name === 'script'
             ? a.type === 'application/ld+json' && ldType(text)
               ? `script:ld:${ldType(text)}`

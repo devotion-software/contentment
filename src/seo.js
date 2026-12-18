@@ -72,7 +72,12 @@ export function defineSeo(config, collections) {
       throw new TypeError(`Collection "${c.name}": seo.schemaType must be one of ${SCHEMA_TYPES.join(', ')}`);
     if (c.seo?.author && !c.fields.has(c.seo.author)) throw new TypeError(`Collection "${c.name}": seo.author is not one of its fields`);
     if (c.seo) checkSchemaFields(c);
+    if (c.feed && !c.seo) throw new TypeError(`Collection "${c.name}": a feed needs seo.url, the address of each item`);
   }
+  const feeds = [...collections.values()].filter((c) => c.feed);
+  if (feeds.length && !config) throw new TypeError('Feeds need the seo option with siteUrl');
+  const paths = feeds.flatMap((c) => [c.feed.path, c.feed.atom]);
+  if (new Set(paths).size !== paths.length) throw new TypeError('Two feeds have the same address');
   if (!config) return null;
   const site = new URL(config.siteUrl ?? 'missing:');
   if (site.protocol !== 'https:' && !(site.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(site.hostname))) {
@@ -197,6 +202,7 @@ export function metaTags(m) {
     meta('property', 'og:site_name', m.siteName),
     meta('name', 'twitter:card', m.image ? 'summary_large_image' : 'summary'),
     ...(m.alternates ?? []).map((a) => ['link', { rel: 'alternate', hreflang: a.lang, href: a.href }]),
+    ...(m.feeds ?? []).map((f) => ['link', { rel: 'alternate', type: 'application/rss+xml', title: f.title, href: f.href }]),
     ...(m.jsonld ?? []).map((doc) => ['script', { type: 'application/ld+json' }, jsonLd(doc)]),
   ].filter(Boolean);
 }

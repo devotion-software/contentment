@@ -165,6 +165,12 @@ export interface CollectionConfig {
    * dashboard's Arrange view; read them with cms.tree(). maxDepth: 1 to 32 levels, default 32.
    */
   nested?: boolean | { maxDepth?: number };
+  /**
+   * RSS and Atom feeds of the newest published items (needs seo.url here and the seo option's siteUrl). Served at path
+   * (default '/feed/<name>.xml') and the same address ending .atom, with a language prefix for each language; every
+   * page links to them. limit: 1 to 100, default 20. Summaries are plain text.
+   */
+  feed?: boolean | { path?: string; title?: string; description?: string; limit?: number };
   seo?: {
     /** Item page address, with {slug} once, e.g. '/blog/{slug}'. Puts items in the sitemap. */
     url: string;
@@ -553,6 +559,8 @@ export interface CMS {
   /** Switches every code snippet off at once; they are kept for an admin to switch on again. */
   disableCode(): Promise<void>;
   sitemap(): Promise<string>;
+  /** A collection's feed at a site address ('/feed/posts.xml', '/fr/feed/posts.atom'): its XML and content type, or null. */
+  feed(path: string): Promise<{ body: string; type: string } | null>;
   /** Where an old address should go, if a redirect was set up in the dashboard. */
   redirect(url: string): Promise<{ to: string; status: 301 | 302 | 307 | 308 } | null>;
   /** Returns the new person's id. */
