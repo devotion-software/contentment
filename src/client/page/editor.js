@@ -1177,7 +1177,7 @@ export async function startEditor(me) {
             'SEO',
             guard(async () => {
               if (current) await finish(current);
-              const value = await editSeo(entries.get(pageSeo)?.value, 'SEO for this page');
+              const value = await editSeo(entries.get(pageSeo)?.value, 'SEO for this page', { path: location.pathname });
               if (value) await save(pageSeo, 'seo', value);
             }),
           ),

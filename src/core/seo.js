@@ -203,13 +203,28 @@ export function setupSeo(ctx) {
           '@type': 'FAQPage',
           mainEntity: asked.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })),
         },
+        breadcrumbs(meta, at, lang),
       ].filter(Boolean);
     }
-    if (at.path !== '/') return [];
+    if (at.path !== '/') return [breadcrumbs(meta, at, lang)].filter(Boolean);
     return [
       clean({ '@context': context, '@type': 'WebSite', name: meta.siteName, url: seo.siteUrl, inLanguage: lang ?? undefined }),
       ...(org ? [{ '@context': context, ...org }] : []),
     ];
+  }
+
+  /** Where a page sits, for search results: the home page, then the page itself. */
+  function breadcrumbs(meta, at, lang) {
+    if (at.path === '/' || !meta.canonical || !meta.title) return null;
+    const trail = [
+      { name: meta.siteName || 'Home', item: seo.siteUrl + prefixPath(languages, lang, '/') },
+      { name: meta.title, item: meta.canonical },
+    ];
+    return {
+      '@context': 'https://schema.org',
+      '@type': 'BreadcrumbList',
+      itemListElement: trail.map((t, i) => ({ '@type': 'ListItem', position: i + 1, name: t.name, item: t.item })),
+    };
   }
 
   /** Metadata for an address, e.g. for a framework's own head component. */

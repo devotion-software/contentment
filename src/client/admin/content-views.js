@@ -9,7 +9,8 @@ import { homeView } from './home.js';
 import { commonSuffix } from './page-list.js';
 import { SCAN_KEY, label, pagesView, scanSite } from './pages.js';
 import { api } from '../shared/api.js';
-import { editSeo, seoKey } from '../shared/seo.js';
+import { checklist, editSeo, gradeLabel, pageFacts, pathOfSeoKey, seoKey } from '../shared/seo.js';
+import { checkPage, grade, problems } from '../shared/seocheck.js';
 import { button, el } from '../shared/ui.js';
 
 export const contentViews = {
@@ -44,9 +45,13 @@ export const contentViews = {
   },
 
   async SEO() {
-    const all = new Set((await api('/entries')).map((e) => e.key));
+    const entries = await api('/entries');
+    const all = new Set(entries.map((e) => e.key));
+    const keywords = new Map(
+      entries.filter((e) => e.type === 'seo' && e.value?.keyword).map((e) => [pathOfSeoKey(e.key), e.value.keyword]),
+    );
     const create = async (key) => {
-      const value = await editSeo(undefined, `SEO: ${label(key)}`);
+      const value = await editSeo(undefined, `SEO: ${label(key)}`, { path: pathOfSeoKey(key) });
       if (!value) return;
       await api('/entries/' + encodeURIComponent(key), { method: 'PUT', body: { type: 'seo', value, rev: 0 } });
       await open('SEO');
@@ -74,14 +79,69 @@ export const contentViews = {
       el('h2', { className: 'sub', textContent: 'Pages using the site defaults' }),
       el('p', { className: 'muted', textContent: 'Reading your site’s pages…' }),
     );
-    (async () => {
+    const scanned = (async () => {
       let scan;
       try {
         scan = JSON.parse(sessionStorage.getItem(SCAN_KEY));
       } catch {
         /* read again */
       }
-      scan ??= await scanSite(() => {});
+      return scan ?? (await scanSite(() => {}));
+    })();
+    // The checklist for every page: read on request, as it fetches each page again.
+    const checks = el(
+      'section',
+      { className: 'card seo-checklist' },
+      el('h2', { className: 'sub', textContent: 'Checklist' }),
+      el('p', {
+        className: 'muted',
+        textContent:
+          'Checks each published page the way search engines read it: title and description lengths, headings, picture descriptions, hidden pages and any focus keyword.',
+      }),
+    );
+    const run = button(
+      'Check every page',
+      guard(async () => {
+        run.disabled = true;
+        const status = el('p', { className: 'muted', role: 'status', textContent: 'Reading pages…' });
+        checks.append(status);
+        const scan = await scanned;
+        const paths = scan.pages.filter((p) => p.status === 200 && !p.movedTo).map((p) => p.path);
+        const facts = [];
+        for (let i = 0; i < paths.length; i += 4) {
+          facts.push(...(await Promise.all(paths.slice(i, i + 4).map(pageFacts))).filter(Boolean));
+          status.textContent = `Reading pages… ${Math.min(i + 4, paths.length)} of ${paths.length}`;
+        }
+        const rows = facts
+          .map((f) => ({ f, c: checkPage(f, { keyword: keywords.get(f.path.split('?')[0]) ?? '', others: facts }) }))
+          .sort((a, b) => problems(b.c).length - problems(a.c).length || a.f.path.localeCompare(b.f.path));
+        const counts = { good: 0, warn: 0, bad: 0 };
+        for (const r of rows) counts[grade(r.c)]++;
+        status.textContent = `${rows.length} pages: ${counts.bad} need work, ${counts.warn} could be better, ${counts.good} good.`;
+        checks.append(
+          ...rows.map(({ f, c }) => {
+            const n = problems(c).length;
+            return el(
+              'details',
+              { className: `seo-page ${grade(c)}` },
+              el(
+                'summary',
+                {},
+                el('strong', { textContent: f.title || f.path }),
+                ' ',
+                el('code', { textContent: f.path }),
+                el('span', { className: 'muted', textContent: ` · ${gradeLabel(c)}${n ? ` (${n} to look at)` : ''}` }),
+              ),
+              checklist(c),
+            );
+          }),
+        );
+        run.remove();
+      }),
+    );
+    checks.append(run);
+    (async () => {
+      const scan = await scanned;
       const pages = scan.pages
         .filter((p) => p.status === 200 && !p.movedTo && !p.path.includes('?'))
         // Item pages take their settings from the item (its collection's SEO fields).
@@ -132,6 +192,7 @@ export const contentViews = {
               ),
         ),
       ])),
+      checks,
       others,
       add,
     ];

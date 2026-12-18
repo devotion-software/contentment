@@ -8,11 +8,11 @@ import { me } from './session.js';
 import { api } from '../shared/api.js';
 import { history, preview } from '../shared/history.js';
 import { askTime, editLink, editSections, pickImage } from '../shared/pickers.js';
-import { editSeo } from '../shared/seo.js';
+import { editSeo, pathOfSeoKey } from '../shared/seo.js';
 import { button, confirmBox, el, modal } from '../shared/ui.js';
 
 export function editValue(entry) {
-  if (entry.type === 'seo') return editSeo(entry.value, `SEO: ${entry.key}`);
+  if (entry.type === 'seo') return editSeo(entry.value, `SEO: ${entry.key}`, { path: pathOfSeoKey(entry.key) });
   if (entry.type === 'image') return pickImage(entry.value, { focus: true });
   if (entry.type === 'link') return editLink(entry.value);
   if (entry.type === 'sections') return editSections(entry.value, { embeds: !!me.embeds });

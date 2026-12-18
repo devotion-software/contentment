@@ -181,6 +181,14 @@ export const UI_CSS = `
     .cropper .h[hidden] { display: none; }
     .change { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: start; padding: 12px 0; border-top: 1px solid #e4e7ec; }
     .change .pick { margin: 2px 0 0; }
+    .seo-report { margin: 12px 0; padding: 10px 12px; border: 1px solid #e4e7ec; border-radius: 8px; font-size: 14px; }
+    .seo-report h3 { margin: 0 0 6px; font-size: 14px; }
+    .seo-checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+    .seo-check { display: grid; grid-template-columns: 18px 1fr; gap: 6px; align-items: start; }
+    .seo-check .mark { font-weight: 700; text-align: center; }
+    .seo-check.good .mark { color: #12805c; }
+    .seo-check.warn .mark { color: #b54708; }
+    .seo-check.bad .mark { color: #c01048; }
     .change .pick input { width: auto; margin: 0; }
     .change .title { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin-bottom: 8px; overflow-wrap: anywhere; }
     .change .diff { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

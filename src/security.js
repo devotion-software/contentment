@@ -458,6 +458,8 @@ export function cleanValue(type, value, opts) {
         description: str(value?.description ?? '', 500),
         image: { src: safeUrl(value?.image?.src ?? ''), alt: str(value?.image?.alt ?? '', 500) },
         noindex: value?.noindex === true,
+        // The phrase the page should be found by, for the dashboard's SEO checklist only.
+        ...(value?.keyword ? { keyword: str(value.keyword, 100) } : {}),
       };
     default:
       return fail('Unknown content type');

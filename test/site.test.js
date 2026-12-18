@@ -207,7 +207,15 @@ test('structured data: products, events and questions', async (t) => {
   // An option that is not a schema.org availability is left out; no price, no offer.
   const odd = await add('products', { name: 'Odd', stock: 'nonsense' });
   const [oddLd, ...rest] = await at(`/shop/${odd.slug}`);
-  assert.deepEqual([oddLd.offers, rest.length], [undefined, 0]);
+  assert.deepEqual([oddLd.offers, rest.map((x) => x['@type'])], [undefined, ['BreadcrumbList']]);
+  // Where the page sits: the home page, then the page.
+  assert.deepEqual(
+    rest[0].itemListElement.map((x) => [x.position, x.name, new URL(x.item).pathname]),
+    [
+      [1, rest[0].itemListElement[0].name, '/'],
+      [2, 'Odd', `/shop/${odd.slug}`],
+    ],
+  );
 
   const fair = await add('events', { title: 'Bread fair', starts: '2027-05-01', ends: '2027-05-02', venue: 'Town hall' });
   const [event] = await at(`/events/${fair.slug}`);
@@ -216,7 +224,11 @@ test('structured data: products, events and questions', async (t) => {
     ['Event', 'Bread fair', '2027-05-01', '2027-05-02', { '@type': 'Place', name: 'Town hall', address: 'Town hall' }, 'Bakery Ltd'],
   );
   const undated = await add('events', { title: 'Some day' });
-  assert.deepEqual(await at(`/events/${undated.slug}`), [], 'no start date, no event');
+  assert.deepEqual(
+    (await at(`/events/${undated.slug}`)).map((x) => x['@type']),
+    ['BreadcrumbList'],
+    'no start date, no event',
+  );
 
   const bad = (seo, fields = { t: 'text', p: 'number', d: 'date', l: { type: 'list', fields: { x: 'text' } } }) =>
     assert.throws(() =>

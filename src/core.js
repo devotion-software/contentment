@@ -125,6 +125,7 @@ const STATIC = {
   '/client/admin/views.js': [join(HERE, 'client/admin/views.js'), 'text/javascript'],
   '/client/page/collections.js': [join(HERE, 'client/page/collections.js'), 'text/javascript'],
   '/client/page/search.js': [join(HERE, 'client/page/search.js'), 'text/javascript'],
+  '/client/shared/seocheck.js': [join(HERE, 'client/shared/seocheck.js'), 'text/javascript'],
   '/client/page/content.js': [join(HERE, 'client/page/content.js'), 'text/javascript'],
   '/client/page/editor.js': [join(HERE, 'client/page/editor.js'), 'text/javascript'],
   '/client/page/forms.js': [join(HERE, 'client/page/forms.js'), 'text/javascript'],

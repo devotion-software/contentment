@@ -698,7 +698,18 @@ and `GET /api/forms/<id>/responses.csv`; a file: `GET /api/forms/<id>/responses/
 `seo.organization: { name, logo, sameAs: [...] }`). Collection item pages get an `Article` (or `BlogPosting`, `NewsArticle`,
 `WebPage`: set `seo.schemaType` on the collection) with headline, description, image, dates, address and publisher. Set
 `seo.author` to a text field, or a relation to a collection with a title field, to include an author. Nothing is emitted for
-drafts, previews or noindex pages, and data is escaped so it cannot end the script block.
+drafts, previews or noindex pages, and data is escaped so it cannot end the script block. Every other page also gets
+`BreadcrumbList` data (the home page, then the page), which search results show as the path to the page.
+
+**SEO checklist.** The SEO screen's **Check every page** reads each published page as visitors get it and lists what to
+improve, worst first: a missing, short or long title (30 to 60 characters) or description (70 to 160), titles or
+descriptions used on two pages, no main heading or several, empty, repeated or skipped heading levels, pictures without
+a description (alt text), pages hidden from search engines, and pages with little text. The dialog for a page's
+settings (on the SEO screen, or SEO on the page's editing bar) shows the same checklist and updates it as you type. A
+page's settings can hold a **focus keyword**: the checklist then says whether it is in the title, description, main
+heading, first paragraph and address. The keyword is stored with the page's other SEO settings (it is published with
+them, but not put on the page). The checklist reads pages as they are served, so a site whose pages do not pass through
+`renderPage` is checked with its fallback HTML.
 
 Products, events and questions are described too:
 
@@ -1246,7 +1257,7 @@ penetration test. Have one done before storing anything sensitive or exposing th
 - Searching the dashboard reads every item of a collection on file and bucket storage; on a database it asks the database first.
 - Limits cover page keys, collections, items and uploads; page content outside Pages-screen pages is limited by key, not by address. Reviews have one requester and any publisher approves.
 - SEO: one sitemap of up to 50,000 addresses; item SEO comes from fields; redirects are exact paths or whole folders (`/old/*`), not patterns;
-  structured data covers the site, organisation, articles, products, events and questions, from collection items only.
+  structured data covers the site, organisation, breadcrumbs, articles, products, events and questions; the SEO checklist reads one page at a time in the browser.
 - The activity log is tamper-evident, not tamper-proof: changes are detected, not prevented, and without `audit.key` someone who rebuilds the whole chain goes unnoticed. It is pruned by age.
 - Webhooks: events for scheduled publications can be up to about 30 seconds late (on serverless hosts, until `cms.sendDue()` is next called).
 - The hosted MCP endpoint streams answers and progress per request, but keeps no session: a request cannot be resumed after a dropped connection, and the server never sends anything unasked. It needs built-in logins.

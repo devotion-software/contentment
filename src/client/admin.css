@@ -1251,6 +1251,16 @@ dialog.viewer::backdrop { background: transparent; }
 .seo-pages { margin-top: 18px; }
 .seo-pages h3 { margin-bottom: 4px; }
 .seo-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line, #e3e6eb); }
+.seo-checklist { margin-top: 18px; }
+.seo-page { padding: 8px 0; border-top: 1px solid var(--line, #e3e6eb); }
+.seo-page summary { cursor: pointer; }
+.seo-page .seo-checks { margin: 8px 0 4px 18px; }
+.seo-check { display: grid; grid-template-columns: 18px 1fr; gap: 6px; list-style: none; }
+.seo-checks { list-style: none; padding: 0; display: grid; gap: 4px; }
+.seo-check .mark { font-weight: 700; text-align: center; }
+.seo-check.good .mark { color: #12805c; }
+.seo-check.warn .mark { color: #b54708; }
+.seo-check.bad .mark { color: #c01048; }
 .seo-row .what { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .seo-row code { color: var(--muted); font-size: 12px; }
 form.card:last-child { margin-top: 18px; }
