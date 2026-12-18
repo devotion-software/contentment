@@ -12,9 +12,9 @@ import { databaseStorage, DATABASE_TYPES } from './database.js';
 
 export { Conflict };
 const KEY =
-  /^(csrf\.key|admins\.json|(entries|users|sessions|tokens|resets|logincodes|challenges|limits|previews|redirects|hidden|settings|trees|audit|sso|oauth|meta|schema|forms)\/[\w-]+\.json|submissions\/[0-9a-z-]+\/[\w-]+\.json|(items|slugs)\/[a-z][a-z0-9_-]*\/[\w-]+\.json|translations\/[a-z]{2,3}\/[a-z][a-z0-9_-]*\/[\w-]+\.json|history\/[a-f0-9]+\/[\w-]+\.json|webhooks\/(due|retry)\/[\w-]+\.json|media\/[\w-]+\.[a-z0-9]+|probe\/[\w-]+)$/;
+  /^(csrf\.key|admins\.json|(entries|users|sessions|tokens|resets|logincodes|challenges|limits|previews|redirects|hidden|settings|trees|audit|sso|oauth|meta|schema|forms)\/[\w-]+\.json|submissions\/[0-9a-z-]+\/[\w-]+\.json|(items|slugs)\/[a-z][a-z0-9_-]*\/[\w-]+\.json|translations\/[a-z]{2,3}\/[a-z][a-z0-9_-]*\/[\w-]+\.json|history\/[a-f0-9]+\/[\w-]+\.json|webhooks\/(due|retry)\/[\w-]+\.json|media\/[\w-]+\.[a-z0-9]+|formfiles\/[0-9a-z-]+\/[\w-]+\.[a-z0-9]+|probe\/[\w-]+)$/;
 const PREFIX =
-  /^(entries|users|sessions|tokens|resets|logincodes|challenges|limits|previews|redirects|hidden|settings|trees|audit|sso|oauth|meta|forms|submissions\/[0-9a-z-]+|items\/[a-z][a-z0-9_-]*|translations\/[a-z]{2,3}\/[a-z][a-z0-9_-]*|history\/[a-f0-9]+|webhooks\/(due|retry))\/$/;
+  /^(entries|users|sessions|tokens|resets|logincodes|challenges|limits|previews|redirects|hidden|settings|trees|audit|sso|oauth|meta|forms|submissions\/[0-9a-z-]+|formfiles\/[0-9a-z-]+|items\/[a-z][a-z0-9_-]*|translations\/[a-z]{2,3}\/[a-z][a-z0-9_-]*|history\/[a-f0-9]+|webhooks\/(due|retry))\/$/;
 /** Whether a key is one the library itself would ever use. */
 export const validKey = (key) => KEY.test(key);
 const check = (key) => {

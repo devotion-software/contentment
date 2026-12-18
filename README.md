@@ -511,8 +511,22 @@ read-only, so they stay reviewed in code. Settings are kept in `settings/site.js
 
 The dashboard's **Forms** screen builds forms visitors fill in: contact, volunteering, event sign-up. Each field is a
 short or long answer, email address, phone number, number, date, web address, drop-down list, one choice, several
-choices, a single tick box (for consent) or a heading with text, and can be required, half width or have help under
-it. A form has a button label, a thank-you message and can be closed with a message of its own.
+choices, a single tick box (for consent), a file or a heading with text, and can be required, half width or have help
+under it. A form has a button label, a thank-you message and can be closed with a message of its own.
+
+**Fields shown after an answer.** Any field (or heading) can be shown only when a choice or tick box above it has one of
+the answers you pick ("Show this field: only when Role is… Driver"). The page script shows and hides it as visitors
+answer; the server works it out again from what was sent, so an answer to a hidden field is dropped and a hidden
+required field need not be filled in. Without JavaScript every field shows, and none of the conditional ones is marked
+required in the HTML.
+
+**Files.** A file field takes one picture (PNG, JPEG, GIF, WebP), PDF or text file (.txt, .csv, .md), as you choose, up to
+a size you set (1 to 100 MB, and never more than `maxUploadBytes`). Files are checked by their bytes exactly as uploads to
+the media library are (the name and the browser's word count for nothing), and only the kinds `uploadTypes` allows are
+taken. Pictures are re-encoded when `sharp` is installed, which drops what they carry besides the picture (such as where a
+photo was taken). Up to 5 file fields per form. Files are stored privately under `formfiles/` (never in the media library
+and never served to visitors), downloaded from a response by the people who read the form's responses (always as a
+download, with a sandboxing CSP), go with exports, and are deleted with their response.
 
 **Putting one on a page.** Editors add a **Form** block to a sections area. In your own HTML, mark where it goes with its
 short name:
@@ -546,7 +560,8 @@ formula are made plain text). The dashboard's home page counts new responses.
 
 The API (signed in, never tokens): `GET/POST /api/forms`, `GET/PUT/DELETE /api/forms/<id>`, `GET /api/forms/<id>/responses`
 (`?offset=`), `POST /api/forms/<id>/responses/seen` (`{ ids }` or `{ all: true }`), `DELETE /api/forms/<id>/responses[/<id>]`
-and `GET /api/forms/<id>/responses.csv`. Visitors send to `POST /api/form/<short name>` (JSON or an ordinary form post).
+and `GET /api/forms/<id>/responses.csv`; a file: `GET /api/forms/<id>/responses/<id>/files/<field name>`. Visitors send to
+`POST /api/form/<short name>` (JSON or an ordinary form post; `multipart/form-data` for forms with files).
 
 ## Search engines: structured data, several languages, redirects
 
@@ -922,7 +937,7 @@ Paths are file names, bucket keys or values of the `k` column.
 | `media/`, `meta/` | each upload and its details |
 | `items/<collection>/`, `slugs/`, `schema/` | collection items, their addresses, index version |
 | `settings/` | what admins set on the Settings screen |
-| `forms/`, `submissions/<form>/` | forms built on the Forms screen, and what visitors sent (personal details) |
+| `forms/`, `submissions/<form>/`, `formfiles/<form>/` | forms built on the Forms screen, and what visitors sent, files included (personal details) |
 | `admins.json`, `csrf.key` | list of active admins; secret for host logins |
 
 Item and account file names are hashes. `getContent(['home.title'])` reads only those items.
@@ -1033,7 +1048,7 @@ penetration test. Have one done before storing anything sensitive or exposing th
 - Serverless platforms and edge runtimes have not been tried.
 
 **Not built:**
-- Forms: no file uploads, no fields that show or hide depending on other answers, no payments, no multi-page forms; responses
+- Forms: one file per file field, conditions on one earlier answer each (no "and"/"or"), no payments, no multi-page forms; responses
   cannot be edited, and new-response emails need the `mail` option.
 - No free-form page builder: a page's layout is its own HTML. Areas marked `sections` let editors add and reorder text, pictures, columns, buttons, quotes and dividers. On the page, items' related fields and repeatable lists are edited in the dashboard.
 - Pictures: cropping and resizing need `sharp` (a native module); focal points steer CSS cropping only, not the smaller copies.

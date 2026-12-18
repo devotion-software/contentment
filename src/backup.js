@@ -66,6 +66,18 @@ export async function* exportLines({ storage, collections, languages = [], users
   // Forms, and what visitors sent with them (personal details: keep exports private).
   yield* dump(await keysOf('forms/'));
   for (const [, form] of seen.slice()) if (form.id) yield* dump(await keysOf(`submissions/${form.id}/`));
+  // Files visitors sent with their responses.
+  for (const [key, r] of seen.slice()) {
+    if (!key.startsWith('submissions/') || !r.data) continue;
+    for (const [field, v] of Object.entries(r.data)) {
+      const k = v?.file && `formfiles/${r.form}/${r.id}-${field}.${v.ext}`;
+      const bytes = k && (await get(k));
+      if (bytes) {
+        count++;
+        yield line({ k, t: v.mime, b64: bytes.toString('base64') });
+      }
+    }
+  }
   yield* dump(await keysOf('entries/'));
   for (const [, row] of seen.slice()) if (row.key) yield* historyOf(row.key)();
   for (const name of collections) {
@@ -119,6 +131,13 @@ export function checkLine(o, deps, state) {
   const key = o.k;
   if (typeof key !== 'string' || !deps.storageKeyOk(key)) bad('unacceptable key');
   state.count++;
+  if (key.startsWith('formfiles/')) {
+    if (typeof o.b64 !== 'string' || o.b64.length > MAX_FILE * 1.4) bad('bad or oversized file');
+    const bytes = Buffer.from(o.b64, 'base64');
+    const kind = deps.sniff(bytes, key);
+    if (!kind || kind.group === 'video' || !key.endsWith(`.${kind.ext}`) || o.t !== kind.mime) bad(`file ${key} is not what it says`);
+    return { key, body: bytes, type: kind.mime };
+  }
   if (key.startsWith('media/')) {
     if (typeof o.b64 !== 'string' || o.b64.length > MAX_FILE * 1.4) bad('bad or oversized upload');
     const bytes = Buffer.from(o.b64, 'base64');

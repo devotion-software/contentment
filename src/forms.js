@@ -5,6 +5,7 @@
  */
 import { parseDocument } from 'htmlparser2';
 import { escapeHtml } from './seo.js';
+import { sniff } from './security.js';
 
 export const FIELD_TYPES = [
   'text',
@@ -18,8 +19,15 @@ export const FIELD_TYPES = [
   'radio',
   'checkboxes',
   'checkbox',
+  'file',
   'heading',
 ];
+/** What a file field may take: the media library's own kinds (checked by their bytes), never videos. */
+export const FILE_GROUPS = ['images', 'pdf', 'text'];
+const FILE_ACCEPT = { images: 'image/png,image/jpeg,image/gif,image/webp', pdf: 'application/pdf', text: '.txt,.csv,.md' };
+const MAX_FILE_FIELDS = 5;
+/** Kinds of field another field can be shown or hidden by. */
+const CONTROLS = new Set(['select', 'radio', 'checkboxes', 'checkbox']);
 const WITH_OPTIONS = new Set(['select', 'radio', 'checkboxes']);
 // The hidden fields every form carries: a box people never see (bots fill it in) and when the form was shown.
 export const HONEYPOT = 'cms_hp';
@@ -60,8 +68,8 @@ const emails = (list, max, what) => {
   return out;
 };
 
-/** One field of a form, checked. */
-function cleanField(f, i) {
+/** One field of a form, checked. before: the fields above it (a field is shown or hidden only by one of those). */
+function cleanField(f, i, before = []) {
   if (!f || typeof f !== 'object') fail(`Field ${i + 1} is not valid`);
   if (!FIELD_TYPES.includes(f.type)) fail(`Field ${i + 1} has an unknown kind`);
   const label = text(f.label, 200, `Field ${i + 1}'s label`, { required: true });
@@ -71,6 +79,7 @@ function cleanField(f, i) {
   const out = { name, type: f.type, label };
   const help = text(f.help, 500, `${label}: help`, { lines: f.type === 'heading' });
   if (help) out.help = help;
+  if (f.showIf !== undefined && f.showIf !== null) out.showIf = cleanCondition(f.showIf, label, before);
   if (f.type === 'heading') return out;
   if (f.required === true) out.required = true;
   if (f.width === 'half') out.width = 'half';
@@ -92,6 +101,15 @@ function cleanField(f, i) {
       }
     if (out.min !== undefined && out.max !== undefined && out.min > out.max) fail(`${label}: the smallest number is above the largest`);
   }
+  if (f.type === 'file') {
+    const accept = f.accept ?? ['images', 'pdf'];
+    if (!Array.isArray(accept) || !accept.length || accept.some((g) => !FILE_GROUPS.includes(g)))
+      fail(`${label}: choose which kinds of file it takes (${FILE_GROUPS.join(', ')})`);
+    out.accept = FILE_GROUPS.filter((g) => accept.includes(g));
+    const mb = f.maxMb ?? 5;
+    if (!Number.isInteger(mb) || mb < 1 || mb > 100) fail(`${label}: the largest file is 1 to 100 MB`);
+    out.maxMb = mb;
+  }
   if (WITH_OPTIONS.has(f.type)) {
     if (!Array.isArray(f.options) || f.options.length > 100) fail(`${label}: give up to 100 choices`);
     const options = [...new Set(f.options.map((o) => text(o, 200, `${label}: choice`)))].filter(Boolean);
@@ -110,7 +128,9 @@ export function cleanForm(input, { manage = false, old = null } = {}) {
   const slug = text(input.slug, 60, 'The form’s short name', { required: true }).toLowerCase();
   if (!SLUG.test(slug)) fail('The short name may use lower-case letters, digits and -');
   if (!Array.isArray(input.fields) || input.fields.length > 60) fail('A form has up to 60 fields');
-  const fields = input.fields.map(cleanField);
+  const fields = [];
+  for (const [i, f] of input.fields.entries()) fields.push(cleanField(f, i, fields));
+  if (fields.filter((f) => f.type === 'file').length > MAX_FILE_FIELDS) fail(`A form takes up to ${MAX_FILE_FIELDS} files`);
   if (!fields.some((f) => f.type !== 'heading')) fail('Add at least one field to fill in');
   const names = new Set();
   for (const f of fields) {
@@ -138,6 +158,31 @@ export function cleanForm(input, { manage = false, old = null } = {}) {
   return form;
 }
 
+/**
+ * "Show this field only when <an earlier field> is one of these": { field, values }. Choices are matched as written;
+ * a single tick box by "yes" or "no".
+ */
+function cleanCondition(c, label, before) {
+  if (!c || typeof c !== 'object' || Array.isArray(c)) fail(`${label}: the condition is not valid`);
+  const on = before.find((x) => x.name === c.field);
+  if (!on || !CONTROLS.has(on.type)) fail(`${label}: it can depend only on a choice or tick box above it`);
+  if (!Array.isArray(c.values) || !c.values.length || c.values.length > 100) fail(`${label}: pick the answers that show it`);
+  const allowed = on.type === 'checkbox' ? ['yes', 'no'] : on.options;
+  const values = [...new Set(c.values.map((v) => text(v, 200, `${label}: answer`)))];
+  for (const v of values) if (!allowed.includes(v)) fail(`${label}: "${v}" is not an answer to "${on.label}"`);
+  return { field: on.name, values };
+}
+
+/** Whether a field is shown, given the answers so far (a field that depends on a hidden one is hidden too). */
+export function shown(form, f, data, seen = new Set()) {
+  if (!f.showIf) return true;
+  const on = form.fields.find((x) => x.name === f.showIf.field);
+  if (!on || seen.has(on.name) || !shown(form, on, data, new Set([...seen, f.name]))) return false;
+  const v = data[on.name];
+  if (on.type === 'checkbox') return f.showIf.values.includes(v ? 'yes' : 'no');
+  return (Array.isArray(v) ? v : v === undefined ? [] : [v]).some((x) => f.showIf.values.includes(x));
+}
+
 /** What visitors may see of a form: never who is told, who reads responses, or how long they are kept. */
 export const publicForm = ({ id, name, slug, fields, submitLabel, successMessage, closed, closedMessage }) => ({
   id,
@@ -154,12 +199,38 @@ export const publicForm = ({ id, name, slug, fields, submitLabel, successMessage
  * Checks what a visitor sent against the form: { data, errors }. raw maps field names to a string or a list of them
  * (several ticked boxes). Unknown names are ignored; errors maps a field's name to what is wrong, in words.
  */
-export function checkAnswers(form, raw) {
+export function checkAnswers(form, raw, { uploadTypes = new Set(FILE_GROUPS), maxUploadBytes = 10 * 1024 * 1024 } = {}) {
   const data = {};
   const errors = {};
   for (const f of form.fields) {
     if (f.type === 'heading') continue;
+    // Hidden by an earlier answer: whatever was sent for it is dropped, and it need not be filled in.
+    if (!shown(form, f, data)) continue;
     let v = raw[f.name];
+    if (f.type === 'file') {
+      const file = Array.isArray(v) ? v[0] : v;
+      if (!file || typeof file !== 'object' || !Buffer.isBuffer(file.bytes) || !file.bytes.length) {
+        if (f.required) errors[f.name] = 'Please choose a file';
+        continue;
+      }
+      const max = Math.min(f.maxMb * 1024 * 1024, maxUploadBytes);
+      const name =
+        clean(String(file.name ?? ''), 200)
+          .split(/[\\/]/)
+          .pop() || 'file';
+      // The bytes decide what it is, exactly as for the media library; the name and the browser's word are not trusted.
+      const kind = sniff(file.bytes, name);
+      if (file.bytes.length > max) errors[f.name] = `Choose a file of at most ${Math.floor(max / 1024 / 1024) || 1} MB`;
+      else if (!kind || !f.accept.includes(kind.group) || !uploadTypes.has(kind.group))
+        errors[f.name] = `Choose ${
+          f.accept
+            .filter((g) => uploadTypes.has(g))
+            .map((g) => FILE_NAMES[g])
+            .join(' or ') || 'another file'
+        }`;
+      else data[f.name] = { file: true, name, mime: kind.mime, ext: kind.ext, size: file.bytes.length, bytes: file.bytes };
+      continue;
+    }
     if (f.type === 'checkboxes') {
       const list = (Array.isArray(v) ? v : v === undefined || v === null || v === '' ? [] : [v]).map((x) => clean(x, 200));
       const picked = f.options.filter((o) => list.includes(o));
@@ -228,9 +299,11 @@ export function checkAnswers(form, raw) {
   return { data, errors };
 }
 
+const FILE_NAMES = { images: 'a picture (PNG, JPEG, GIF, WebP)', pdf: 'a PDF', text: 'a text file (.txt, .csv, .md)' };
 /** An answer as words, for lists, emails and spreadsheets. */
 export function answerText(f, v) {
   if (v === undefined || v === null) return '';
+  if (v && typeof v === 'object' && v.file) return `${v.name} (${Math.max(1, Math.round(v.size / 1024))} KB)`;
   if (Array.isArray(v)) return v.join(', ');
   if (f?.type === 'checkbox') return v ? 'Yes' : 'No';
   return String(v);
@@ -244,35 +317,42 @@ export function formHtml(form, { action, started = '', attrs = {} }) {
   const e = escapeHtml;
   const id = (f) => `cms-${form.slug}-${f.name}`;
   const fields = form.fields.map((f) => {
-    const cls = `cms-field cms-field-${f.type}${f.width === 'half' ? ' cms-half' : ''}`;
+    // A field shown only after some answer: the page script shows and hides it, and the server ignores it while hidden.
+    // It is never "required" in the HTML, so a browser without the script can still send the form.
+    const cond = f.showIf ? ` data-cms-show-if="${e(JSON.stringify(f.showIf))}"` : '';
+    const box = `class="cms-field cms-field-${f.type}${f.width === 'half' ? ' cms-half' : ''}" data-cms-field="${f.name}"${cond}`;
     const help = f.help ? `<p class="cms-help" id="${id(f)}-help">${e(f.help).replace(/\n/g, '<br>')}</p>` : '';
     const described = f.help ? ` aria-describedby="${id(f)}-help"` : '';
-    const req = f.required ? ' required' : '';
+    const req = f.required ? (f.showIf ? ' data-cms-required' : ' required') : '';
     const star = f.required ? ' <span class="cms-required" aria-hidden="true">*</span>' : '';
     const label = `<label for="${id(f)}">${e(f.label)}${star}</label>`;
     const ph = f.placeholder ? ` placeholder="${e(f.placeholder)}"` : '';
     const error = `<p class="cms-error" id="${id(f)}-error" hidden></p>`;
     switch (f.type) {
       case 'heading':
-        return `<div class="${cls}"><h3>${e(f.label)}</h3>${help}</div>`;
+        return `<div ${box}><h3>${e(f.label)}</h3>${help}</div>`;
       case 'textarea':
-        return `<div class="${cls}">${label}<textarea id="${id(f)}" name="${f.name}" rows="5" maxlength="${f.maxLength}"${ph}${req}${described}></textarea>${help}${error}</div>`;
+        return `<div ${box}>${label}<textarea id="${id(f)}" name="${f.name}" rows="5" maxlength="${f.maxLength}"${ph}${req}${described}></textarea>${help}${error}</div>`;
       case 'select':
-        return `<div class="${cls}">${label}<select id="${id(f)}" name="${f.name}"${req}${described}><option value="">Choose…</option>${f.options
+        return `<div ${box}>${label}<select id="${id(f)}" name="${f.name}"${req}${described}><option value="">Choose…</option>${f.options
           .map((o) => `<option>${e(o)}</option>`)
           .join('')}</select>${help}${error}</div>`;
       case 'radio':
       case 'checkboxes': {
         const kind = f.type === 'radio' ? 'radio' : 'checkbox';
-        return `<fieldset class="${cls}"${described}><legend>${e(f.label)}${star}</legend>${f.options
+        return `<fieldset ${box}${described}><legend>${e(f.label)}${star}</legend>${f.options
           .map(
             (o, i) =>
-              `<label class="cms-choice"><input type="${kind}" name="${f.name}" value="${e(o)}"${kind === 'radio' && f.required && i === 0 ? ' required' : ''}> ${e(o)}</label>`,
+              `<label class="cms-choice"><input type="${kind}" name="${f.name}" value="${e(o)}"${kind === 'radio' && f.required && i === 0 ? req : ''}> ${e(o)}</label>`,
           )
           .join('')}${help}${error}</fieldset>`;
       }
       case 'checkbox':
-        return `<div class="${cls}"><label class="cms-choice"><input type="checkbox" id="${id(f)}" name="${f.name}" value="on"${req}${described}> ${e(f.label)}${star}</label>${help}${error}</div>`;
+        return `<div ${box}><label class="cms-choice"><input type="checkbox" id="${id(f)}" name="${f.name}" value="on"${req}${described}> ${e(f.label)}${star}</label>${help}${error}</div>`;
+      case 'file': {
+        const accept = f.accept.map((g) => FILE_ACCEPT[g]).join(',');
+        return `<div ${box}>${label}<input type="file" id="${id(f)}" name="${f.name}" accept="${accept}" data-cms-max-mb="${f.maxMb}"${req}${described}>${help}${error}</div>`;
+      }
       default: {
         const extra =
           f.type === 'number'
@@ -281,16 +361,18 @@ export function formHtml(form, { action, started = '', attrs = {} }) {
               ? ` maxlength="${f.maxLength}"`
               : '';
         const auto = { email: ' autocomplete="email"', tel: ' autocomplete="tel"' }[f.type] ?? '';
-        return `<div class="${cls}">${label}<input type="${f.type}" id="${id(f)}" name="${f.name}"${extra}${auto}${ph}${req}${described}>${help}${error}</div>`;
+        return `<div ${box}>${label}<input type="${f.type}" id="${id(f)}" name="${f.name}"${extra}${auto}${ph}${req}${described}>${help}${error}</div>`;
       }
     }
   });
   const extra = Object.entries(attrs)
-    .filter(([k]) => !['method', 'action', 'class', 'data-cms-form', 'novalidate'].includes(k))
+    .filter(([k]) => !['method', 'action', 'class', 'data-cms-form', 'novalidate', 'enctype'].includes(k))
     .map(([k, v]) => ` ${k}="${e(v)}"`)
     .join('');
   const cls = ['cms-form', attrs.class].filter(Boolean).join(' ');
-  const open = `<form class="${e(cls)}" method="post" action="${e(action)}" data-cms-form="${form.slug}"${extra}>`;
+  // Files go as multipart (also without JavaScript).
+  const enctype = form.fields.some((f) => f.type === 'file') ? ' enctype="multipart/form-data"' : '';
+  const open = `<form class="${e(cls)}" method="post" action="${e(action)}"${enctype} data-cms-form="${form.slug}"${extra}>`;
   if (form.closed)
     return `${open}<p class="cms-form-closed">${e(form.closedMessage || 'This form is closed.').replace(/\n/g, '<br>')}</p></form>`;
   return (

@@ -9,6 +9,8 @@ import { HttpError, RANK, BASE_HEADERS, json, readJson, readBody, versionId } fr
 const formPath = (id) => `forms/${id}.json`;
 const responsePrefix = (id) => `submissions/${id}/`;
 const responsePath = (id, rid) => `submissions/${id}/${rid}.json`;
+// Files visitors send: private (never in the media library, never served to visitors), kept beside their response.
+const filePath = (id, rid, field, ext) => `formfiles/${id}/${rid}-${field}.${ext}`;
 const ID = /^[0-9a-z]{10}-[0-9a-f]{8}$/;
 const PAGE = 50;
 // A person needs a few seconds to fill in a form; anything quicker is a bot.
@@ -18,7 +20,7 @@ const PER_FORM = 300; // responses to one form in an hour, from everyone
 const DAY = 86400000;
 
 export function setupForms(ctx) {
-  const { route, records, mail, origin, base, adminUrl } = ctx;
+  const { route, records, storage, mail, origin, base, adminUrl, uploadTypes, maxUploadBytes, imagesReady } = ctx;
   const limits = sharedLimiter(records, s.rateLimiter(60 * 60 * 1000), 60 * 60 * 1000, ctx.limitStore);
 
   const newId = () => versionId(Date.now());
@@ -57,9 +59,21 @@ export function setupForms(ctx) {
         .split('/')
         .pop()
         .replace(/\.json$/, '');
-      if (sentAt(rid) < before) await records.remove(key);
+      if (sentAt(rid) < before) await removeResponse(form, rid);
     }
   }
+  /** Deletes a response and the files sent with it. */
+  async function removeResponse(form, rid) {
+    const r = await records.read(responsePath(form.id, rid));
+    for (const [field, v] of Object.entries(r?.data ?? {}))
+      if (v?.file) await storage.delete(filePath(form.id, rid, field, v.ext)).catch(() => {});
+    await records.remove(responsePath(form.id, rid));
+  }
+  const ridOf = (key) =>
+    key
+      .split('/')
+      .pop()
+      .replace(/\.json$/, '');
   async function responsesOf(form) {
     await purge(form);
     return (await records.list(responsePrefix(form.id))).sort((a, b) => b.at - a.at || (b.id < a.id ? -1 : 1));
@@ -159,7 +173,7 @@ export function setupForms(ctx) {
   route('DELETE', '/forms/([^/]+)', 'publisher', async ({ user, params }) => {
     noTokens(user);
     const form = await formById(params[0]);
-    for (const { key } of await records.keys(responsePrefix(form.id))) await records.remove(key);
+    for (const { key } of await records.keys(responsePrefix(form.id))) await removeResponse(form, ridOf(key));
     await records.remove(formPath(form.id));
     return json({ ok: true });
   });
@@ -204,7 +218,7 @@ export function setupForms(ctx) {
     const form = await formById(params[0]);
     if (!ID.test(params[1]) || !(await records.read(responsePath(form.id, params[1]))))
       throw new HttpError(404, 'There is no such response');
-    await records.remove(responsePath(form.id, params[1]));
+    await removeResponse(form, params[1]);
     return json({ ok: true });
   });
 
@@ -212,8 +226,33 @@ export function setupForms(ctx) {
     noTokens(user);
     const form = await formById(params[0]);
     const keys = await records.keys(responsePrefix(form.id));
-    for (const { key } of keys) await records.remove(key);
+    for (const { key } of keys) await removeResponse(form, ridOf(key));
     return json({ ok: true, removed: keys.length });
+  });
+
+  // A file sent with a response: for the people who read the responses, always downloaded, never shown in the page.
+  route('GET', '/forms/([^/]+)/responses/([^/]+)/files/([a-z][a-z0-9_]{0,39})', 'editor', async ({ user, params }) => {
+    noTokens(user);
+    const form = await formById(params[0]);
+    mustRead(user, form);
+    const r = ID.test(params[1]) ? await records.read(responsePath(form.id, params[1])) : null;
+    const v = r?.data?.[params[2]];
+    if (!v?.file) throw new HttpError(404, 'There is no such file');
+    const object = await storage.get(filePath(form.id, r.id, params[2], v.ext));
+    if (!object?.body) throw new HttpError(404, 'The file is gone');
+    const safe =
+      String(v.name)
+        .replace(/[^\w. -]/g, '_')
+        .slice(0, 120) || `file.${v.ext}`;
+    return new Response(object.body, {
+      headers: {
+        ...BASE_HEADERS,
+        'content-type': v.mime,
+        'content-disposition': `attachment; filename="${safe}"; filename*=UTF-8''${encodeURIComponent(v.name)}`,
+        'content-security-policy': "default-src 'none'; sandbox",
+        'cache-control': 'no-store',
+      },
+    });
   });
 
   route('GET', '/forms/([^/]+)/responses\\.csv', 'editor', async ({ user, params }) => {
@@ -249,12 +288,33 @@ export function setupForms(ctx) {
     );
   });
 
-  /** What a visitor sent, as { name: value or [values] }: JSON from the page script, or an ordinary form post. */
-  async function answersOf(req) {
+  /**
+   * What a visitor sent, as { name: value or [values] }: JSON from the page script, or an ordinary form post. A form
+   * with file fields is sent as multipart: files come as { name, bytes }, at most one per file field.
+   */
+  async function answersOf(req, form) {
     const type = req.headers.get('content-type') ?? '';
-    const body = await readBody(req, 100 * 1024).catch(() => {
+    const files = form.fields.filter((f) => f.type === 'file');
+    const most = 100 * 1024 + files.reduce((n, f) => n + Math.min(f.maxMb * 1024 * 1024, maxUploadBytes) + 1024, 0);
+    const body = await readBody(req, type.startsWith('multipart/form-data') && files.length ? most : 100 * 1024).catch(() => {
       throw new HttpError(413, 'That is too much to send');
     });
+    if (type.startsWith('multipart/form-data') && files.length) {
+      let got;
+      try {
+        got = await new Response(body, { headers: { 'content-type': type } }).formData();
+      } catch {
+        throw new HttpError(400, 'The form could not be read');
+      }
+      const raw = {};
+      const names = new Set(files.map((f) => f.name));
+      for (const [k, v] of got) {
+        if (typeof v === 'string') raw[k] = k in raw ? [].concat(raw[k], v) : v;
+        else if (names.has(k) && !(k in raw) && v.size) raw[k] = { name: v.name, bytes: Buffer.from(await v.arrayBuffer()) };
+      }
+      // The page script asks for JSON; a browser without it gets a page.
+      return { raw, js: (req.headers.get('accept') ?? '').includes('application/json') };
+    }
     if (type.startsWith('application/json')) {
       try {
         const o = JSON.parse(body.toString('utf8'));
@@ -294,7 +354,7 @@ export function setupForms(ctx) {
   route('POST', '/form/([^/]+)', null, async ({ req, ip, params }) => {
     const form = await formBySlug(params[0]);
     if (!form) throw new HttpError(404, 'There is no such form');
-    const { raw, js } = await answersOf(req);
+    const { raw, js } = await answersOf(req, form);
     const back = pageOf(req, raw);
     const thanks = () =>
       js
@@ -314,7 +374,7 @@ export function setupForms(ctx) {
       const m = 'Too many forms have been sent from here. Please try again in an hour.';
       return js ? json({ error: m }, 429) : page('Please try again later', `<p>${m}</p>`, back, 429);
     }
-    const { data, errors } = checkAnswers(form, raw);
+    const { data, errors } = checkAnswers(form, raw, { uploadTypes, maxUploadBytes });
     if (Object.keys(errors).length) {
       if (js) return json({ error: 'Please check the form', errors }, 400);
       const label = (n) => form.fields.find((f) => f.name === n)?.label ?? n;
@@ -330,6 +390,23 @@ export function setupForms(ctx) {
     await purge(form);
     const at = Date.now();
     const rid = `${at.toString(36).padStart(10, '0')}-${randomBytes(4).toString('hex')}`;
+    // Pictures are re-encoded, as in the media library, which drops what they carry besides the picture (such as where
+    // a photo was taken). All are checked before any is stored, then each is stored under the response's id.
+    const images = await imagesReady;
+    const files = Object.entries(data).filter(([, v]) => v?.file);
+    for (const [field, v] of files)
+      if (images && v.mime.startsWith('image/'))
+        try {
+          v.bytes = (await images.inspect(v.bytes, v.ext)).buffer;
+        } catch {
+          return js
+            ? json({ error: 'Please check the form', errors: { [field]: 'This picture could not be read' } }, 400)
+            : page('Please check the form', '<p>A picture could not be read.</p>', back, 400);
+        }
+    for (const [field, v] of files) {
+      await storage.put(filePath(form.id, rid, field, v.ext), v.bytes, { type: v.mime, onlyIfNew: true });
+      data[field] = { file: true, name: v.name, mime: v.mime, ext: v.ext, size: v.bytes.length };
+    }
     const row = { id: rid, form: form.id, at, page: back, data, seenBy: [] };
     await records.create(responsePath(form.id, rid), row);
     notify(form, row);
@@ -365,6 +442,23 @@ export function setupForms(ctx) {
     return out;
   }
 
+  /** A file answer from an export, checked: only the kinds and fields a form file can have. */
+  const fileOf = (v) => {
+    if (!v || typeof v !== 'object' || v.file !== true) return null;
+    const kinds = {
+      png: 'image/png',
+      jpg: 'image/jpeg',
+      gif: 'image/gif',
+      webp: 'image/webp',
+      pdf: 'application/pdf',
+      txt: 'text/plain',
+      csv: 'text/csv',
+      md: 'text/markdown',
+    };
+    if (!Object.hasOwn(kinds, v.ext) || kinds[v.ext] !== v.mime) return null;
+    return { file: true, name: String(v.name ?? 'file').slice(0, 200), mime: v.mime, ext: v.ext, size: Number(v.size) || 0 };
+  };
+
   return {
     formMarkup,
     fillForms: (html) => fillForms(html, (slug, attrs) => formMarkup(slug, attrs)),
@@ -381,12 +475,12 @@ export function setupForms(ctx) {
       form: formId,
       at: Number(row.at) || sentAt(row.id),
       page: typeof row.page === 'string' ? row.page.slice(0, 500) : null,
-      // Answers are text, numbers, yes/no or lists of text; anything else is dropped.
+      // Answers are text, numbers, yes/no, lists of text or a file's description; anything else is dropped.
       data: Object.fromEntries(
         Object.entries(row.data && typeof row.data === 'object' && !Array.isArray(row.data) ? row.data : {})
           .filter(([k]) => /^[a-z][a-z0-9_]{0,39}$/.test(k))
-          .map(([k, v]) => [k, Array.isArray(v) ? v.filter((x) => typeof x === 'string').map((x) => x.slice(0, 200)) : v])
-          .filter(([, v]) => Array.isArray(v) || typeof v === 'boolean' || Number.isFinite(v) || typeof v === 'string')
+          .map(([k, v]) => [k, Array.isArray(v) ? v.filter((x) => typeof x === 'string').map((x) => x.slice(0, 200)) : (fileOf(v) ?? v)])
+          .filter(([, v]) => Array.isArray(v) || v?.file === true || typeof v === 'boolean' || Number.isFinite(v) || typeof v === 'string')
           .map(([k, v]) => [k, typeof v === 'string' ? v.slice(0, 10000) : v]),
       ),
       seenBy: Array.isArray(row.seenBy) ? row.seenBy.filter((x) => typeof x === 'string').slice(0, 1000) : [],

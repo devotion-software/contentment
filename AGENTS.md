@@ -129,7 +129,9 @@ Ways in are set in code: `signIn: { methods: ['password', 'email', 'passkey'] }`
 Forms are built by people on the dashboard's Forms screen, not in code. Put one on a page with `data-cms-form="<short name>"`
 (or a Form block in sections). Responses hold visitors' personal details: they are read in the dashboard only (never
 through tokens, the MCP server or scripts), and exports contain them. Do not create, change or delete forms or
-responses unless asked, and never weaken the spam checks (`cms_hp`, `cms_t`) or the response limits.
+responses unless asked, and never weaken the spam checks (`cms_hp`, `cms_t`) or the response limits. Files visitors send stay private under
+`formfiles/` and are checked like media uploads: never serve them publicly, copy them into the media library, or widen
+the kinds or sizes they may be.
 
 ## Known gaps (do not promise these to users)
 

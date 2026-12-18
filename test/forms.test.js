@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { setup, ORIGIN } from './helpers.js';
 import { cleanForm, checkAnswers, formHtml, fillForms, responsesCsv } from '../src/forms.js';
 import { scanHtml } from '../src/scan.js';
+import { PNG } from './fixtures.js';
 
 const CONTACT = {
   name: 'Contact us',
@@ -267,4 +268,155 @@ test('backups keep forms and their responses', async (t) => {
   assert.deepEqual(form.data.notify, ['office@x.test']);
   const list = await otherApi('GET', `/forms/${made.data.id}/responses`);
   assert.equal(list.data.items[0].data.name, 'Sam');
+});
+
+const APPLY = {
+  name: 'Volunteer',
+  slug: 'volunteer',
+  fields: [
+    { type: 'text', name: 'name', label: 'Your name', required: true },
+    { type: 'radio', name: 'role', label: 'Role', options: ['Walker', 'Driver'], required: true },
+    {
+      type: 'file',
+      name: 'licence',
+      label: 'Driving licence',
+      accept: ['images', 'pdf'],
+      maxMb: 1,
+      required: true,
+      showIf: { field: 'role', values: ['Driver'] },
+    },
+    { type: 'checkbox', name: 'cv_now', label: 'Send a CV now' },
+    { type: 'file', name: 'cv', label: 'CV', accept: ['pdf', 'text'], showIf: { field: 'cv_now', values: ['yes'] } },
+  ],
+};
+
+test('file fields and fields shown after an answer are checked when a form is saved', () => {
+  const ok = cleanForm(APPLY);
+  assert.deepEqual(ok.fields[2].accept, ['images', 'pdf']);
+  assert.deepEqual(ok.fields[2].showIf, { field: 'role', values: ['Driver'] });
+  const swap = (i, change) => ({ ...APPLY, fields: APPLY.fields.map((f, j) => (j === i ? { ...f, ...change } : f)) });
+  assert.throws(() => cleanForm(swap(2, { accept: ['video'] })), /kinds of file/);
+  assert.throws(() => cleanForm(swap(2, { maxMb: 500 })), /1 to 100 MB/);
+  assert.throws(() => cleanForm(swap(2, { showIf: { field: 'role', values: ['Pilot'] } })), /not an answer/);
+  assert.throws(() => cleanForm(swap(2, { showIf: { field: 'name', values: ['x'] } })), /choice or tick box above/);
+  // Only a field above it: never itself or one further down.
+  assert.throws(() => cleanForm(swap(1, { showIf: { field: 'cv_now', values: ['yes'] } })), /choice or tick box above/);
+  const many = Array.from({ length: 6 }, (_, i) => ({ type: 'file', name: `f${i}`, label: `F${i}` }));
+  assert.throws(() => cleanForm({ ...APPLY, fields: many }), /up to 5 files/);
+  // The HTML: multipart, never "required" on a field that may be hidden, and the condition for the page script.
+  const html = formHtml(ok, { action: '/x' });
+  assert.match(html, /enctype="multipart\/form-data"/);
+  assert.match(
+    html,
+    /<input type="file" id="cms-volunteer-licence" name="licence" accept="image\/png,image\/jpeg,image\/gif,image\/webp,application\/pdf" data-cms-max-mb="1" data-cms-required>/,
+  );
+  assert.match(html, /data-cms-show-if="\{&#34;field&#34;:&#34;role&#34;/);
+});
+
+test('answers to hidden fields are dropped, and files are known by their bytes', () => {
+  const form = cleanForm(APPLY);
+  // A walker need not send a licence, and one sent anyway is not kept.
+  const walker = checkAnswers(form, { name: 'Sam', role: 'Walker', licence: { name: 'l.png', bytes: PNG } });
+  assert.deepEqual(walker.errors, {});
+  assert.equal(walker.data.licence, undefined);
+  // A driver must.
+  assert.deepEqual(checkAnswers(form, { name: 'Sam', role: 'Driver' }).errors, { licence: 'Please choose a file' });
+  const driver = checkAnswers(form, { name: 'Sam', role: 'Driver', licence: { name: 'C:\\photos\\me.png', bytes: PNG } });
+  assert.deepEqual(driver.errors, {});
+  assert.equal(driver.data.licence.name, 'me.png');
+  assert.equal(driver.data.licence.mime, 'image/png');
+  // A page or script named like a picture is refused, as is a kind the field does not take, or a file too large.
+  const html = Buffer.from('<script>alert(1)</script>');
+  assert.match(
+    checkAnswers(form, { name: 'S', role: 'Driver', licence: { name: 'me.png', bytes: html } }).errors.licence,
+    /^Choose a picture/,
+  );
+  assert.ok(
+    checkAnswers(form, {
+      name: 'S',
+      role: 'Driver',
+      cv_now: 'on',
+      licence: { name: 'a.png', bytes: PNG },
+      cv: { name: 'cv.png', bytes: PNG },
+    }).errors.cv,
+  );
+  const big = Buffer.concat([PNG, Buffer.alloc(1024 * 1024)]);
+  assert.match(checkAnswers(form, { name: 'S', role: 'Driver', licence: { name: 'a.png', bytes: big } }).errors.licence, /at most 1 MB/);
+  // The site's own upload settings apply too: a site that takes no PDFs takes none in forms.
+  const pdf = Buffer.from('%PDF-1.4\n%%EOF');
+  assert.ok(
+    checkAnswers(form, { name: 'S', role: 'Driver', licence: { name: 'l.pdf', bytes: pdf } }, { uploadTypes: new Set(['images']) }).errors
+      .licence,
+  );
+});
+
+test('files sent with a form are kept privately, downloaded by those who read responses, and go with backups', async (t) => {
+  const { cms, api, as } = await setup(t);
+  const made = await api('POST', '/forms', APPLY);
+  assert.equal(made.status, 201, JSON.stringify(made.data));
+  const id = made.data.id;
+  const post = async (fields, files = {}, { js = true } = {}) => {
+    const got = await (await cms.handle(new Request(`${ORIGIN}/cms/api/form/volunteer`))).json();
+    later(t);
+    const fd = new FormData();
+    fd.set('cms_t', got.started);
+    for (const [k, v] of Object.entries(fields)) fd.append(k, v);
+    for (const [k, [name, bytes]] of Object.entries(files)) fd.set(k, new Blob([bytes]), name);
+    const res = await cms.handle(
+      new Request(`${ORIGIN}/cms/api/form/volunteer`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, ...(js && { accept: 'application/json' }) },
+        body: fd,
+      }),
+      { ip: '203.0.113.20' },
+    );
+    t.mock.restoreAll();
+    return { status: res.status, type: res.headers.get('content-type'), body: await res.text() };
+  };
+  const bad = await post({ name: 'Sam', role: 'Driver' }, { licence: ['me.png', Buffer.from('MZ not a picture')] });
+  assert.equal(bad.status, 400);
+  assert.ok(JSON.parse(bad.body).errors.licence);
+  const ok = await post({ name: 'Sam', role: 'Driver' }, { licence: ['me.png', PNG] });
+  assert.equal(ok.status, 200, ok.body);
+  // Without the page script, the visitor gets a page.
+  const plain = await post({ name: 'Ali', role: 'Walker' }, {}, { js: false });
+  assert.equal(plain.status, 200);
+  assert.match(plain.type, /text\/html/);
+
+  const list = await api('GET', `/forms/${id}/responses`);
+  const r = list.data.items.find((x) => x.data.name === 'Sam');
+  assert.equal(r.data.licence.mime, 'image/png');
+  assert.equal(r.data.licence.bytes, undefined);
+  // Never in the media library, and never served to visitors.
+  assert.equal((await api('GET', '/media')).data.length, 0);
+  const url = `/forms/${id}/responses/${r.id}/files/licence`;
+  const file = await cms.handle(new Request(`${ORIGIN}/cms/api${url}`, { headers: { origin: ORIGIN } }));
+  assert.equal(file.status, 200);
+  assert.match(file.headers.get('content-disposition'), /^attachment; filename="me.png"/);
+  assert.match(file.headers.get('content-security-policy'), /sandbox/);
+  assert.equal(file.headers.get('x-content-type-options'), 'nosniff');
+  assert.ok(
+    Buffer.from(await file.arrayBuffer())
+      .subarray(0, 8)
+      .equals(PNG.subarray(0, 8)),
+  );
+  // Editors the form does not name cannot read it.
+  assert.equal((await (await as('editor'))('GET', url)).status, 403);
+  assert.equal((await api('GET', `/forms/${id}/responses/${r.id}/files/name`)).status, 404);
+
+  // Backups carry the file with its response.
+  const lines = [];
+  for await (const l of cms.exportBundle()) lines.push(l);
+  assert.ok(lines.some((l) => l.includes('"k":"formfiles/')));
+  const { cms: other, api: otherApi } = await setup(t);
+  await other.importBundle(() => lines);
+  const copy = await other.handle(new Request(`${ORIGIN}/cms/api${url}`, { headers: { origin: ORIGIN } }));
+  assert.equal(copy.status, 200);
+  assert.equal((await otherApi('GET', `/forms/${id}/responses`)).data.total, 2);
+
+  // Deleting the response deletes its file.
+  assert.equal((await api('DELETE', `/forms/${id}/responses/${r.id}`)).status, 200);
+  assert.equal((await api('GET', url)).status, 404);
+  const left = await cms.handle(new Request(`${ORIGIN}/cms/api/form/volunteer`));
+  assert.equal(left.status, 200);
 });

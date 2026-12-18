@@ -34,6 +34,41 @@ export async function showForms() {
     const started = form.querySelector('input[name="cms_t"]');
     if (started) started.value = got.started;
     form.addEventListener('submit', (e) => sendForm(e, form, slug));
+    // Fields shown only after some answer follow the answers as they change.
+    const follow = () => applyConditions(form);
+    form.addEventListener('change', follow);
+    form.addEventListener('input', follow);
+    follow();
+  }
+}
+
+/** The answer a field holds now, as the server compares it: choices as written, a single tick box as "yes" or "no". */
+function answerOf(form, name) {
+  const inputs = [...form.elements].filter((x) => x.name === name && !x.disabled);
+  if (!inputs.length) return [];
+  if (inputs.length === 1 && inputs[0].type === 'checkbox' && inputs[0].value === 'on') return [inputs[0].checked ? 'yes' : 'no'];
+  if (inputs[0].tagName === 'SELECT') return inputs[0].value ? [inputs[0].value] : [];
+  return inputs.filter((x) => x.checked).map((x) => x.value);
+}
+/**
+ * Shows the fields whose condition is met and hides the rest, in order (a field that depends on a hidden one is hidden).
+ * Hidden fields are disabled, so they are neither checked by the browser nor sent.
+ */
+export function applyConditions(form) {
+  for (const box of form.querySelectorAll('[data-cms-show-if]')) {
+    let cond;
+    try {
+      cond = JSON.parse(box.dataset.cmsShowIf);
+    } catch {
+      continue;
+    }
+    const on = answerOf(form, cond.field).some((v) => cond.values.includes(v));
+    box.hidden = !on;
+    box.style.display = on ? '' : 'none'; // even where the site's own styles set display on fields
+    for (const x of box.querySelectorAll('input, select, textarea')) {
+      x.disabled = !on;
+      if (x.hasAttribute('data-cms-required')) x.required = on;
+    }
   }
 }
 export async function sendForm(e, form, slug) {
@@ -41,9 +76,25 @@ export async function sendForm(e, form, slug) {
   const submit = form.querySelector('.cms-form-submit');
   const status = form.querySelector('.cms-form-status');
   if (submit?.disabled) return;
+  // Files too large are caught here, before a long upload; the server checks every file again.
+  for (const x of form.querySelectorAll('input[type="file"]:not(:disabled)')) {
+    const max = Number(x.dataset.cmsMaxMb) * 1024 * 1024;
+    const big = [...(x.files ?? [])].find((f) => max && f.size > max);
+    const p = document.getElementById(`cms-${slug}-${x.name}-error`);
+    if (big && p) {
+      p.textContent = `Choose a file of at most ${x.dataset.cmsMaxMb} MB`;
+      p.hidden = false;
+      x.setAttribute('aria-invalid', 'true');
+      x.focus();
+      return;
+    }
+  }
+  // A form with files is sent as it is (multipart); the rest as JSON.
+  const withFiles = !!form.querySelector('input[type="file"]');
+  const fd = new FormData(form);
+  fd.set('cms_page', location.pathname + location.search);
   const body = {};
-  for (const [k, v] of new FormData(form)) body[k] = Object.hasOwn(body, k) ? [].concat(body[k], v) : v;
-  body.cms_page = location.pathname + location.search;
+  for (const [k, v] of fd) body[k] = Object.hasOwn(body, k) ? [].concat(body[k], v) : v;
   for (const p of form.querySelectorAll('.cms-error')) {
     p.hidden = true;
     p.textContent = '';
@@ -52,11 +103,12 @@ export async function sendForm(e, form, slug) {
   if (submit) submit.disabled = true;
   if (status) status.textContent = 'Sending…';
   try {
-    const r = await fetch(form.getAttribute('action'), {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    });
+    const r = await fetch(
+      form.getAttribute('action'),
+      withFiles
+        ? { method: 'POST', headers: { accept: 'application/json' }, body: fd }
+        : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) },
+    );
     const out = await r.json().catch(() => ({}));
     if (r.ok) {
       const done = el('p', { className: 'cms-form-done', textContent: out.message ?? 'Thank you.' });

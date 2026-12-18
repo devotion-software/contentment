@@ -20,6 +20,7 @@ export const FIELD_KINDS = {
   radio: 'One choice (buttons)',
   checkboxes: 'Several choices (tick boxes)',
   checkbox: 'One tick box (e.g. consent)',
+  file: 'File (picture, PDF or text)',
   heading: 'Heading and text (nothing to fill in)',
 };
 export const WITH_CHOICES = new Set(['select', 'radio', 'checkboxes']);
@@ -47,7 +48,20 @@ export const slugFrom = (name) =>
     .slice(0, 60);
 /** What a response says, for a list: its first few answers. */
 export const answerText = (f, v) =>
-  v === undefined || v === null ? '' : Array.isArray(v) ? v.join(', ') : f?.type === 'checkbox' ? (v ? 'Yes' : 'No') : String(v);
+  v === undefined || v === null
+    ? ''
+    : v.file
+      ? `${v.name} (${Math.max(1, Math.round(v.size / 1024))} KB)`
+      : Array.isArray(v)
+        ? v.join(', ')
+        : f?.type === 'checkbox'
+          ? v
+            ? 'Yes'
+            : 'No'
+          : String(v);
+const FILE_KINDS = { images: 'Pictures (PNG, JPEG, GIF, WebP)', pdf: 'PDFs', text: 'Text files (.txt, .csv, .md)' };
+/** Kinds of field another one can be shown or hidden by. */
+const CONTROLS = new Set(['select', 'radio', 'checkboxes', 'checkbox']);
 
 export async function formsList() {
   const forms = await api('/forms');
@@ -148,7 +162,18 @@ export async function responsesView(form, offset = 0) {
         el(
           'dl',
           { className: 'answers' },
-          ...fields.flatMap((f) => [el('dt', { textContent: f.label }), el('dd', { textContent: answerText(f, r.data[f.name]) || '—' })]),
+          ...fields.flatMap((f) => {
+            const v = r.data[f.name];
+            // A file is downloaded, never opened in the dashboard.
+            const shown = v?.file
+              ? el('a', {
+                  href: `${BASE}/api/forms/${form.id}/responses/${r.id}/files/${f.name}`,
+                  download: v.name,
+                  textContent: answerText(f, v),
+                })
+              : answerText(f, v) || '—';
+            return [el('dt', { textContent: f.label }), el('dd', {}, shown)];
+          }),
         ),
         r.page ? el('p', { className: 'muted small', textContent: `Sent from ${r.page}` }) : null,
         el(
@@ -357,6 +382,60 @@ export function formBuilder(form) {
             return x;
           };
           extras.push(field('Smallest (optional)', num('min')), field('Largest (optional)', num('max')));
+        }
+        if (f.type === 'file') {
+          f.accept ??= ['images', 'pdf'];
+          f.maxMb ??= 5;
+          const kinds = Object.entries(FILE_KINDS).map(([g, l]) => {
+            const b = input({ type: 'checkbox', checked: f.accept.includes(g) });
+            b.onchange = () => (f.accept = Object.keys(FILE_KINDS).filter((k) => (k === g ? b.checked : f.accept.includes(k))));
+            return el('label', { className: 'check' }, b, l);
+          });
+          const mb = input({ type: 'number', min: 1, max: 100, value: f.maxMb });
+          mb.oninput = () => (f.maxMb = Number(mb.value) || undefined);
+          extras.push(
+            el('fieldset', { className: 'plain' }, el('legend', { textContent: 'Files it takes' }), ...kinds),
+            field('Largest file (MB)', mb),
+          );
+        }
+        // Shown only after some answer to a choice or tick box above it.
+        const controls = v.fields.slice(0, i).filter((x) => CONTROLS.has(x.type));
+        if (controls.length || f.showIf) {
+          const on = el('select', { ariaLabel: 'Show this field' });
+          on.append(
+            el('option', { value: '', textContent: 'Always' }),
+            ...controls.map((x) =>
+              el('option', { value: x.name, textContent: `Only when "${x.label}" is…`, selected: f.showIf?.field === x.name }),
+            ),
+          );
+          const answers = el('div', { className: 'row wrap' });
+          const drawAnswers = () => {
+            const c = controls.find((x) => x.name === f.showIf?.field);
+            answers.hidden = !c;
+            if (!c) return answers.replaceChildren();
+            const choices =
+              c.type === 'checkbox'
+                ? [
+                    ['yes', 'Ticked'],
+                    ['no', 'Not ticked'],
+                  ]
+                : (c.options ?? []).map((o) => [o, o]);
+            answers.replaceChildren(
+              ...choices.map(([value, text]) => {
+                const b = input({ type: 'checkbox', checked: f.showIf.values.includes(value) });
+                b.onchange = () =>
+                  (f.showIf.values = choices.map(([x]) => x).filter((x) => (x === value ? b.checked : f.showIf.values.includes(x))));
+                return el('label', { className: 'check' }, b, text);
+              }),
+            );
+          };
+          on.onchange = () => {
+            if (!on.value) delete f.showIf;
+            else f.showIf = { field: on.value, values: [] };
+            drawAnswers();
+          };
+          drawAnswers();
+          extras.push(field('Show this field', on), answers);
         }
         if (WITH_CHOICES.has(f.type)) {
           const opts = el('textarea', { value: (f.options ?? []).join('\n'), rows: Math.min(8, (f.options?.length ?? 2) + 1) });
