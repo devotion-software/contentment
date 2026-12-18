@@ -52,17 +52,36 @@ export async function entryList(tab, keep, empty, before = []) {
   ];
   filters[tab] ??= 'all';
   const seg = el('div', { className: 'seg', role: 'group', ariaLabel: 'Show' });
+  const shownValue = (e) => e.value ?? e.shared?.[0]?.value;
+  // What search looks through, worked out once per entry (each redraw only filters).
+  const searchText = new WeakMap();
+  const textOf = (e) => {
+    if (!searchText.has(e)) searchText.set(e, `${label(e.key)} ${preview(e.type, shownValue(e))}`.toLowerCase());
+    return searchText.get(e);
+  };
+  /** After an action on one entry: read that entry again and redraw, instead of reading every entry. */
+  const refresh = async (e) => {
+    const [fresh] = await api(`/entries?keys=${encodeURIComponent(e.key)}`);
+    const i = entries.indexOf(e);
+    if (i < 0) return open(tab);
+    if (fresh && fresh.key === e.key && keep(fresh)) entries[i] = fresh;
+    else entries.splice(i, 1);
+    show();
+  };
+  // Long lists are drawn a page at a time.
+  const PAGE_ROWS = 100;
+  let shownRows = PAGE_ROWS;
   const show = () => {
     const q = search.value.toLowerCase();
     const pass = kinds.find((k) => k[0] === filters[tab])[2];
-    const shownValue = (e) => e.value ?? e.shared?.[0]?.value;
-    const found = entries.filter((e) => pass(e) && `${label(e.key)} ${preview(e.type, shownValue(e))}`.toLowerCase().includes(q));
+    const found = entries.filter((e) => pass(e) && textOf(e).includes(q));
     seg.replaceChildren(
       ...kinds.map(([key, text, test]) => {
         const b = button(
           '',
           () => {
             filters[tab] = key;
+            shownRows = PAGE_ROWS;
             show();
           },
           '',
@@ -72,9 +91,16 @@ export async function entryList(tab, keep, empty, before = []) {
         return b;
       }),
     );
+    const showMore =
+      found.length > shownRows
+        ? button(`Show ${Math.min(PAGE_ROWS, found.length - shownRows)} more of ${found.length - shownRows}`, () => {
+            shownRows += PAGE_ROWS;
+            show();
+          })
+        : null;
     list.replaceChildren(
       listOf(
-        found.map((e) => {
+        found.slice(0, shownRows).map((e) => {
           const path = '/entries/' + encodeURIComponent(e.key);
           const seo = e.type === 'seo';
           const publish = canPublish
@@ -83,7 +109,7 @@ export async function entryList(tab, keep, empty, before = []) {
                 guard(async () => {
                   if (!(await confirmBox(`Publish "${label(e.key)}" now?`, 'Publish'))) return;
                   await api(path + '/publish', { method: 'POST', body: { rev: e.rev } });
-                  await open(tab);
+                  await refresh(e);
                   toast('Published.');
                 }),
                 'primary',
@@ -109,7 +135,7 @@ export async function entryList(tab, keep, empty, before = []) {
                   const value = await editValue(e);
                   if (value === null) return;
                   await api(path, { method: 'PUT', body: { type: e.type, value, rev: e.rev } });
-                  await open(tab);
+                  await refresh(e);
                   toast('Draft saved.');
                 }),
               ),
@@ -119,7 +145,7 @@ export async function entryList(tab, keep, empty, before = []) {
                   ? button(
                       'Shared drafts…',
                       guard(async () => {
-                        if (await sharedDrafts(e, path)) await open(tab);
+                        if (await sharedDrafts(e, path)) await refresh(e);
                       }),
                     )
                   : null,
@@ -127,7 +153,7 @@ export async function entryList(tab, keep, empty, before = []) {
                   ? button(
                       'Share…',
                       guard(async () => {
-                        if (await shareDraft(e, path)) await open(tab);
+                        if (await shareDraft(e, path)) await refresh(e);
                       }),
                     )
                   : null,
@@ -138,16 +164,16 @@ export async function entryList(tab, keep, empty, before = []) {
                         const at = await askTime();
                         if (!at) return;
                         await api(path + '/publish', { method: 'POST', body: { rev: e.rev, at } });
-                        await open(tab);
+                        await refresh(e);
                         toast('Scheduled.');
                       }),
                     )
                   : null,
-                ...reviewButtons(e, path, () => open(tab)),
+                ...reviewButtons(e, path, () => refresh(e)),
                 button(
                   'History',
                   guard(async () => {
-                    if (await history(e)) await open(tab);
+                    if (await history(e)) await refresh(e);
                   }),
                 ),
               ]),
@@ -156,9 +182,18 @@ export async function entryList(tab, keep, empty, before = []) {
         }),
         entries.length ? 'Nothing matches.' : empty,
       ),
+      ...(showMore ? [el('div', { className: 'row' }, showMore)] : []),
     );
   };
-  search.oninput = show;
+  // Redrawn once typing pauses, not on every key.
+  let typing = 0;
+  search.oninput = () => {
+    clearTimeout(typing);
+    typing = setTimeout(() => {
+      shownRows = PAGE_ROWS;
+      show();
+    }, 150);
+  };
   show();
   return [...before, el('div', { className: 'toolbar' }, search, seg), list];
 }

@@ -34,7 +34,7 @@ import { editLink, editSections, pickImage } from '../shared/pickers.js';
 import { richTools } from '../shared/rich.js';
 import { editSeo, seoKey } from '../shared/seo.js';
 import { itemEditing } from './items.js';
-import { afterPause, stash, stashed, stashedNames, startAutosave, unstash } from '../shared/autosave.js';
+import { afterPause, stashSoon, stashed, stashedNames, startAutosave, unstash } from '../shared/autosave.js';
 import { button, confirmBox, dock, el, field, modal, root, toast } from '../shared/ui.js';
 
 export async function startEditor(me) {
@@ -188,6 +188,8 @@ export async function startEditor(me) {
   // Collection items on the page (lists, cards, item pages and pages made on the Pages screen): their fields are edited
   // here too, as the person's own draft of each item, and published with the rest of the page.
   const items = await itemEditing({ say, changed: () => syncPublish(), embeds: !!me.embeds, collectionsReady });
+  // Set further down, once the "Edit in dashboard" buttons exist: which items get one may change after a scan.
+  let itemsScanned = () => {};
   await items.scan();
   let rescan = 0;
   // Lists drawn after load (by the page or by the site's own code) are picked up as they appear.
@@ -196,6 +198,7 @@ export async function startEditor(me) {
       rescan = 0;
       guard(async () => {
         await items.scan();
+        itemsScanned();
         if (editing) focusable(true);
       })();
     }, 50);
@@ -263,7 +266,7 @@ export async function startEditor(me) {
       if (f && items.field(f)) return items.typed(f);
       const n = e.target.closest?.('[data-cms][contenteditable]');
       if (!n) return;
-      stash(`entry:${fieldKey(n.dataset.cms)}`, { type: typeOf(n), value: read(n) });
+      stashSoon(`entry:${fieldKey(n.dataset.cms)}`, () => ({ type: typeOf(n), value: read(n) }));
       pauseSave(n);
     },
     true,
@@ -1250,15 +1253,21 @@ export async function startEditor(me) {
   root().append(itemButtons);
   let placed = [];
   let frame = 0;
+  // The items are looked for again only after the page changes (or editing starts or stops); scrolling only moves
+  // the buttons.
+  let itemNodes = null;
+  let nodesFor = null; // the editing state they were found for
   const placeItemButtons = () => {
     frame = 0;
-    const nodes = editing
-      ? [...document.querySelectorAll('[data-cms-id][data-cms-of], [data-cms-id][data-cms-item]')].filter(
-          (n) => /^[\w-]+$/.test(n.dataset.cmsId) && !items.edits(n), // pages made on the Pages screen: edited right here
-        )
-      : [];
-    if (nodes.length !== placed.length || nodes.some((n, i) => placed[i].node !== n)) {
-      placed = nodes.map((node) => {
+    if (!itemNodes || nodesFor !== editing)
+      itemNodes = editing
+        ? [...document.querySelectorAll('[data-cms-id][data-cms-of], [data-cms-id][data-cms-item]')].filter(
+            (n) => /^[\w-]+$/.test(n.dataset.cmsId) && !items.edits(n), // pages made on the Pages screen: edited right here
+          )
+        : [];
+    nodesFor = editing;
+    if (itemNodes.length !== placed.length || itemNodes.some((n, i) => placed[i].node !== n)) {
+      placed = itemNodes.map((node) => {
         const name = node.dataset.cmsOf || node.dataset.cmsItem;
         const b = button(
           'Edit in dashboard',
@@ -1286,9 +1295,18 @@ export async function startEditor(me) {
   const placeSoon = () => {
     if (editing && !frame) frame = requestAnimationFrame(placeItemButtons);
   };
+  const lookAgain = () => {
+    itemNodes = null;
+    placeSoon();
+  };
+  itemsScanned = lookAgain;
   addEventListener('scroll', placeSoon, { passive: true });
   addEventListener('resize', placeSoon);
-  new MutationObserver(placeSoon).observe(document.body, { childList: true, subtree: true });
+  // Typing in a field changes the page too, but adds or removes no items.
+  new MutationObserver((records) => {
+    const typing = document.activeElement?.isContentEditable ? document.activeElement : null;
+    if (!typing || records.some((r) => !typing.contains(r.target))) lookAgain();
+  }).observe(document.body, { childList: true, subtree: true });
   bar.onmousedown = (e) => e.preventDefault();
   if (!(framed && outside()?.take(bar))) dock().append(bar);
   if (!framed) {

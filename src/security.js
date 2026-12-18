@@ -622,9 +622,17 @@ export function rateLimiter(windowMs = 15 * 60 * 1000) {
   return {
     hit(key, max) {
       const now = Date.now();
-      if (hits.size > 10000) for (const [k, v] of hits) if (v.reset < now) hits.delete(k);
+      // Counters are kept in the order they run out (each new window goes to the end), so dropping the finished ones
+      // stops at the first still running: a flood of fresh keys costs nothing extra per attempt.
+      for (const [k, v] of hits) {
+        if (v.reset >= now) break;
+        hits.delete(k);
+      }
       let h = hits.get(key);
-      if (!h || h.reset < now) hits.set(key, (h = { n: 0, reset: now + windowMs }));
+      if (!h || h.reset < now) {
+        hits.delete(key);
+        hits.set(key, (h = { n: 0, reset: now + windowMs }));
+      }
       if (++h.n > max) fail('Too many attempts. Try again later.', 429);
     },
     clear(key) {

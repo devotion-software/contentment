@@ -13,11 +13,18 @@ import { apiUpload, upload } from '../shared/upload.js';
 
 export const mediaViews = {
   async Media() {
-    let items = await api('/media');
     const ui = mediaUi;
+    // After a change this screen made itself, the list it already has is changed to match instead of read again.
+    let items = ui.kept ?? (await api('/media'));
+    ui.kept = null;
     for (const id of [...ui.selected]) if (!items.some((m) => m.id === id)) ui.selected.delete(id);
     if (ui.open && !items.some((m) => m.id === ui.open)) ui.open = null;
-    const redraw = () => open('Media', { push: false });
+    /** Draws the screen again: patch(items) gives the list as it now is, or with no patch the list is read again. */
+    const redraw = (patch) => {
+      ui.kept = patch ? patch(items) : null;
+      return open('Media', { push: false });
+    };
+    const added = (...rows) => redraw((xs) => [...rows.filter((r) => r?.id), ...xs.filter((x) => !rows.some((r) => r?.id === x.id))]);
     // Folders only group files here: a file keeps its address wherever it is filed.
     const folders = [...new Set(items.map((m) => m.folder).filter(Boolean))].sort((a, b) =>
       a.localeCompare(b, undefined, { numeric: true }),
@@ -67,10 +74,10 @@ export const mediaViews = {
     });
     file.onchange = guard(async () => {
       const n = file.files.length;
-      let last;
-      for (const f of file.files) last = await fileHere(await upload(f));
-      if (n === 1 && last?.id) ui.open = last.id;
-      await redraw();
+      const rows = [];
+      for (const f of file.files) rows.unshift(await fileHere(await upload(f)));
+      if (n === 1 && rows[0]?.id) ui.open = rows[0].id;
+      await added(...rows);
       toast(n === 1 ? 'Uploaded.' : `Uploaded ${n} files.`);
     });
     const fromUrl = button(
@@ -95,7 +102,7 @@ export const mediaViews = {
         if (!got?.url) return;
         const m = await fileHere(await api('/media/from-url', { method: 'POST', body: got }));
         ui.open = m.id;
-        await redraw();
+        await added(m);
         toast('Uploaded.');
       }),
     );
@@ -146,12 +153,29 @@ export const mediaViews = {
     const isVideo = (m) => m.mime.startsWith('video/');
     const kindOf = (m) => (isPic(m) ? 'image' : isVideo(m) ? 'video' : m.mime.startsWith('text/') ? 'text' : 'pdf');
     const typeLabel = (m) => m.file.split('.').pop().toUpperCase();
+    // Video tiles fetch their first frame only once they come near the screen, not all at once on opening.
+    const seen = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries)
+          if (e.isIntersecting) {
+            seen.unobserve(e.target);
+            e.target.src = e.target.dataset.src;
+          }
+      },
+      { rootMargin: '200px' },
+    );
+    const lazyVideo = (m) => {
+      const v = el('video', { preload: 'metadata', muted: true, ariaHidden: 'true' });
+      v.dataset.src = `${m.url}#t=0.1`;
+      seen.observe(v);
+      return v;
+    };
     // A tile's picture: the picture itself, a video's first frame, or the file's type.
     const thumb = (m) =>
       isPic(m)
         ? el('img', { src: thumbnail(m), alt: m.alt || m.name, loading: 'lazy', decoding: 'async' })
         : isVideo(m)
-          ? el('video', { src: `${m.url}#t=0.1`, preload: 'metadata', muted: true, ariaHidden: 'true' })
+          ? lazyVideo(m)
           : el('span', { textContent: typeLabel(m) });
     const shown = () => {
       const q = ui.search.trim().toLowerCase();
@@ -420,7 +444,7 @@ export const mediaViews = {
         const row = await api(`/media/${m.id}/resize`, { method: 'POST', body: got });
         if (got.copy) {
           ui.open = row.id;
-          await redraw();
+          await added(row);
           toast('Copy made.');
         } else {
           replaceIn(m, row);
@@ -636,7 +660,7 @@ export const mediaViews = {
         const row = await api(`/media/${m.id}/edit`, { method: 'POST', body: got });
         if (got.copy) {
           ui.open = row.id;
-          await redraw();
+          await added(row);
           toast('Copy made.');
         } else {
           replaceIn(m, row);
@@ -697,7 +721,7 @@ export const mediaViews = {
             guard(async () => {
               const row = await api(`/media/${m.id}/duplicate`, { method: 'POST' });
               ui.open = row.id;
-              await redraw();
+              await added(row);
               toast('Duplicated.');
             }),
           ),
@@ -711,7 +735,7 @@ export const mediaViews = {
                   if (!(await confirmBox(ask, 'Delete'))) return;
                   await api('/media/' + m.id, { method: 'DELETE' });
                   ui.selected.delete(m.id);
-                  await redraw();
+                  await redraw((xs) => xs.filter((x) => x.id !== m.id));
                   toast(me.bin ? 'Moved to the bin.' : 'Deleted.');
                 }),
                 'danger',

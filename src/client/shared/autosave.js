@@ -44,6 +44,28 @@ export function stash(name, value) {
     /* full or switched off: the typing is still on the page */
   }
 }
+/*
+ * Typing is kept a moment after it happens rather than on every key: reading the field and writing it to storage
+ * is the slow part of a keystroke. Whatever is waiting is written at once when the page is hidden or closed and when
+ * a field loses focus, so nothing typed is lost.
+ */
+const waiting = new Map(); // name -> () => value, read when written
+let soon = null;
+export function flushStash() {
+  clearTimeout(soon);
+  soon = null;
+  for (const [name, get] of waiting) stash(name, get());
+  waiting.clear();
+}
+/** Keeps what get() gives under a name, within half a second (the latest typing wins). */
+export function stashSoon(name, get) {
+  waiting.set(name, get);
+  soon ??= setTimeout(flushStash, 500);
+}
+globalThis.addEventListener?.('pagehide', flushStash);
+globalThis.addEventListener?.('focusout', flushStash, true);
+globalThis.document?.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && flushStash());
+
 /** What was kept under a name: { value, at }, or null. */
 export function stashed(name) {
   if (!who) return null;
@@ -61,10 +83,14 @@ export const stashedNames = (prefix) =>
     .map((k) => k.slice(keyOf('').length));
 /** Saved, or thrown away: no longer kept. */
 export function unstash(name) {
+  waiting.delete(name); // a write still waiting would keep it again
   if (who) store()?.removeItem(keyOf(name));
 }
 /** Signing out: forget everyone's kept typing in this browser. */
 export function clearAutosave() {
+  clearTimeout(soon);
+  soon = null;
+  waiting.clear();
   for (const k of keys()) store()?.removeItem(k);
 }
 

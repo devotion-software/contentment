@@ -687,3 +687,29 @@ test('a kept value is read once by callers arriving together, and a failed read 
   kept.forget();
   assert.equal(await kept.get(), 3);
 });
+
+test('the local attempt counter drops finished windows in order and still counts', async () => {
+  const { rateLimiter } = await import('../src/security.js');
+  const real = Date.now;
+  let now = 1_000_000;
+  Date.now = () => now;
+  try {
+    const limit = rateLimiter(1000);
+    for (let i = 0; i < 20000; i++) limit.hit(`ip${i}`, 3);
+    limit.hit('a', 2);
+    limit.hit('a', 2);
+    assert.throws(() => limit.hit('a', 2), /Too many/);
+    now += 1001; // every window above has run out
+    limit.hit('a', 2);
+    limit.hit('a', 2);
+    assert.throws(() => limit.hit('a', 2), /Too many/);
+    // A new window for an old key counts from one, and is not dropped early.
+    now += 500;
+    limit.hit('b', 1);
+    now += 600; // 'a' has run out, 'b' has not
+    assert.throws(() => limit.hit('b', 1), /Too many/);
+    limit.hit('a', 1);
+  } finally {
+    Date.now = real;
+  }
+});

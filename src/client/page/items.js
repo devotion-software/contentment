@@ -4,7 +4,7 @@
 import { fill } from './collections.js';
 import { here, sectionNodes, sectionsStyle } from './content.js';
 import { api } from '../shared/api.js';
-import { afterPause, stash, stashed, unstash } from '../shared/autosave.js';
+import { afterPause, stashSoon, stashed, unstash } from '../shared/autosave.js';
 import { editLink, editSections, pickImage } from '../shared/pickers.js';
 import { button, el, field, modal } from '../shared/ui.js';
 
@@ -254,7 +254,7 @@ export async function itemEditing({ say, changed, embeds, collectionsReady = api
   function typed(n) {
     const f = fieldOf.get(n);
     if (!f || !n.isContentEditable) return;
-    stash(stashName(f.doc, f.def.name), typedValue(n, f.def));
+    stashSoon(stashName(f.doc, f.def.name), () => typedValue(n, f.def));
     pauseSave(n);
   }
   /** Typing kept from an earlier visit that was never saved: [{ label, at, restore, discard }]. */

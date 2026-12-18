@@ -245,10 +245,13 @@ export async function pagesView(rescan = false, change = null) {
     return b;
   };
   const search = input({ type: 'search', placeholder: 'Search pages', ariaLabel: 'Search pages', value: pagesUi.search });
+  // Redrawn once typing pauses, not on every key.
+  let typing = 0;
   search.oninput = () => {
     pagesUi.search = search.value;
     pagesUi.view = null;
-    draw();
+    clearTimeout(typing);
+    typing = setTimeout(draw, 150);
   };
   const chip = (key, label) => {
     const b = el(

@@ -251,7 +251,9 @@ export async function arrangeView(c) {
       r.ondragover = (e) => {
         if (dragging < 0 || (i >= dragging && i < end(dragging))) return; // never into itself
         e.preventDefault();
-        r.dataset.drop = where(e);
+        // Written only when it changes: a write on every dragover would make the next one lay the page out again.
+        const drop = where(e);
+        if (r.dataset.drop !== drop) r.dataset.drop = drop;
       };
       r.ondragleave = () => delete r.dataset.drop;
       r.ondrop = (e) => {
